@@ -14,14 +14,12 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.7.0"
+APP_VERSION = "4.7.1-beta.1"
 PATCH_NOTES = """\
-- Levels are out of beta and on by default, with a quick "get started" guide on the Levels tab
-- New: "Find automatically" on the Levels tab finds your Eclipse level label on screen and sets the label box for you
-- New: personal bests. Each level shows your best % and attempt count, and they sync between PCs
-- New: the OBS overlay shows the level you're playing and your best on it
-- New: Settings > Copy diagnostics copies a troubleshooting report (settings, levels, and recent events) to paste when something goes wrong
-- Level scanning slows down when you're not in a level, to save CPU
+- Beta: behind-the-scenes cleanup to make GD Quiet easier to keep working well. Nothing should look or work differently
+- The Drag Box on Screen picker now loads only when you use it, so GD Quiet starts with a little less to load
+- If the Drag Box on Screen picker fails, the reason is now saved to the event log (Settings > Copy diagnostics) instead of being lost
+- New checks run before every release to make sure every button in the window still reaches the app
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
