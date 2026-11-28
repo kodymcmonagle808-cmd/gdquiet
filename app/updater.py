@@ -14,12 +14,14 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.6.5"
+APP_VERSION = "4.7.0"
 PATCH_NOTES = """\
-- Fixed: menu text or your username could replace the level you're playing as the "Detected level", which could pause watching or stop muting
-- Fixed: when your levels sync from another PC, changes to the level you're playing now apply right away
-- Faster level detection: scans a smaller area around your label box (about 30% less work)
-- Code cleanup and small reliability fixes
+- Levels are out of beta and on by default, with a quick "get started" guide on the Levels tab
+- New: "Find automatically" on the Levels tab finds your Eclipse level label on screen and sets the label box for you
+- New: personal bests. Each level shows your best % and attempt count, and they sync between PCs
+- New: the OBS overlay shows the level you're playing and your best on it
+- New: Settings > Copy diagnostics copies a troubleshooting report (settings, levels, and recent events) to paste when something goes wrong
+- Level scanning slows down when you're not in a level, to save CPU
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

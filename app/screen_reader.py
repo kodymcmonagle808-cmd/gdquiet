@@ -456,6 +456,7 @@ class OcrLine:
     x: float = 0.0
     y: float = 0.0
     h: float = 0.0
+    w: float = 0.0
 
     @property
     def cy(self) -> float:
@@ -600,7 +601,7 @@ def pick_level_name(
 def level_label_candidates(lines: list[OcrLine], align_tolerance: float = 10.0) -> list[tuple[str, OcrLine]]:
     """Every OCR line that looks like a level label, top to bottom, as (label, line)."""
     found: list[tuple[str, OcrLine]] = []
-    cleaned = [(OcrLine(_clean_label_line(line.text), line.x, line.y, line.h)) for line in lines]
+    cleaned = [(OcrLine(_clean_label_line(line.text), line.x, line.y, line.h, line.w)) for line in lines]
     cleaned = [line for line in cleaned if line.text]
     stat_xs = sorted(line.x for line in cleaned if _is_label_stat_line(line.text) and re.search(r"[A-Za-z]", line.text))
     anchor_x: float | None = stat_xs[len(stat_xs) // 2] if stat_xs else None
@@ -764,13 +765,16 @@ class WinRtPercentOcr:
             text = str(getattr(line, "text", "") or "").strip()
             if not text:
                 continue
-            x = y = h = 0.0
+            x = y = h = w = 0.0
             try:
-                rect = next(iter(line.words)).bounding_rect
-                x, y, h = float(rect.x) / scale, float(rect.y) / scale, float(rect.height) / scale
+                rects = [word.bounding_rect for word in line.words]
+                first = rects[0]
+                right = max(float(r.x) + float(r.width) for r in rects)
+                x, y, h = float(first.x) / scale, float(first.y) / scale, float(first.height) / scale
+                w = right / scale - x
             except Exception:
                 pass
-            out.append(OcrLine(text, x, y, h))
+            out.append(OcrLine(text, x, y, h, w))
         return out
 
     def read_percent_with_meta(
@@ -1016,6 +1020,61 @@ def _crop_around(img: Image.Image, lines: list[OcrLine], prefer_y: float | None)
     return img.crop((0, top, img.width, min(img.height, top + 2 * half)))
 
 
+def find_level_label_box(
+    target_process: str, scans: int = 4
+) -> tuple[dict[str, Any] | None, str, str]:
+    """Find the Eclipse level label on screen and return a box around it.
+
+    Scans the left 45% of the game window a few times, takes the level label
+    seen most often (labels with a level ID win over plain text), and returns
+    (window-relative region, label text, problem). The region is None when
+    nothing was found; `problem` then says why.
+    """
+    win = find_window_client_rect(target_process)
+    if win is None:
+        return None, "", f"Geometry Dash ({target_process}) isn't open, or its window can't be found."
+    wx, wy, ww, wh = win
+    area = {"left": wx, "top": wy, "width": max(80, int(ww * 0.45)), "height": max(80, wh)}
+    if not region_shows_process(area, target_process):
+        return None, "", "Another window is covering Geometry Dash. Bring the game to the front and try again."
+    ocr = WinRtPercentOcr()
+    found: list[tuple[str, OcrLine]] = []
+    try:
+        if not ocr.available():
+            return None, "", "Windows OCR isn't available. Install an OCR language pack in Windows settings."
+        with mss.MSS() as sct:
+            for i in range(max(1, scans)):
+                lines, img = read_level_label_lines(sct, ocr, area, target_process)
+                candidates = level_label_candidates(lines, max(10.0, img.width * 0.02))
+                with_id = [c for c in candidates if split_level_id(c[0])[1]]
+                found.extend(with_id or candidates)
+                if i + 1 < scans:
+                    time.sleep(0.2)
+    finally:
+        ocr.close()
+    if not found:
+        return None, "", (
+            "Couldn't find a level label. Start playing a level (not paused) with the Eclipse "
+            "{levelName} ({levelID}) label showing, then try again."
+        )
+    best_label = max(found, key=lambda c: sum(same_level_label(c[0], o[0]) for o in found))[0]
+    matching = sorted((ln for lbl, ln in found if same_level_label(lbl, best_label)), key=lambda ln: ln.cy)
+    line = matching[len(matching) // 2]
+    pad_x, pad_y = 8.0, max(6.0, line.h * 0.5)
+    left = max(0.0, line.x - pad_x)
+    top = max(0.0, line.y - pad_y)
+    width = min(ww - left, max(line.w + 80.0, 160.0))
+    height = min(wh - top, line.h + 2 * pad_y)
+    region = {
+        "kind": "window_rel",
+        "rx": round(left / ww, 5),
+        "ry": round(top / wh, 5),
+        "rw": round(width / ww, 5),
+        "rh": round(height / wh, 5),
+    }
+    return region, best_label, ""
+
+
 def probe_level_label(region: dict[str, Any] | None, target_process: str, scans: int = 3) -> LevelLabelProbe:
     """Scan the label box a few times right now and report what was read.
 
@@ -1186,6 +1245,14 @@ class ScreenPercentWatcher:
             self._level_pending_error = None
         return result
 
+    def _level_scan_wait(self, last_label_at: float) -> float:
+        """Scan every second while a label or a % has been seen recently; otherwise
+        (no Eclipse label set up, or sitting in menus) back off to every 5 seconds."""
+        now = time.monotonic()
+        recently_labelled = now - last_label_at < 30.0
+        recently_playing = self._debouncer.last_seen_at > 0 and now - self._debouncer.last_seen_at < 5.0
+        return 1.0 if recently_labelled or recently_playing else 5.0
+
     def _level_loop(self) -> None:
         """Reads the Eclipse level label about once a second on its own thread.
 
@@ -1195,6 +1262,7 @@ class ScreenPercentWatcher:
         muting is paused, so level profiles keep loading.
         """
         ocr = WinRtPercentOcr()
+        last_label_at = 0.0
         try:
             with mss.MSS() as sct:
                 while not self._stop.is_set():
@@ -1219,8 +1287,10 @@ class ScreenPercentWatcher:
                             # Don't feed the tracker; whatever is on top isn't the game.
                             self._post_level_result(None, None, None, status)
                         else:
+                            if title:
+                                last_label_at = time.monotonic()
                             self._post_level_result(self._level_name_tracker.update(title), raw, None, status)
-                    self._stop.wait(1.0)
+                    self._stop.wait(self._level_scan_wait(last_label_at))
         finally:
             ocr.close()
 

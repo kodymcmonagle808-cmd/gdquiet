@@ -354,6 +354,12 @@ class DiscordAuth:
                 self._message = "Sign-in cancelled."
 
     def _finish_attempt(self, attempt: int, session: dict[str, Any] | None, message: str) -> None:
+        try:
+            from diagnostics import log
+
+            log().info("Discord sign-in: %s", message)
+        except Exception:
+            pass
         with self._lock:
             if attempt != self._attempt:
                 return

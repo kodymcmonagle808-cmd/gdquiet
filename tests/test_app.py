@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ctypes
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -12,6 +13,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 APP_DIR = Path(__file__).resolve().parent.parent / "app"
 sys.path.insert(0, str(APP_DIR))
+os.environ.setdefault("GDQUIET_NO_LOG_FILE", "1")  # tests must not write the real log
 
 import common  # noqa: E402
 import config  # noqa: E402
@@ -313,7 +315,8 @@ class GDQuietTests(unittest.TestCase):
         self.assertNotIn("supabase_url", config.DEFAULT_CONFIG)
         self.assertNotIn("supabase_anon_key", config.DEFAULT_CONFIG)
         self.assertNotIn("session", config.DEFAULT_CONFIG)
-        self.assertFalse(config.DEFAULT_CONFIG["level_label_enabled"])
+        self.assertTrue(config.DEFAULT_CONFIG["level_label_enabled"])  # out of beta: on by default
+        self.assertTrue(config.DEFAULT_CONFIG["level_auto_add"])
         self.assertIsNone(config.DEFAULT_CONFIG["level_label_region"])
         self.assertNotIn("level_detection_beta", config.DEFAULT_CONFIG)
 
@@ -1123,7 +1126,7 @@ class GDQuietTests(unittest.TestCase):
         import web_ui
 
         with (
-            patch.object(web_ui, "load_config", return_value=dict(config.DEFAULT_CONFIG)),
+            patch.object(web_ui, "load_config", return_value=dict(config.DEFAULT_CONFIG, level_label_enabled=False, level_auto_add=False)),
             patch.object(web_ui, "save_config"),
             patch.object(web_ui, "list_mute_targets", return_value=[]),
             patch.object(web_ui, "list_open_window_processes", return_value=["geometrydash.exe"]),
@@ -1443,6 +1446,7 @@ class GDQuietTests(unittest.TestCase):
 
         cfg = dict(config.DEFAULT_CONFIG)
         cfg["level_label_enabled"] = True
+        cfg["level_auto_add"] = False
         cfg["watch_enabled"] = False
         cfg["mute_at_percent"] = 50.0
         with (
@@ -1827,6 +1831,132 @@ class GDQuietTests(unittest.TestCase):
             after = {**before, "id:1": {**before["id:1"], "mute_at_percent": 12.0}}
             self.assertTrue(app._replace_level_profiles(after, before))
             self.assertEqual(app.cfg["mute_at_percent"], 12.0)
+
+    def test_diagnostics_report_has_events_and_no_secrets(self) -> None:
+        import diagnostics
+
+        cfg = dict(config.DEFAULT_CONFIG, level_label_enabled=True, mute_at_percent=10.0)
+        with web_app(cfg) as (app, api):
+            api.add_level("Back On Track", 10, "2")
+            app._on_level_result("Back On Track (2)", "Back On Track (2)", None, "ok")
+            app.auth._session = {
+                "access_token": "SECRET-ACCESS",
+                "refresh_token": "SECRET-REFRESH",
+                "expires_at": 9e9,
+                "user": {"id": "u1", "user_metadata": {"name": "kody"}},
+            }
+            report = api.get_diagnostics()
+        self.assertIn("GD Quiet diagnostics", report)
+        self.assertIn("Version: " + updater.APP_VERSION, report)
+        self.assertIn("id:2: name='Back On Track' id=2 on %=10", report)
+        self.assertIn("Level detected: Back On Track (2)", report)
+        self.assertIn("detected level: Back On Track (2)", report)
+        self.assertNotIn("SECRET", report)
+        self.assertTrue(any("Level detected" in line for line in diagnostics.recent_lines()))
+
+    def test_find_level_label_box_fits_the_label(self) -> None:
+        line = screen_reader.OcrLine
+        frames = [
+            [line("FPS: 240", 11, 80, 22, 90), line("kodycookie", 11, 400, 22, 110),
+             line("Back On Track (2)", 11, 280, 22, 200)],
+            [line("FPS: 240", 11, 80, 22, 90), line("Back On Track (2)", 11, 282, 22, 201)],
+        ]
+        calls = iter(frames * 3)
+
+        class FakeOcr:
+            def available(self):
+                return True
+
+            def close(self):
+                pass
+
+        class FakeMss:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+        from PIL import Image
+
+        with (
+            patch.object(screen_reader, "find_window_client_rect", return_value=(0, 0, 1920, 1080)),
+            patch.object(screen_reader, "region_shows_process", return_value=True),
+            patch.object(screen_reader, "WinRtPercentOcr", FakeOcr),
+            patch.object(screen_reader.mss, "MSS", FakeMss),
+            patch.object(screen_reader, "read_level_label_lines",
+                         side_effect=lambda *_a: (next(calls), Image.new("RGB", (864, 1080)))),
+            patch.object(screen_reader.time, "sleep"),
+        ):
+            region, label, problem = screen_reader.find_level_label_box("geometrydash.exe")
+        self.assertEqual((label, problem), ("Back On Track (2)", ""))
+        self.assertEqual(region["kind"], "window_rel")
+        # Box starts just left/above the label and is wider than the text.
+        self.assertAlmostEqual(region["rx"] * 1920, 3, delta=1)
+        self.assertAlmostEqual(region["ry"] * 1080, 282 - 11, delta=3)
+        self.assertGreaterEqual(region["rw"] * 1920, 200 + 60)
+
+        with (
+            patch.object(screen_reader, "find_window_client_rect", return_value=(0, 0, 1920, 1080)),
+            patch.object(screen_reader, "region_shows_process", return_value=False),
+        ):
+            region, _label, problem = screen_reader.find_level_label_box("geometrydash.exe")
+        self.assertIsNone(region)
+        self.assertIn("covering", problem)
+
+    def test_find_label_box_saves_region(self) -> None:
+        import web_ui
+
+        found = {"kind": "window_rel", "rx": 0.001, "ry": 0.25, "rw": 0.15, "rh": 0.04}
+        with web_app() as (app, api):
+            with patch.object(web_ui, "find_level_label_box", return_value=(found, "Back On Track (2)", "")):
+                st = api.find_label_box()
+            self.assertEqual(st["cfg"]["level_label_region"], found)
+            self.assertTrue(st["level_label"]["find"]["ok"])
+            with patch.object(web_ui, "find_level_label_box", return_value=(None, "", "Couldn't find a level label.")):
+                st = api.find_label_box()
+            self.assertEqual(st["cfg"]["level_label_region"], found)  # unchanged on failure
+            self.assertFalse(st["level_label"]["find"]["ok"])
+
+    def test_personal_best_and_attempts(self) -> None:
+        cfg = dict(config.DEFAULT_CONFIG, level_label_enabled=True, level_auto_add=False)
+        with web_app(cfg) as (app, api):
+            app._apply_mute_state = lambda *_a, **_k: None
+            api.add_level("Back On Track", 50, "2")
+            app._on_level_result("Back On Track (2)", "", None, "ok")
+
+            def play(*pcts):
+                for pct in pcts:
+                    app._on_screen_reading(reading(pct, pct >= 50))
+
+            play(0.0, 5.0, 12.0, 18.5, 18.6)   # attempt 1 reaches 18.6
+            play(98.0)                          # one-frame OCR misread
+            play(0.0, 0.0, 3.0, 25.0, 25.2)     # death -> attempt 2 reaches 25.2
+            play(0.0, 0.0)                      # attempt 3
+            app._flush_stats(force=True)
+            row = next(r for r in api.get_state()["levels"] if r["key"] == "id:2")
+            self.assertEqual(row["best"], 25.0)  # confirmed by two frames; the 98% misread ignored
+            self.assertEqual(row["attempts"], 3)
+            status = app._get_obs_overlay_status()
+            self.assertEqual(status["level"], "Back On Track")
+            self.assertEqual(status["best"], 25.0)
+
+            # Unsaved levels aren't tracked.
+            app._on_level_result("Unknown (77)", "", None, "ok")
+            play(0.0, 40.0, 41.0)
+            app._flush_stats(force=True)
+            self.assertNotIn("id:77", app.cfg["level_profiles"])
+
+    def test_level_scan_backs_off_when_nothing_is_happening(self) -> None:
+        import time as _time
+
+        watcher = screen_reader.ScreenPercentWatcher(get_settings=dict, on_reading=lambda _r: None)
+        now = _time.monotonic()
+        watcher._debouncer.last_seen_at = 0.0
+        self.assertEqual(watcher._level_scan_wait(0.0), 5.0)          # nothing seen: slow
+        self.assertEqual(watcher._level_scan_wait(now - 10), 1.0)      # label seen recently
+        watcher._debouncer.last_seen_at = now - 1
+        self.assertEqual(watcher._level_scan_wait(0.0), 1.0)          # playing (a % was read)
 
     def test_web_ui_turns_off_saved_beta_updates_on_start(self) -> None:
         import web_ui

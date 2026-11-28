@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -9,6 +10,7 @@ from urllib.request import Request, urlopen
 
 APP_DIR = Path(__file__).resolve().parent.parent / "app"
 sys.path.insert(0, str(APP_DIR))
+os.environ.setdefault("GDQUIET_NO_LOG_FILE", "1")  # tests must not write the real log
 
 from obs_overlay import OverlayServer  # noqa: E402
 import config  # noqa: E402

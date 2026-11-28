@@ -20,6 +20,7 @@ import psutil
 import webview
 
 from auth import DiscordAuth
+from diagnostics import build_report, install_crash_logging, log, setup_logging
 from level_sync import LevelSync
 from config import DEFAULT_CONFIG, app_data_dir, config_path, load_config, save_config
 from discord_hotkey import DiscordDeafenController, GlobalHotkeyWatcher, send_hotkey
@@ -41,6 +42,7 @@ from screen_reader import (
     ScreenTestSession,
     find_window_client_rect,
     format_level_label,
+    find_level_label_box,
     probe_level_label,
     split_level_id,
 )
@@ -233,6 +235,9 @@ class GDQuietWebApp:
         self.window: webview.Window | None = None
         self._maximized = False
 
+        setup_logging(app_data_dir())
+        install_crash_logging()
+        log().info("GD Quiet %s starting", APP_VERSION)
         self.cfg_lock = threading.RLock()
         self.cfg = load_config()
         self._beta_notice = ""
@@ -288,6 +293,16 @@ class GDQuietWebApp:
         self._level_test: dict[str, Any] | None = None
         # Set once a "{levelName} ({levelID})" label has been read this session.
         self._seen_id_labels = False
+        self._last_ignored_text = ""
+        self._label_find: dict[str, Any] | None = None
+        # Personal bests / attempts for the level being played (see _track_stats).
+        self._stats_key = ""
+        self._stats_peak = 0.0
+        self._stats_low = 0
+        self._stats_prev: float | None = None
+        self._stats_best = 0.0
+        self._stats_pending: dict[str, dict[str, float]] = {}
+        self._stats_last_flush = 0.0
 
         self.auth = DiscordAuth(app_data_dir() / "session.bin")
         self.auth.load()
@@ -679,6 +694,7 @@ class GDQuietWebApp:
                 "scan_status": self._level_scan_status_text(cfg_copy),
                 "mute_gate": self._level_mute_gate_text(cfg_copy),
                 "test": self._level_test,
+                "find": self._label_find,
             },
             "account": self.auth.to_state(),
             "level_sync": self.level_sync.to_state(),
@@ -740,6 +756,8 @@ class GDQuietWebApp:
             parsed = float(value)
             clamped = max(min_v, min(max_v, parsed))
             value = int(round(clamped)) if is_int else round(clamped, 3)
+        if key not in ("deafen_hotkey", "watch_toggle_hotkey"):
+            log().info("Setting changed: %s = %r", key, value)
 
         with self.cfg_lock:
             self.cfg[key] = value
@@ -1075,6 +1093,28 @@ class GDQuietWebApp:
             self._footer_message = "Saved current settings."
         return self.get_state()
 
+    def find_label_box(self) -> dict[str, Any]:
+        """Locate the Eclipse level label on screen and save a box around it."""
+        with self.cfg_lock:
+            target = str(self.cfg.get("target_process") or "geometrydash.exe")
+        try:
+            region, label, problem = find_level_label_box(target)
+        except Exception as exc:
+            region, label, problem = None, "", f"Couldn't search the screen: {exc}"
+        if region is None:
+            self._footer_message = problem
+            log().info("Find label box: %s", problem)
+            self._label_find = {"ok": False, "message": problem, "at": time.time()}
+            return self.get_state()
+        with self.cfg_lock:
+            self.cfg["level_label_region"] = region
+        self._save_cfg()
+        message = f"Found your level label: {label}"
+        self._footer_message = message
+        self._label_find = {"ok": True, "message": message, "at": time.time()}
+        log().info("Find label box: found %r, box %s", label, region)
+        return self.get_state()
+
     def reset_level_region(self) -> dict[str, Any]:
         with self.cfg_lock:
             self.cfg["level_label_region"] = None
@@ -1126,6 +1166,7 @@ class GDQuietWebApp:
         self._save_cfg()
         self._apply_mute_state(False)
         self._footer_message = reason
+        log().info(reason)
         return True
 
     def _activate_level_profile(self, level_label: str, key: str) -> None:
@@ -1160,6 +1201,13 @@ class GDQuietWebApp:
             self._active_level_name = format_level_label(*split_level_id(level_label))
         self._active_level_key = key
         self._save_cfg()
+        log().info(
+            "Level detected: %s (%s)%s",
+            self._active_level_name,
+            "switched on" if level_is_on else "added, switched off" if added else
+            "switched off" if isinstance(profile, dict) else "not saved",
+            "; watching turned on" if watch_turned_on else "",
+        )
         if not level_is_on and self._pause_auto_watching(
             f"Watching paused: {self._active_level_name} isn't switched on."
         ):
@@ -1196,6 +1244,8 @@ class GDQuietWebApp:
                     "app_count": len(profile.get("selected_apps") or []),
                     "apps": list(profile.get("selected_apps") or []),
                     "has_apps": isinstance(profile.get("selected_apps"), list),
+                    "best": float(profile.get("best_percent") or 0.0),
+                    "attempts": int(profile.get("attempts") or 0),
                     "active": key == self._active_level_key,
                 }
             )
@@ -1236,9 +1286,11 @@ class GDQuietWebApp:
             self.cfg["level_profiles"] = profiles
         self._save_cfg()
         self._footer_message = f"{'Updated' if existing else 'Added'} {format_level_label(level_name, lid)}."
+        log().info("Level %s by hand: %s, %% %s", "updated" if existing else "added", format_level_label(level_name, lid), profile.get("mute_at_percent"))
         return self.get_state()
 
     def set_level_enabled(self, key: str, enabled: bool) -> dict[str, Any]:
+        log().info("Level %s switched %s", key, "on" if enabled else "off")
         with self.cfg_lock:
             profiles = dict(self.cfg.get("level_profiles") or {})
             profile = profiles.get(key)
@@ -1262,6 +1314,7 @@ class GDQuietWebApp:
                 pct = round(max(0.0, min(100.0, float(threshold))), 3)
             except (TypeError, ValueError):
                 return self.get_state()
+        log().info("Level %s %% set to %s", key, pct)
         with self.cfg_lock:
             profiles = dict(self.cfg.get("level_profiles") or {})
             profile = profiles.get(key)
@@ -1314,6 +1367,7 @@ class GDQuietWebApp:
         self._save_cfg()
         if isinstance(removed, dict):
             self._footer_message = f"Removed {removed.get('name') or key}."
+            log().info("Level removed: %s", key)
         return self.get_state()
 
     # ---- Level sync (Discord account) ----
@@ -1342,6 +1396,28 @@ class GDQuietWebApp:
     def sync_levels_now(self) -> dict[str, Any]:
         self.level_sync.request_sync()
         return self.get_state()
+
+    def get_diagnostics(self) -> str:
+        """Text for the "Copy diagnostics" button: settings, state and recent events."""
+        with self.cfg_lock:
+            cfg_copy = deepcopy(self.cfg)
+        with self.reading_lock:
+            reading = self._latest_reading
+        account = self.auth.to_state()
+        extra = {
+            "watching": cfg_copy.get("watch_enabled"),
+            "muted": bool(self.current_want_mute),
+            "last percent read": None if reading is None else reading.percent,
+            "screen status": None if reading is None else reading.status_text,
+            "detected level": self._active_level_name or "(none)",
+            "level scan": self._level_scan_status_text(cfg_copy),
+            "level muting": self._level_mute_gate_text(cfg_copy) or "(normal % muting)",
+            "watching turned on by a level": self._watch_auto_on,
+            "signed in": account.get("status") == "signed_in",
+            "level sync": self.level_sync.to_state(),
+            "last label OCR": (self._last_level_label_raw or "")[:200],
+        }
+        return build_report(APP_VERSION, cfg_copy, extra)
 
     # ---- Discord account (Supabase) ----
 
@@ -1390,6 +1466,14 @@ class GDQuietWebApp:
         """Called by the level-label thread after each scan (runs even while muting is paused)."""
         if self._closing or not self.cfg.get("level_label_enabled", False):
             return
+        new_status = "error" if error else "covered" if status == "covered" else "no_window" if raw is None else "scanning"
+        if new_status != self._level_scan_status:
+            log().info(
+                "Level scan: %s%s",
+                {"error": "error", "covered": "game covered by another window", "no_window": "game not found",
+                 "scanning": "reading labels"}[new_status],
+                f" ({error})" if error else "",
+            )
         if error:
             self._level_detection_error = error
             self._level_scan_status = "error"
@@ -1422,6 +1506,9 @@ class GDQuietWebApp:
                 if not level_id and uses_ids:
                     # Plain text that isn't a saved level (menu words, usernames)
                     # while you use ID labels: not a level, so change nothing.
+                    if level_name != self._last_ignored_text:
+                        self._last_ignored_text = level_name
+                        log().info("Ignored text without a level ID: %r", level_name)
                     return
                 key = level_key(name, level_id)
             if key and key != self._active_level_key:
@@ -1546,6 +1633,15 @@ class GDQuietWebApp:
             or self._current_fade_volume is None
             or now_m - self._last_audio_enforce_at >= 0.15
         )
+        if mute_changed:
+            log().info(
+                "%s at %s (threshold %g%%%s%s)",
+                ("Ducked" if audio_mode == "duck" else "Muted") if effective_mute else "Restored audio",
+                "?%" if reading.percent is None else f"{reading.percent:g}%",
+                threshold,
+                f", level {self._active_level_name}" if self._active_level_name else "",
+                "" if level_ok else ", blocked: level has no switched-on %",
+            )
         if mute_changed or fade_due:
             if effective_mute or fade_due:
                 self._last_audio_enforce_at = now_m
@@ -1559,8 +1655,87 @@ class GDQuietWebApp:
             self._last_audio_enforce_at = now_m
             self._apply_mute_state(True, force_reapply=True)
 
+        self._track_stats(reading, testing)
+
         with self.reading_lock:
             self._latest_reading = reading
+
+    # ---- Personal bests ----
+
+    def _track_stats(self, reading: ScreenReading, testing: bool) -> None:
+        """Record the best % and attempt count for the saved level being played.
+
+        A new best needs two frames in a row above it (one OCR misread can't
+        set a fake best). A confirmed drop below the attempt's peak (death or
+        restart) counts as a new attempt; entering a level counts as one too.
+        """
+        key = self._active_level_key
+        pct = reading.percent
+        if testing or not key or pct is None or not reading.is_playing:
+            self._stats_prev = None
+            return
+        with self.cfg_lock:
+            profile = (self.cfg.get("level_profiles") or {}).get(key)
+        if not isinstance(profile, dict):
+            return
+        pending = self._stats_pending.setdefault(key, {"best": 0.0, "attempts": 0})
+        if key != self._stats_key:
+            self._flush_stats(force=True)
+            pending = self._stats_pending.setdefault(key, {"best": 0.0, "attempts": 0})
+            self._stats_key = key
+            self._stats_peak = pct
+            self._stats_low = 0
+            self._stats_prev = None
+            self._stats_best = float(profile.get("best_percent") or 0.0)
+            pending["attempts"] += 1
+        if pct < self._stats_peak - 1.0:
+            self._stats_low += 1
+            if self._stats_low >= 2:
+                pending["attempts"] += 1
+                self._stats_peak = pct
+                self._stats_low = 0
+        else:
+            self._stats_low = 0
+            self._stats_peak = max(self._stats_peak, pct)
+        if self._stats_prev is not None:
+            confirmed = min(pct, self._stats_prev)
+            if confirmed > self._stats_best + 0.005:
+                self._stats_best = round(confirmed, 2)
+                pending["best"] = self._stats_best
+                if self._stats_best >= 99.95:
+                    log().info("Level complete: %s (100%%)", self._active_level_name)
+        self._stats_prev = pct
+        due = time.monotonic() - self._stats_last_flush
+        if (pending["best"] and due >= 5.0) or due >= 30.0:
+            self._flush_stats()
+
+    def _flush_stats(self, force: bool = False) -> None:
+        """Write pending bests/attempts into the level profiles (and so to sync)."""
+        if not self._stats_pending:
+            return
+        self._stats_last_flush = time.monotonic()
+        changed = False
+        with self.cfg_lock:
+            profiles = dict(self.cfg.get("level_profiles") or {})
+            for key, pending in list(self._stats_pending.items()):
+                profile = profiles.get(key)
+                if not isinstance(profile, dict) or not (pending["best"] or pending["attempts"]):
+                    continue
+                updated = dict(profile)
+                old_best = float(profile.get("best_percent") or 0.0)
+                if pending["best"] > old_best:
+                    updated["best_percent"] = pending["best"]
+                    log().info("New best on %s: %g%%", profile.get("name") or key, pending["best"])
+                if pending["attempts"]:
+                    updated["attempts"] = int(profile.get("attempts") or 0) + int(pending["attempts"])
+                if updated != profile:
+                    profiles[key] = updated
+                    changed = True
+            self._stats_pending = {}
+            if changed:
+                self.cfg["level_profiles"] = profiles
+        if changed:
+            self._save_cfg()
 
     def _apply_worker(self) -> None:
         restore_retries = 0
@@ -1658,6 +1833,8 @@ class GDQuietWebApp:
             "threshold": threshold,
             "muted": bool(self.current_want_mute or self.audio_ctrl.is_muted or self.discord_ctrl.deafened_by_us),
             "ducking": bool(self.audio_ctrl.is_ducking),
+            "level": split_level_id(self._active_level_name)[0] if self._active_level_name else "",
+            "best": self._stats_best if self._stats_key and self._stats_key == self._active_level_key else None,
         }
 
     def _queue_obs_overlay_control(self, payload: dict[str, Any]) -> bool:
@@ -1778,6 +1955,7 @@ class GDQuietWebApp:
             with self.cfg_lock:
                 include_pre = bool(self.cfg.get("beta_updates", False))
             info = check_for_update(current_version=APP_VERSION, include_prereleases=include_pre)
+            log().info("Update check: %s", f"v{info.latest_version} available" if info.update_available else "up to date")
             self._refresh_latest_stable_locked()
             if info.update_available:
                 self._pending_update = info
@@ -1794,6 +1972,7 @@ class GDQuietWebApp:
                     else:
                         self._footer_message = f"You are up to date (v{APP_VERSION})."
         except UpdateError as exc:
+            log().warning("Update check failed: %s", exc)
             self._update_btn_text = "Check for updates"
             if not silent:
                 self._footer_message = f"Update check failed: {exc}"
@@ -1948,6 +2127,10 @@ class GDQuietWebApp:
             return
         self._closing = True
         try:
+            self._flush_stats(force=True)
+        except Exception:
+            pass
+        try:
             self.level_sync.stop()
         except Exception:
             pass
@@ -2074,6 +2257,9 @@ class WebApi:
     def reset_level_region(self) -> dict[str, Any]:
         return self._app.reset_level_region()
 
+    def find_label_box(self) -> dict[str, Any]:
+        return self._app.find_label_box()
+
     def save_setup(self) -> dict[str, Any]:
         return self._app.save_setup()
 
@@ -2097,6 +2283,9 @@ class WebApi:
 
     def sync_levels_now(self) -> dict[str, Any]:
         return self._app.sync_levels_now()
+
+    def get_diagnostics(self) -> str:
+        return self._app.get_diagnostics()
 
     def discord_sign_in(self) -> dict[str, Any]:
         return self._app.discord_sign_in()

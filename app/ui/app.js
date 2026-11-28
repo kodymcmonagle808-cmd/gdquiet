@@ -400,6 +400,14 @@
     $("lvl-status-dot").className =
       "dot " + (scan.startsWith("Scanning") ? "ok" : scan.startsWith("Scan error") ? "bad" : "wait");
     renderLevelTest(info.test);
+    const find = info.find;
+    const findMsg = $("lvl-find-msg");
+    const showFind = Boolean(find && Date.now() / 1000 - find.at < 30);
+    findMsg.hidden = !showFind;
+    if (showFind) {
+      findMsg.textContent = find.message;
+      findMsg.classList.toggle("bad", !find.ok);
+    }
     const raw = (info.last_raw || "").replace(/\s+/g, " ").trim();
     $("lvl-raw").textContent = "Raw OCR: " + (raw ? raw.slice(0, 120) : on ? "(nothing read yet)" : "(off)");
     renderLevels(state.levels || []);
@@ -503,10 +511,17 @@
         const armed = armedDeleteKey === l.key;
         const apps = !l.has_apps ? "Current apps" : l.app_count === 1 ? "1 app" : `${l.app_count} apps`;
         const idTxt = l.level_id ? `ID ${escapeHtml(l.level_id)} · ` : "No ID · ";
+        const statsTxt =
+          l.best || l.attempts
+            ? `<span class="lvl-stats">Best ${Number(l.best).toFixed(l.best >= 99.95 ? 0 : 2)}%${
+                l.attempts ? ` · ${l.attempts} ${l.attempts === 1 ? "attempt" : "attempts"}` : ""
+              }</span>`
+            : "";
         return `<div class="lvl-row${l.enabled ? "" : " off"}${l.active ? " active" : ""}" data-key="${key}">
           <div class="lvl-main">
             <b title="${escapeHtml(l.name)}">${escapeHtml(l.name)}</b>
             <span>${l.active ? '<em>Playing now</em> · ' : ""}${idTxt}<button type="button" class="lvl-apps-btn" data-level-apps title="Choose which apps this level mutes">${apps}</button></span>
+            ${statsTxt}
           </div>
           <div class="val lvl-pct"><input class="inp" data-level-threshold value="${l.threshold === null || l.threshold === undefined ? "" : Number(l.threshold)}" placeholder="—" aria-label="Threshold for ${escapeHtml(l.name)}" /><span class="unit">%</span></div>
           <button type="button" class="toggle${l.enabled ? " on" : ""}" data-level-toggle aria-label="Use settings for ${escapeHtml(l.name)}"></button>
@@ -1051,11 +1066,55 @@
       await mutate((a) => a.pick_region_now("level"));
       flashSaved();
     });
+    $("lvl-find-btn").addEventListener("click", async () => {
+      // Give the user time to switch to Geometry Dash and start playing.
+      const btn = $("lvl-find-btn");
+      btn.disabled = true;
+      for (let s = 5; s >= 1; s--) {
+        btn.textContent = `Switch to GD and play... ${s}`;
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      btn.textContent = "Looking...";
+      try {
+        await mutate((a) => a.find_label_box());
+        flashSaved();
+      } finally {
+        btn.textContent = "Find automatically";
+        btn.disabled = false;
+      }
+    });
     $("lvl-reset-btn").addEventListener("click", async () => {
       await mutate((a) => a.reset_level_region());
       flashSaved();
     });
 
+    $("copy-diag-btn").addEventListener("click", async () => {
+      const btn = $("copy-diag-btn");
+      if (!api()) return;
+      btn.disabled = true;
+      try {
+        const text = await api().get_diagnostics();
+        let copied = false;
+        try {
+          await navigator.clipboard.writeText(text);
+          copied = true;
+        } catch (_) {
+          // Clipboard blocked: fall back to a hidden textarea + execCommand.
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          copied = document.execCommand("copy");
+          ta.remove();
+        }
+        btn.textContent = copied ? "Copied - paste it to report a problem" : "Couldn't copy";
+      } finally {
+        btn.disabled = false;
+        setTimeout(() => (btn.textContent = "Copy diagnostics"), 2600);
+      }
+    });
     $("lvl-sync-btn").addEventListener("click", async () => {
       await mutate((a) => a.sync_levels_now());
     });

@@ -48,7 +48,7 @@ body{margin:0;padding:12px;background:transparent;color:var(--ink)}
 .body{padding:14px 14px 12px}
 .reading{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:10px}
 .percent{font-family:var(--mono);font-size:40px;line-height:1;font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink)}
-.reading-label{font-size:12px;color:var(--faint)}
+.reading-label{font-size:12px;color:var(--faint);max-width:300px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .meter{position:relative;height:7px;border-radius:1px;background:var(--sunken);border:1px solid var(--line);box-shadow:inset 0 1px 2px rgba(0,0,0,.35);overflow:visible}
 .fill{height:100%;width:0;background:var(--accent-ink);transition:width .16s linear}
 .panel.is-muted .fill{background:var(--red)}
@@ -78,7 +78,7 @@ button.primary:hover{background:var(--accent-hover)}
   <div class="body">
     <div class="reading">
       <div id="percent" class="percent">--%</div>
-      <div class="reading-label">Geometry Dash progress</div>
+      <div id="level-label" class="reading-label">Geometry Dash progress</div>
     </div>
     <div class="meter"><div id="fill" class="fill"></div><div id="thresh-tick" class="thresh-tick"></div></div>
     <div class="details">
@@ -109,6 +109,9 @@ async function refresh(){
     byId('panel').classList.toggle('is-muted',Boolean(data.muted));
     byId('percent').textContent=pct===null?'--%':`${pct.toFixed(1)}%`;
     byId('fill').style.width=pct===null?'0%':`${pct}%`;
+    const level=typeof data.level==='string'?data.level.trim():'';
+    const best=Number.isFinite(data.best)&&data.best>0?data.best:null;
+    byId('level-label').textContent=level?(best===null?level:`${level} · best ${best.toFixed(best>=99.95?0:1)}%`):'Geometry Dash progress';
     byId('thresh-tick').style.left=`${Math.max(0,Math.min(100,threshold))}%`;
     byId('threshold-text').textContent=`${threshold.toFixed(0)}%`;
     if(document.activeElement!==byId('threshold')){

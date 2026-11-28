@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 import unittest
@@ -8,6 +9,7 @@ from unittest.mock import patch
 
 APP_DIR = Path(__file__).resolve().parent.parent / "app"
 sys.path.insert(0, str(APP_DIR))
+os.environ.setdefault("GDQUIET_NO_LOG_FILE", "1")  # tests must not write the real log
 
 import level_sync  # noqa: E402
 from level_sync import fingerprint, merge_levels  # noqa: E402
@@ -73,6 +75,15 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(levels["id:1"]["mute_at_percent"], 90)
         self.assertEqual(levels["id:9"]["mute_at_percent"], 55)
         self.assertEqual(stamps["id:9"], 500.0)
+
+    def test_best_and_attempts_keep_the_higher_value(self) -> None:
+        base = baseline_of({"id:1": lvl("A", 50, best_percent=40.0, attempts=10)}, 100.0)
+        remote = {"id:1": {**lvl("A", 50, best_percent=72.5, attempts=30), "updated_at": 150.0}}
+        local = {"id:1": lvl("A", 55, best_percent=40.0, attempts=12)}  # newer % edit here
+        levels, _d, _s = merge_levels(local, base, {}, remote, {}, now=200.0)
+        self.assertEqual(levels["id:1"]["mute_at_percent"], 55)   # newest edit wins
+        self.assertEqual(levels["id:1"]["best_percent"], 72.5)    # best never goes down
+        self.assertEqual(levels["id:1"]["attempts"], 30)
 
     def test_old_tombstones_expire(self) -> None:
         now = 10_000_000.0

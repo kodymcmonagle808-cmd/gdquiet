@@ -382,6 +382,8 @@ h1 .beta-tag{font-size:10px;letter-spacing:.04em}
 .lvl-del{flex:none;font-size:11px;color:var(--faint);padding:2px 4px;min-width:52px;text-align:right}
 .lvl-del:hover{color:var(--red)}
 .lvl-del.armed{color:var(--red);font-weight:600}
+.lvl-empty b{color:var(--ink);font-weight:600}
+.lvl-empty code{font-family:var(--mono);font-size:11px;color:var(--accent-ink)}
 .lvl-empty{font-size:12px;color:var(--faint);padding:10px 0 2px;border-top:1px solid var(--line);line-height:1.45}
 .steps{margin:0;padding-left:20px;font-size:12px;color:var(--muted);line-height:1.5;display:flex;flex-direction:column;gap:4px}
 .steps b{color:var(--ink);font-weight:600}
@@ -433,3 +435,10 @@ h1 .beta-tag{font-size:10px;letter-spacing:.04em}
 .lvl-gate.bad{color:var(--amber)}
 
 .togrow .sub-desc code{font-family:var(--mono);font-size:10.5px;color:var(--accent-ink)}
+
+/* ---------- Levels: find label box ---------- */
+.lvl-find-msg{margin-top:10px;font-size:12px;color:var(--green);line-height:1.4}
+.lvl-find-msg.bad{color:var(--amber)}
+
+/* ---------- Levels: personal bests ---------- */
+.lvl-main .lvl-stats{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}

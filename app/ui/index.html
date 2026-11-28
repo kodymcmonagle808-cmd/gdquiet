@@ -48,7 +48,6 @@
       <button type="button" data-page="levels" id="nav-levels" hidden>
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 14V2.5"/><path d="M3.5 3h8.5l-1.8 2.8L12 8.5H3.5"/></svg>
         <span>Levels</span>
-        <span class="beta-tag">Beta</span>
       </button>
       <button type="button" data-page="settings">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"/></svg>
@@ -471,7 +470,7 @@
       <!-- ==================== LEVELS (beta) ==================== -->
       <section class="view" id="view-levels">
         <div class="page-head">
-          <h1>Levels <span class="beta-tag">Beta</span></h1>
+          <h1>Levels</h1>
           <span class="saved"><span class="saved-txt">Saved</span></span>
         </div>
 
@@ -506,7 +505,7 @@
                 </div>
                 <div class="lvl-list" id="lvl-list"></div>
                 <div class="lvl-empty" id="lvl-nomatch" hidden>No levels match your search.</div>
-                <div class="lvl-empty" id="lvl-empty">No levels yet. Add one above, or play a level with the Eclipse label showing and it'll appear here.</div>
+                <div class="lvl-empty" id="lvl-empty"><b>Get started:</b> add the <code>{levelName} ({levelID})</code> label in Eclipse (steps on the right), play a level, then press <b>Find automatically</b> under Label box. With Auto-add levels on, every level you play shows up here. You can also add levels by hand above.</div>
               </div>
             </div>
           </div>
@@ -552,10 +551,12 @@
               <div class="panel pad">
                 <p class="cap-note">By default GD Quiet reads the left 30% of the game window. If you drag a box around your level label, GD Quiet looks up and down from it too, because Eclipse's labels move when different labels are showing.</p>
                 <div class="custom">
-                  <button type="button" class="btn primary sm" id="lvl-drag-btn">Drag box on screen</button>
+                  <button type="button" class="btn primary sm" id="lvl-find-btn">Find automatically</button>
+                  <button type="button" class="btn ghost sm" id="lvl-drag-btn">Drag box on screen</button>
                   <button type="button" class="btn ghost sm" id="lvl-delay-btn">Pick with 3s delay</button>
                   <button type="button" class="btn ghost sm" id="lvl-reset-btn">Use left 30%</button>
                 </div>
+                <div class="lvl-find-msg" id="lvl-find-msg" hidden></div>
                 <div class="current">
                   <span>Label box:</span> <strong id="lvl-region-desc">Default · left 30% of the game window</strong>
                 </div>
@@ -602,20 +603,20 @@
           </div>
 
           <div class="panel-group">
-            <div class="panel-title">Discord &amp; experimental</div>
+            <div class="panel-title">Discord &amp; levels</div>
             <div class="panel pad-rows">
               <div class="togrow"><span>Enable Discord auto-deafen</span><button type="button" class="toggle" data-bool-key="auto_deafen" aria-label="Enable Discord auto-deafen"></button></div>
               <div class="setrow"><span class="l">Discord hotkey toggle cooldown</span><div class="val"><input class="inp" data-num-key="discord_cooldown_ms" /><span class="unit">ms</span></div><button type="button" class="apply" data-apply-key="discord_cooldown_ms">Apply</button></div>
               <div class="togrow">
-                <div><span>Per-level profiles from Eclipse label <span class="beta-tag">Beta</span></span><span class="sub-desc">Reads the Eclipse {levelName} ({levelID}) label to load each level's settings. Adds a Levels tab to the sidebar.</span></div>
+                <div><span>Per-level profiles from Eclipse label</span><span class="sub-desc">Reads the Eclipse {levelName} ({levelID}) label to load each level's settings. Adds a Levels tab to the sidebar.</span></div>
                 <button type="button" class="toggle" data-bool-key="level_label_enabled" aria-label="Read level name from Eclipse label"></button>
               </div>
               <div class="togrow" id="set-level-only-row" hidden>
-                <div><span>Only use each level's % <span class="beta-tag">Beta</span></span><span class="sub-desc">Never uses the overall %: apps are only muted on levels switched on in the Levels tab, at that level's %.</span></div>
+                <div><span>Only use each level's %</span><span class="sub-desc">Never uses the overall %: apps are only muted on levels switched on in the Levels tab, at that level's %.</span></div>
                 <button type="button" class="toggle" data-bool-key="level_only_mute" aria-label="Only use each level's %"></button>
               </div>
               <div class="togrow" id="set-auto-add-row" hidden>
-                <div><span>Auto-add levels <span class="beta-tag">Beta</span></span><span class="sub-desc">Adds levels you play to the Levels tab with their name and ID (needs the {levelName} ({levelID}) label), switched off with no % until you set one.</span></div>
+                <div><span>Auto-add levels</span><span class="sub-desc">Adds levels you play to the Levels tab with their name and ID (needs the {levelName} ({levelID}) label), switched off with no % until you set one.</span></div>
                 <button type="button" class="toggle" data-bool-key="level_auto_add" aria-label="Auto-add levels"></button>
               </div>
             </div>
@@ -661,6 +662,7 @@
               <div class="path-row">
                 <div class="path" id="config-path-box"></div>
                 <button type="button" class="btn ghost sm" id="open-config-btn">Open folder</button>
+                <button type="button" class="btn ghost sm" id="copy-diag-btn">Copy diagnostics</button>
                 <button type="button" class="btn danger sm" id="reset-defaults-btn">Reset to defaults</button>
               </div>
             </div>

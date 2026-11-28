@@ -26,6 +26,7 @@ import urllib.parse
 import urllib.request
 
 from auth import DiscordAuth, supabase_settings
+from diagnostics import log
 
 SYNC_TABLE = "gdquiet_level_sync"
 TOMBSTONE_TTL_S = 90 * 24 * 3600
@@ -111,6 +112,12 @@ def merge_levels(
             continue  # malformed cloud entry with nothing usable
         t, _rank, profile = max(candidates, key=lambda c: (c[0], c[1]))
         if profile is not None:
+            # Stats only ever go up, so keep the higher value from either side.
+            others = [c[2] for c in candidates if isinstance(c[2], dict) and c[2] is not profile]
+            for stat in ("best_percent", "attempts"):
+                values = [p.get(stat) for p in [profile, *others] if isinstance(p.get(stat), (int, float))]
+                if values and max(values) != profile.get(stat):
+                    profile = {**profile, stat: max(values)}
             levels[key] = profile
             stamps[key] = t
 
@@ -243,8 +250,11 @@ class LevelSync:
 
     def _set(self, status: str, message: str = "") -> None:
         with self._lock:
+            changed = (status, message) != (self._status, self._message)
             self._status = status
             self._message = message
+        if changed and status in ("error", "signed_out"):
+            log().info("Level sync: %s%s", status, f" ({message})" if message else "")
 
     # ---- local state file (per account) ----
 
@@ -325,6 +335,8 @@ class LevelSync:
             self._last_synced_fp = fingerprint(levels)
             self._status = "synced"
             self._message = ""
+        if levels != local or cloud_levels != remote_levels:
+            log().info("Level sync: %d levels synced (%d deleted)", len(levels), len(deleted))
         return True
 
     def _loop(self) -> None:

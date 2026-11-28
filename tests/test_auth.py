@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import os
 import sys
 import tempfile
 import threading
@@ -14,6 +15,7 @@ from unittest.mock import patch
 
 APP_DIR = Path(__file__).resolve().parent.parent / "app"
 sys.path.insert(0, str(APP_DIR))
+os.environ.setdefault("GDQUIET_NO_LOG_FILE", "1")  # tests must not write the real log
 
 import auth  # noqa: E402
 
