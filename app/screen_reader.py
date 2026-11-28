@@ -39,7 +39,8 @@ _WHITE_LUT = [255 if v < 110 else max(0, 255 - int((v - 110) * 2.2)) for v in ra
 _LUMA_LUT = [255 if v < 165 else max(0, 255 - int((v - 165) * 2.8)) for v in range(256)]
 _DARK_INK_MASK = [255 if v < 245 else 0 for v in range(256)]
 
-_PERCENT_RE = re.compile(r"(\d{1,3}(?:[.,]\d{1,2})?)\s*%")
+# The lookbehind stops a match starting mid-number ("1852%" must not read as "852%").
+_PERCENT_RE = re.compile(r"(?<![\d.,])(\d{1,4}(?:[.,]\d{1,2})?)\s*%")
 # Default box for the Eclipse level-name label: the left 30% of the game window.
 DEFAULT_LEVEL_LABEL_REGION: dict[str, Any] = {"kind": "window_rel", "rx": 0.0, "ry": 0.0, "rw": 0.30, "rh": 1.0}
 
@@ -404,13 +405,52 @@ def preprocess_for_ocr(img: Image.Image, luma_fallback: bool = False) -> Image.I
     return gray.convert("RGBA")
 
 
-def parse_percent_from_text(text: str, last_percent: float | None = None) -> float | None:
+_DIGIT_LOOKALIKES = str.maketrans({"O": "0", "o": "0", "D": "0", "I": "1", "l": "1", "|": "1", "S": "5", "B": "8"})
+# A run of digits (and letters OCR confuses with digits) right before a '%'.
+_PERCENT_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9])([0-9OoDIl|SB]{1,4}(?:\s*[.,]\s*[0-9OoDIl|SB]{1,2})?)\s*%")
+
+
+def _normalize_percent_text(text: str) -> str:
+    norm = text.replace("\n", " ").replace("\r", " ")
+    # Windows OCR commonly reads bold outlined '%' as '0/0' or 'o/0'.
+    norm = re.sub(r"[0oO°]\s*/\s*[0oO]", "%", norm)
+
+    def fix_token(match: re.Match[str]) -> str:
+        token = match.group(1)
+        # Only fix letters inside a token that already has a real digit, or is a
+        # lone O ("O%" is 0%); words that happen to end in '%' are left alone.
+        if not any(ch.isdigit() for ch in token) and token not in ("O", "o"):
+            return match.group(0)
+        token = re.sub(r"\s+", "", token).translate(_DIGIT_LOOKALIKES)
+        return f"{token}%"
+
+    return _PERCENT_TOKEN_RE.sub(fix_token, norm)
+
+
+def percent_decimal_places(text: str) -> int | None:
+    """Decimal places shown in the first % reading in `text` (None if it has none)."""
+    match = _PERCENT_RE.search(_normalize_percent_text(text or ""))
+    if match is None:
+        return None
+    raw = match.group(1).replace(",", ".")
+    return len(raw.split(".", 1)[1]) if "." in raw else 0
+
+
+def parse_percent_from_text(
+    text: str,
+    last_percent: float | None = None,
+    decimal_places: int | None = None,
+) -> float | None:
+    """Parse the progress % from OCR text.
+
+    `decimal_places` is how many decimals the game has been showing (e.g. 2 for
+    "13.16%"). When it's set, a reading with no decimal point means OCR dropped
+    the point: "476%" is read as 4.76, and one too short to place it ("44%")
+    is skipped rather than trusted.
+    """
     if not text:
         return None
-    norm = text.replace("\n", " ").replace("\r", " ")
-    # Windows OCR commonly reads bold outlined '%' as '0/0' or 'o/0', and '0%' as 'O%'.
-    norm = re.sub(r"[0oO°]\s*/\s*[0oO]", "%", norm)
-    norm = re.sub(r"(?<![A-Za-z0-9])[Oo](?=%)", "0", norm)
+    norm = _normalize_percent_text(text)
 
     candidates: list[float] = []
     for match in _PERCENT_RE.finditer(norm):
@@ -419,7 +459,11 @@ def parse_percent_from_text(text: str, last_percent: float | None = None) -> flo
             val = float(raw)
         except ValueError:
             continue
-        if val > 100.0 and "." not in raw:
+        if "." not in raw and decimal_places and raw != "100":
+            if len(raw) <= decimal_places:
+                continue
+            val = int(raw) / (10 ** decimal_places)
+        elif val > 100.0 and "." not in raw:
             if len(raw) == 3:
                 val = val / 10.0
             elif len(raw) == 4:
@@ -744,9 +788,39 @@ class LevelNameTracker:
 class WinRtPercentOcr:
     """Thread-affine Windows.Media.Ocr recognizer for fast in-memory crops."""
 
+    # Readings in a row with the same decimals before that format is trusted,
+    # and readings in a row without decimals before it's dropped again (the
+    # player switched decimals off).
+    DECIMALS_LEARN_AFTER = 5
+    DECIMALS_FORGET_AFTER = 8
+
     def __init__(self) -> None:
         self._loop = asyncio.new_event_loop()
         self._engine = wmo.OcrEngine.try_create_from_user_profile_languages()
+        self.decimal_places: int | None = None
+        self._seen_places: int | None = None
+        self._seen_streak = 0
+        self._no_decimal_streak = 0
+
+    def _note_decimals(self, text: str) -> None:
+        """Learn how many decimals the game shows from successful readings."""
+        places = percent_decimal_places(text)
+        if places is None:
+            return
+        if places == 0:
+            self._seen_streak = 0
+            self._no_decimal_streak += 1
+            if self._no_decimal_streak >= self.DECIMALS_FORGET_AFTER:
+                self.decimal_places = None
+            return
+        self._no_decimal_streak = 0
+        if places == self._seen_places:
+            self._seen_streak += 1
+        else:
+            self._seen_places = places
+            self._seen_streak = 1
+        if self._seen_streak >= self.DECIMALS_LEARN_AFTER:
+            self.decimal_places = places
 
     def available(self) -> bool:
         return self._engine is not None
@@ -839,7 +913,8 @@ class WinRtPercentOcr:
             text = self.recognize_gray(gray)
             if not first_text and text:
                 first_text = text
-            pct = parse_percent_from_text(text, last_percent=last_percent)
+            self._note_decimals(text)
+            pct = parse_percent_from_text(text, last_percent=last_percent, decimal_places=self.decimal_places)
             if pct is not None:
                 return pct, text, bbox, use_luma
         # Fallback: try raw RGBA OCR when preprocessing fails to find text.
@@ -849,7 +924,10 @@ class WinRtPercentOcr:
             )
             if raw_text:
                 first_text = raw_text
-                pct = parse_percent_from_text(raw_text, last_percent=last_percent)
+                self._note_decimals(raw_text)
+                pct = parse_percent_from_text(
+                    raw_text, last_percent=last_percent, decimal_places=self.decimal_places
+                )
                 if pct is not None:
                     return pct, raw_text, None, prefer_luma
         return None, first_text, None, prefer_luma
@@ -888,6 +966,7 @@ class PercentStateDebouncer:
         self.last_percent: float | None = None
         self.last_seen_at = 0.0
         self._low_streak = 0
+        self._full_streak = 0
         self._pending_jump = False
 
     def reset(self) -> None:
@@ -895,6 +974,7 @@ class PercentStateDebouncer:
         self.last_percent = None
         self.last_seen_at = 0.0
         self._low_streak = 0
+        self._full_streak = 0
         self._pending_jump = False
 
     def update(
@@ -909,6 +989,7 @@ class PercentStateDebouncer:
 
         if percent is None:
             self._low_streak = 0
+            self._full_streak = 0
             if self.last_seen_at > 0:
                 gap = ts - self.last_seen_at
                 # Hold mute longer when already muted: the % can go unreadable for a
@@ -934,8 +1015,13 @@ class PercentStateDebouncer:
 
         if unmute_at_100 and percent >= 99.95:
             self._low_streak = 0
-            self.is_muted = False
-            return False, True
+            self._full_streak += 1
+            # Like dying, finishing needs 2 frames in a row: a one-frame misread
+            # of "100%" mid-run would otherwise blip audio back on.
+            if not self.is_muted or self._full_streak >= 2:
+                self.is_muted = False
+            return self.is_muted, True
+        self._full_streak = 0
 
         if percent < threshold:
             self._low_streak += 1

@@ -359,6 +359,45 @@ class GDQuietTests(unittest.TestCase):
         self.assertEqual(screen_reader.parse_percent_from_text("00/0"), 0.0)
         self.assertIsNone(screen_reader.parse_percent_from_text("NO%"))
         self.assertIsNone(screen_reader.parse_percent_from_text("Attempt 42"))
+        # A dropped point on a 4-digit reading must not lose the leading digit.
+        self.assertEqual(screen_reader.parse_percent_from_text("1852%"), 18.52)
+        # Letters OCR confuses with digits, inside a % reading.
+        self.assertEqual(screen_reader.parse_percent_from_text("l2.5%"), 12.5)
+        self.assertEqual(screen_reader.parse_percent_from_text("1O.25%"), 10.25)
+        self.assertEqual(screen_reader.parse_percent_from_text("S.4%"), 5.4)
+        self.assertEqual(screen_reader.parse_percent_from_text("12 . 42%"), 12.42)
+        self.assertIsNone(screen_reader.parse_percent_from_text("BOSS%"))
+
+    def test_parse_percent_uses_known_decimal_format(self) -> None:
+        parse = screen_reader.parse_percent_from_text
+        # The game shows 2 decimals: a reading without a point dropped it.
+        self.assertEqual(parse("476%", decimal_places=2), 4.76)
+        self.assertEqual(parse("1316%", decimal_places=2), 13.16)
+        self.assertIsNone(parse("44%", decimal_places=2))  # too short to place the point
+        self.assertEqual(parse("44%", decimal_places=1), 4.4)
+        self.assertEqual(parse("100%", decimal_places=2), 100.0)
+        self.assertEqual(parse("13.16%", decimal_places=2), 13.16)
+        # Without a known format, the old reading is kept.
+        self.assertEqual(parse("44%"), 44.0)
+
+    def test_ocr_learns_and_forgets_decimal_format(self) -> None:
+        ocr = screen_reader.WinRtPercentOcr.__new__(screen_reader.WinRtPercentOcr)
+        ocr.decimal_places = None
+        ocr._seen_places = None
+        ocr._seen_streak = 0
+        ocr._no_decimal_streak = 0
+        for text in ("1.02%", "1.05%", "1.09%", "1.12%"):
+            ocr._note_decimals(text)
+        self.assertIsNone(ocr.decimal_places)
+        ocr._note_decimals("1.15%")
+        self.assertEqual(ocr.decimal_places, 2)
+        # One misread without a point doesn't forget the format...
+        ocr._note_decimals("44%")
+        self.assertEqual(ocr.decimal_places, 2)
+        # ...but the player switching decimals off does.
+        for _ in range(8):
+            ocr._note_decimals("45%")
+        self.assertIsNone(ocr.decimal_places)
 
     def test_level_name_from_eclipse_label_skips_stat_labels(self) -> None:
         extract = screen_reader.extract_level_name_from_label_text
@@ -535,7 +574,11 @@ class GDQuietTests(unittest.TestCase):
         # Already muted, stays muted
         self.assertEqual(deb.update(60.0, 50.0, True, now=1.5), (True, True))
         self.assertEqual(deb.update(61.0, 50.0, True, now=1.6), (True, True))
-        # Reaching 100% unmutes if enabled
+        # A one-frame "100%" misread mid-run doesn't unmute
+        self.assertEqual(deb.update(100.0, 50.0, True, now=1.62), (True, True))
+        self.assertEqual(deb.update(61.1, 50.0, True, now=1.64), (True, True))
+        # Reaching 100% (2 frames in a row) unmutes if enabled
+        self.assertEqual(deb.update(100.0, 50.0, True, now=1.68), (True, True))
         self.assertEqual(deb.update(100.0, 50.0, True, now=1.7), (False, True))
         # Missing percent past timeout unmutes
         self.assertEqual(deb.update(62.0, 50.0, True, now=2.0), (True, True))
@@ -1971,12 +2014,12 @@ class GDQuietTests(unittest.TestCase):
                     app._on_screen_reading(reading(pct, pct >= 50))
 
             play(0.0, 5.0, 12.0, 18.5, 18.6)   # attempt 1 reaches 18.6
-            play(98.0)                          # one-frame OCR misread
-            play(0.0, 0.0, 3.0, 25.0, 25.2)     # death -> attempt 2 reaches 25.2
+            play(98.0, 98.0)                    # two-frame OCR misread
+            play(0.0, 0.0, 3.0, 25.0, 25.2, 25.3)  # death -> attempt 2 reaches 25.3
             play(0.0, 0.0)                      # attempt 3
             app._flush_stats(force=True)
             row = next(r for r in api.get_state()["levels"] if r["key"] == "id:2")
-            self.assertEqual(row["best"], 25.0)  # confirmed by two frames; the 98% misread ignored
+            self.assertEqual(row["best"], 25.0)  # confirmed by three frames; the 98% misread ignored
             self.assertEqual(row["attempts"], 3)
             status = app._get_obs_overlay_status()
             self.assertEqual(status["level"], "Back On Track")

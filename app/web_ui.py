@@ -302,6 +302,7 @@ class GDQuietWebApp:
         self._stats_peak = 0.0
         self._stats_low = 0
         self._stats_prev: float | None = None
+        self._stats_prev2: float | None = None
         self._stats_best = 0.0
         self._stats_pending: dict[str, dict[str, float]] = {}
         self._stats_last_flush = 0.0
@@ -1707,14 +1708,15 @@ class GDQuietWebApp:
     def _track_stats(self, reading: ScreenReading, testing: bool) -> None:
         """Record the best % and attempt count for the saved level being played.
 
-        A new best needs two frames in a row above it (one OCR misread can't
-        set a fake best). A confirmed drop below the attempt's peak (death or
+        A new best needs three frames in a row above it (OCR often misreads
+        the same way on back-to-back frames, so two isn't enough). A confirmed drop below the attempt's peak (death or
         restart) counts as a new attempt; entering a level counts as one too.
         """
         key = self._active_level_key
         pct = reading.percent
         if testing or not key or pct is None or not reading.is_playing:
             self._stats_prev = None
+            self._stats_prev2 = None
             return
         with self.cfg_lock:
             profile = (self.cfg.get("level_profiles") or {}).get(key)
@@ -1728,6 +1730,7 @@ class GDQuietWebApp:
             self._stats_peak = pct
             self._stats_low = 0
             self._stats_prev = None
+            self._stats_prev2 = None
             self._stats_best = float(profile.get("best_percent") or 0.0)
             pending["attempts"] += 1
         if pct < self._stats_peak - 1.0:
@@ -1739,13 +1742,14 @@ class GDQuietWebApp:
         else:
             self._stats_low = 0
             self._stats_peak = max(self._stats_peak, pct)
-        if self._stats_prev is not None:
-            confirmed = min(pct, self._stats_prev)
+        if self._stats_prev is not None and self._stats_prev2 is not None:
+            confirmed = min(pct, self._stats_prev, self._stats_prev2)
             if confirmed > self._stats_best + 0.005:
                 self._stats_best = round(confirmed, 2)
                 pending["best"] = self._stats_best
                 if self._stats_best >= 99.95:
                     log().info("Level complete: %s (100%%)", self._active_level_name)
+        self._stats_prev2 = self._stats_prev
         self._stats_prev = pct
         due = time.monotonic() - self._stats_last_flush
         if (pending["best"] and due >= 5.0) or due >= 30.0:

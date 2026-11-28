@@ -15,11 +15,14 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.7.4"
+APP_VERSION = "4.7.5"
 PATCH_NOTES = """\
-- Fixed audio briefly coming back mid-run when the % couldn't be read for a second. Muting now holds for up to 2.5 seconds without a reading
-- The diagnostics log now says how long the % was missing when audio is restored
-- Update checks are only logged when the result changes, so the log stays readable
+- More accurate % reading: GD Quiet learns how many decimals your game shows, so a dropped decimal point is read correctly (4.76%, not 47.6%) or skipped
+- Fixed 18.52% sometimes being read as 85.2%
+- Letters OCR mixes up with numbers (like l for 1 or O for 0) are now read as numbers
+- Fixed a one-frame misread of 100% briefly bringing audio back mid-run
+- Personal bests now need 3 matching frames, so a repeated misread can't set a fake best
+- Fixed signing out sometimes not sticking if it happened while your sign-in was being refreshed
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

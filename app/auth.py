@@ -321,10 +321,15 @@ class DiscordAuth:
                 if "reach Supabase" not in str(exc):
                     self._clear(f"Signed out: {exc}")
                 return None
-            self._persist(fresh)
             with self._lock:
-                if self._session is session:
+                still_current = self._session is session
+                if still_current:
                     self._session = fresh
+            if not still_current:
+                # Signed out (or signed in again) while refreshing: don't write
+                # the old account's session back to disk.
+                return None
+            self._persist(fresh)
             return str(fresh["access_token"])
 
     # ---- sign in / out ----

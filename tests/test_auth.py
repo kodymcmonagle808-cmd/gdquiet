@@ -188,6 +188,22 @@ class AuthTests(unittest.TestCase):
             self.assertIsNone(ctl.access_token())
         self.assertEqual(ctl.to_state()["status"], "signed_in")
 
+    def test_sign_out_during_refresh_does_not_resave_session(self) -> None:
+        auth.save_session(self.session_path, fake_session(expires_in=-10))
+        ctl = auth.DiscordAuth(self.session_path)
+        with patch.object(threading.Thread, "start"):
+            ctl.load()
+
+        def refresh_then_sign_out(*_args):
+            ctl.sign_out()  # the user signs out while the refresh is in flight
+            return fake_session()
+
+        with patch.object(auth, "refresh_session", side_effect=refresh_then_sign_out):
+            with patch.object(auth, "_post_json"):
+                self.assertIsNone(ctl.access_token())
+        self.assertFalse(ctl.signed_in)
+        self.assertFalse(self.session_path.exists())
+
     def test_unconfigured_build_disables_sign_in(self) -> None:
         with patch.object(auth, "supabase_settings", return_value=("", "")):
             ctl = auth.DiscordAuth(self.session_path)
