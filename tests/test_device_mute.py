@@ -151,14 +151,16 @@ class KeepAudioDefaultTests(unittest.TestCase):
             with patch.object(config, "config_path", return_value=path):
                 return config.load_config()
 
-    def test_off_by_default(self) -> None:
-        self.assertFalse(self.load({})["keep_audio_in_recordings"])
+    def test_on_by_default(self) -> None:
+        self.assertTrue(self.load({})["keep_audio_in_recordings"])
 
-    def test_v480_default_on_is_turned_off(self) -> None:
-        # 4.8.0 saved the setting as on without the user choosing it.
-        self.assertFalse(self.load({"keep_audio_in_recordings": True})["keep_audio_in_recordings"])
+    def test_v481_default_off_is_turned_back_on(self) -> None:
+        # 4.8.1 saved the setting as off without the user choosing it.
+        self.assertTrue(self.load({"keep_audio_in_recordings": False})["keep_audio_in_recordings"])
 
     def test_users_choice_is_kept(self) -> None:
+        cfg = self.load({"keep_audio_in_recordings": False, "keep_audio_in_recordings_chosen": True})
+        self.assertFalse(cfg["keep_audio_in_recordings"])
         cfg = self.load({"keep_audio_in_recordings": True, "keep_audio_in_recordings_chosen": True})
         self.assertTrue(cfg["keep_audio_in_recordings"])
 

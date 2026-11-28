@@ -48,7 +48,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "audio_mode": "mute",
     "ducking_volume": 20.0,
     # Mute/duck your output device instead of apps, so recordings keep the audio.
-    "keep_audio_in_recordings": False,
+    "keep_audio_in_recordings": True,
     # True once the user has switched the setting above themselves.
     "keep_audio_in_recordings_chosen": False,
     "fade_in_mode": "off",
@@ -72,10 +72,11 @@ def load_config() -> dict[str, Any]:
     # reading the Eclipse level-name label.
     for legacy_key in _LEGACY_KEYS:
         data.pop(legacy_key, None)
-    # 4.8.0 turned "Keep audio in recordings" on for everyone; 4.8.1 makes it
-    # off by default again, so undo that for anyone who didn't pick it.
+    # The default for "Keep audio in recordings" changed between releases
+    # (on in 4.8.0, off in 4.8.1, on again from 4.8.2). Only a choice made in
+    # the app sticks; everyone else follows the current default.
     if not data.get("keep_audio_in_recordings_chosen"):
-        data["keep_audio_in_recordings"] = False
+        data["keep_audio_in_recordings"] = DEFAULT_CONFIG["keep_audio_in_recordings"]
     return data
 
 

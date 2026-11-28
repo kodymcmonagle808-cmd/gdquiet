@@ -7,7 +7,7 @@ Standalone Windows app (`GDQuiet.exe`) that reads your level percentage directly
 - **No Geode Mod Needed:** Reads the percentage text directly from the top 10% of `GeometryDash.exe` (or drag your own box with **Pick Screen Region**).
 - **Per-Window Audio Controls:** Pick exactly which open windows or audio apps are affected past your chosen threshold, leaving manually muted apps untouched.
 - **Mute or Duck Audio:** Mute selected apps or lower their volume to a configurable level, restoring their previous volume when the trigger ends.
-- **Keep Audio in Recordings (optional):** Muting an app also removes it from OBS recordings. Turn on **Settings → Keep audio in recordings** to mute your headphones/speakers instead: you hear nothing (Geometry Dash included), but OBS keeps recording everything. Use **Test** next to it to check it works with your output device.
+- **Keep Audio in Recordings (on by default):** GD Quiet mutes your headphones/speakers instead of individual apps, so you hear nothing (Geometry Dash included) while OBS keeps recording everything. Use **Settings → Keep audio in recordings → Test** to check it works with your output device. Turn it off to mute only the apps you select (they're then also muted in recordings).
 - **Fade Before Threshold:** Optionally lower selected-app volume gradually before the threshold, with slow and fast fade ranges.
 - **Discord Auto-Deafen:** Record your Discord **Toggle Deafen** hotkey so Discord automatically deafens above your threshold and undeafens on death, exit, or 100%.
 - **Global % Checks Toggle Keybind:** Bind a global Windows keybind on **Overview** to pause or resume `%` watching and audio muting anytime, even while Geometry Dash is focused.
