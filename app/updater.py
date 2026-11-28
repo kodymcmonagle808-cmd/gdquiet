@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import hashlib
 import json
@@ -15,7 +15,7 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.7.2"
+APP_VERSION = "4.7.3"
 PATCH_NOTES = """\
 - Clearer sync entries in the event log: they now list which levels were sent and received
 - Bug check pass: no other problems found in the logs or tests

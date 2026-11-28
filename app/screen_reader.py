@@ -872,18 +872,28 @@ class WinRtPercentOcr:
 class PercentStateDebouncer:
     """Converts noisy frame-by-frame OCR readings into clean mute/unmute transitions."""
 
+    # A rise bigger than this between two consecutive readings can't be real play.
+    # (plus MAX_RISE_PER_S for each second between them, so slow scans or very
+    # short levels never trip it).
+    MAX_JUMP_PER_FRAME = 5.0
+    MAX_RISE_PER_S = 10.0
+    # Only treat the previous reading as context if it's this recent.
+    MAX_JUMP_CONTEXT_S = 1.0
+
     def __init__(self, missing_timeout_s: float = 0.35) -> None:
         self.missing_timeout_s = missing_timeout_s
         self.is_muted = False
         self.last_percent: float | None = None
         self.last_seen_at = 0.0
         self._low_streak = 0
+        self._pending_jump = False
 
     def reset(self) -> None:
         self.is_muted = False
         self.last_percent = None
         self.last_seen_at = 0.0
         self._low_streak = 0
+        self._pending_jump = False
 
     def update(
         self,
@@ -909,8 +919,13 @@ class PercentStateDebouncer:
                 return self.is_muted, True
             return False, False
 
+        prev_percent = self.last_percent
+        prev_seen_at = self.last_seen_at
         self.last_seen_at = ts
         self.last_percent = percent
+
+        if percent < threshold or (unmute_at_100 and percent >= 99.95):
+            self._pending_jump = False
 
         if unmute_at_100 and percent >= 99.95:
             self._low_streak = 0
@@ -925,11 +940,36 @@ class PercentStateDebouncer:
             return self.is_muted, True
 
         self._low_streak = 0
+        if not self.is_muted and self._is_suspicious_jump(prev_percent, percent, prev_seen_at, ts):
+            # A jump of several percent in one frame is physically impossible in
+            # GD (progress creeps up a fraction of a percent per frame).  It's
+            # almost always OCR dropping a decimal point (4.4% -> 44%), so wait
+            # for the next frame to confirm before muting.
+            self._pending_jump = True
+            return False, True
+        self._pending_jump = False
         # percent >= threshold: mute immediately (1 frame).  The 2-frame guard
         # is only used for *un*muting to avoid false unmutes from OCR glitches.
         self.is_muted = True
 
         return True, True
+
+    def _is_suspicious_jump(
+        self,
+        prev_percent: float | None,
+        percent: float,
+        prev_seen_at: float,
+        now: float,
+    ) -> bool:
+        if self._pending_jump:
+            # This frame is the confirmation of an earlier jump.
+            return False
+        if prev_percent is None or prev_seen_at <= 0:
+            return False
+        if now - prev_seen_at > self.MAX_JUMP_CONTEXT_S:
+            return False
+        allowed = self.MAX_JUMP_PER_FRAME + self.MAX_RISE_PER_S * max(0.0, now - prev_seen_at)
+        return percent - prev_percent > allowed
 
 
 @dataclass

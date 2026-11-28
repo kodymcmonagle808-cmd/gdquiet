@@ -528,8 +528,9 @@ class GDQuietTests(unittest.TestCase):
         # 0% death also needs 2 consecutive frames (avoids 1-frame OCR glitch)
         self.assertEqual(deb.update(0.0, 50.0, True, now=1.2), (True, True))
         self.assertEqual(deb.update(0.0, 50.0, True, now=1.25), (False, True))
-        # Jump from 0 -> 88 now mutes instantly (muting is always 1-frame)
-        self.assertEqual(deb.update(88.0, 50.0, True, now=1.3), (True, True))
+        # Impossible jump from 0 -> 88 is confirmed on the next frame before muting
+        self.assertEqual(deb.update(88.0, 50.0, True, now=1.3), (False, True))
+        self.assertEqual(deb.update(88.1, 50.0, True, now=1.35), (True, True))
         self.assertEqual(deb.update(12.0, 50.0, True, now=1.4), (True, True))
         # Already muted, stays muted
         self.assertEqual(deb.update(60.0, 50.0, True, now=1.5), (True, True))
@@ -543,15 +544,15 @@ class GDQuietTests(unittest.TestCase):
 
     def test_percent_debouncer_keeps_threshold_confirmation_across_brief_ocr_gap(self) -> None:
         deb = screen_reader.PercentStateDebouncer(missing_timeout_s=0.6)
-        self.assertEqual(deb.update(20.0, 50.0, True, now=1.0), (False, True))
+        self.assertEqual(deb.update(49.0, 50.0, True, now=1.0), (False, True))
         # Above threshold mutes immediately now (1-frame)
-        self.assertEqual(deb.update(75.0, 50.0, True, now=1.1), (True, True))
+        self.assertEqual(deb.update(51.0, 50.0, True, now=1.1), (True, True))
         self.assertEqual(deb.update(None, 50.0, True, now=1.2), (True, True))
         self.assertEqual(deb.update(76.0, 50.0, True, now=1.3), (True, True))
 
     def test_percent_debouncer_reports_unmuted_after_missing_timeout(self) -> None:
         deb = screen_reader.PercentStateDebouncer(missing_timeout_s=0.6)
-        self.assertEqual(deb.update(20.0, 50.0, True, now=1.0), (False, True))
+        self.assertEqual(deb.update(49.0, 50.0, True, now=1.0), (False, True))
         # Above threshold mutes immediately now (1-frame)
         self.assertEqual(deb.update(51.0, 50.0, True, now=1.1), (True, True))
         self.assertEqual(deb.update(52.0, 50.0, True, now=1.2), (True, True))
@@ -579,12 +580,12 @@ class GDQuietTests(unittest.TestCase):
         # 1. Passing threshold then dying to 0% unmutes immediately; missing-% past 0.35s also unmutes
         deb = screen_reader.PercentStateDebouncer()
         self.assertEqual(deb.update(48.0, 50.0, True, now=1.0), (False, True))
-        self.assertEqual(deb.update(55.0, 50.0, True, now=1.1), (True, True))
+        self.assertEqual(deb.update(52.0, 50.0, True, now=1.1), (True, True))
         self.assertEqual(deb.update(0.0, 50.0, True, now=1.2), (True, True))
         self.assertEqual(deb.update(0.0, 50.0, True, now=1.25), (False, True))
 
         self.assertEqual(deb.update(49.0, 50.0, True, now=2.0), (False, True))
-        self.assertEqual(deb.update(64.0, 50.0, True, now=2.1), (True, True))
+        self.assertEqual(deb.update(54.0, 50.0, True, now=2.1), (True, True))
         self.assertEqual(deb.update(None, 50.0, True, now=2.2), (True, True))
         self.assertEqual(deb.update(None, 50.0, True, now=3.2), (False, False))
 
@@ -720,13 +721,40 @@ class GDQuietTests(unittest.TestCase):
     def test_debouncer_ignores_one_frame_dip_but_unmutes_at_0_and_2_frames(self) -> None:
         deb = screen_reader.PercentStateDebouncer()
         self.assertEqual(deb.update(48.0, 50.0, True, now=1.0), (False, True))
-        self.assertEqual(deb.update(62.0, 50.0, True, now=1.1), (True, True))
-        # Single-frame OCR dip from 62% -> 12% -> 63% must not blip audio unmuted
+        self.assertEqual(deb.update(52.0, 50.0, True, now=1.1), (True, True))
+        # Single-frame OCR dip from 52% -> 12% -> 53% must not blip audio unmuted
         self.assertEqual(deb.update(12.0, 50.0, True, now=1.15), (True, True))
-        self.assertEqual(deb.update(63.0, 50.0, True, now=1.20), (True, True))
+        self.assertEqual(deb.update(53.0, 50.0, True, now=1.20), (True, True))
         # 2 consecutive frames < threshold unmute smoothly
         self.assertEqual(deb.update(14.0, 50.0, True, now=1.25), (True, True))
         self.assertEqual(deb.update(15.0, 50.0, True, now=1.30), (False, True))
+
+    def test_debouncer_ignores_dropped_decimal_point_jump(self) -> None:
+        deb = screen_reader.PercentStateDebouncer()
+        # Real 4.3% then OCR misreads 4.4% as 44% for one frame: no mute.
+        self.assertEqual(deb.update(4.3, 10.0, True, now=1.00), (False, True))
+        self.assertEqual(deb.update(44.0, 10.0, True, now=1.02), (False, True))
+        self.assertEqual(deb.update(4.5, 10.0, True, now=1.04), (False, True))
+        self.assertFalse(deb.is_muted)
+        # Normal crossing of the threshold still mutes on the first frame.
+        self.assertEqual(deb.update(9.9, 10.0, True, now=1.06), (False, True))
+        self.assertEqual(deb.update(10.1, 10.0, True, now=1.08), (True, True))
+
+    def test_debouncer_confirms_real_jump_on_second_frame(self) -> None:
+        deb = screen_reader.PercentStateDebouncer()
+        # e.g. a new attempt from a start position: 3% -> 50% is real if it holds.
+        self.assertEqual(deb.update(3.0, 10.0, True, now=1.00), (False, True))
+        self.assertEqual(deb.update(50.0, 10.0, True, now=1.02), (False, True))
+        self.assertEqual(deb.update(50.1, 10.0, True, now=1.04), (True, True))
+
+    def test_debouncer_mutes_first_frame_without_recent_context(self) -> None:
+        deb = screen_reader.PercentStateDebouncer()
+        # No previous reading: mute straight away, as before.
+        self.assertEqual(deb.update(44.0, 10.0, True, now=1.00), (True, True))
+        deb.reset()
+        # Previous reading is stale (>1s old): mute straight away.
+        self.assertEqual(deb.update(4.0, 10.0, True, now=1.00), (False, True))
+        self.assertEqual(deb.update(44.0, 10.0, True, now=2.50), (True, True))
 
     def test_updater_version_check_download_verify_and_script(self) -> None:
         import hashlib
