@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -14,14 +15,11 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.7.0"
+APP_VERSION = "4.7.1"
 PATCH_NOTES = """\
-- Levels are out of beta and on by default, with a quick "get started" guide on the Levels tab
-- New: "Find automatically" on the Levels tab finds your Eclipse level label on screen and sets the label box for you
-- New: personal bests. Each level shows your best % and attempt count, and they sync between PCs
-- New: the OBS overlay shows the level you're playing and your best on it
-- New: Settings > Copy diagnostics copies a troubleshooting report (settings, levels, and recent events) to paste when something goes wrong
-- Level scanning slows down when you're not in a level, to save CPU
+- Fixed: Auto-add levels was creating lots of duplicates when a level ID was misread (like 94600050 instead of 94633050). The level ID is now voted on over several scans, and an almost-identical ID on a same-named level counts as that level
+- Existing duplicates are merged into the real level automatically (best % kept, attempts added up). There's also a "Clean up duplicates" button on the Levels tab
+- Fixed: old update installers piled up in your Temp folder (about 25 MB each). They're now cleaned up automatically
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
@@ -310,7 +308,14 @@ def _choose_staging_path(target_exe: Path, version_tag: str, is_installer: bool 
         return Path(tempfile.gettempdir()) / f"gdquiet_update_{safe_ver}.exe"
 
 
-def cleanup_stale_update_files(target_exe: Path) -> None:
+def cleanup_stale_update_files(target_exe: Path, temp_dir: Path | None = None, min_age_s: float = 300.0) -> None:
+    """Delete leftover update downloads.
+
+    Removes old-style staging files next to the exe and the ~25 MB
+    GDQuiet-Setup-*.exe installers the updater saves to %TEMP% (one per update,
+    which otherwise pile up forever). Files newer than `min_age_s` are kept so
+    an installer that is still running is never touched.
+    """
     patterns = [f".{target_exe.name}.update", f".{target_exe.name}.*.update"]
     for pat in patterns:
         for stale in target_exe.parent.glob(pat):
@@ -318,6 +323,15 @@ def cleanup_stale_update_files(target_exe: Path) -> None:
                 stale.unlink(missing_ok=True)
             except OSError:
                 pass
+    temp = temp_dir or Path(tempfile.gettempdir())
+    cutoff = time.time() - min_age_s
+    for pat in ("GDQuiet-Setup-*.exe", "gdquiet_update_*.exe"):
+        for stale in temp.glob(pat):
+            try:
+                if stale.is_file() and stale.stat().st_mtime < cutoff:
+                    stale.unlink()
+            except OSError:
+                pass  # in use or already gone
 
 
 def download_update(

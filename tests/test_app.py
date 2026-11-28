@@ -1958,6 +1958,116 @@ class GDQuietTests(unittest.TestCase):
         watcher._debouncer.last_seen_at = now - 1
         self.assertEqual(watcher._level_scan_wait(0.0), 1.0)          # playing (a % was read)
 
+    def test_old_update_installers_are_cleaned_from_temp(self) -> None:
+        import os
+        import tempfile
+        import time as _time
+
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as exe_dir:
+            temp = Path(tmp)
+            old = [temp / "GDQuiet-Setup-4.6.3.exe", temp / "GDQuiet-Setup-4.6.4.exe", temp / "gdquiet_update_3.0.9.exe"]
+            fresh = temp / "GDQuiet-Setup-4.7.0.exe"  # installer that may still be running
+            other = temp / "SomethingElse-Setup.exe"
+            for f in [*old, fresh, other]:
+                f.write_bytes(b"x")
+            hour_ago = _time.time() - 3600
+            for f in [*old, other]:
+                os.utime(f, (hour_ago, hour_ago))
+            exe = Path(exe_dir) / "GDQuiet.exe"
+            exe.write_bytes(b"exe")
+            staged = Path(exe_dir) / ".GDQuiet.exe.4.6.4.update"
+            staged.write_bytes(b"old")
+            updater.cleanup_stale_update_files(exe, temp_dir=temp)
+            self.assertFalse(any(f.exists() for f in old))
+            self.assertTrue(fresh.exists())
+            self.assertTrue(other.exists())
+            self.assertFalse(staged.exists())
+            self.assertTrue(exe.exists())
+
+    REAL_ID_MISREADS = [
+        "clubstep startpos (94600050)", "clubstep startpos (946)", "clubstep startpos (9403050)",
+        "clubstep startpos (4623050)", "clUbstep sgartpos (94033050)", "clubstep startpos (9)",
+        "clubstep startpos (946330)", "clubste.v tartpos (0 (633050)", "clubstep startpos (9463)",
+        "clubS ee eartpos (94680050)", "clubstep startpos (94", "clubstep startpos (94 (33050)",
+        "clubstep startpos (946 (3050)", "clubstep-sta tpos (46330)",
+    ]
+
+    def test_misread_level_ids_never_become_new_levels(self) -> None:
+        import random
+
+        rng = random.Random(7)
+        good = "clubstep startpos (94633050)"
+        tracker = screen_reader.LevelNameTracker()
+        reported = []
+        for _ in range(600):
+            raw = rng.choice(self.REAL_ID_MISREADS) if rng.random() < 0.4 else good
+            label = screen_reader.pick_level_name([screen_reader.OcrLine(raw, 11, 300, 20)], 11.5)
+            out = tracker.update(label)
+            if out:
+                reported.append(out)
+        self.assertEqual(reported, [good])
+
+        # Two genuinely different levels that share a name still switch.
+        tracker = screen_reader.LevelNameTracker()
+        out = [tracker.update(l) for l in [good] * 6 + ["clubstep startpos (72811345)"] * 6]
+        self.assertEqual([o for o in out if o], [good, "clubstep startpos (72811345)"])
+
+    def test_malformed_id_labels_are_not_trusted(self) -> None:
+        self.assertEqual(screen_reader.split_level_id("clubstep startpos (946 (3050)")[1], None)
+        self.assertEqual(screen_reader.split_level_id("clubstep startpos (94633050)")[1], "94633050")
+        alike = screen_reader.level_ids_look_alike
+        self.assertTrue(alike("94633050", "94600050"))
+        self.assertTrue(alike("94633050", "9463"))
+        self.assertTrue(alike("94633050", "46330"))
+        self.assertFalse(alike("94633050", "72811345"))
+        self.assertFalse(alike("1", "2"))
+
+    def test_duplicate_levels_merge_into_the_real_one(self) -> None:
+        def auto(name, lid, best, att):
+            return {"name": name, "level_id": lid, "enabled": False, "mute_at_percent": None,
+                    "auto_added": True, "best_percent": best, "attempts": att}
+
+        levels = {
+            "id:94633050": auto("clubstep startpos", "94633050", 81.58, 141),
+            "id:94600050": auto("clubstep startpos", "94600050", 66.32, 1),
+            "id:9": auto("clubstep startpos", "9", 76.45, 1),
+            "id:46330": auto("clubstep-sta tpos", "46330", 81.9, 4),
+            "id:72811345": auto("clubstep startpos", "72811345", 12.0, 3),  # a different copy: kept
+            "id:1": {"name": "Stereo Madness", "level_id": "1", "enabled": True, "mute_at_percent": 5.0},
+            "id:94633051": {**auto("clubstep startpos", "94633051", 1.0, 0), "mute_at_percent": 40.0},  # set up: kept
+        }
+        merged, removed = profiles.merge_duplicate_levels(levels)
+        self.assertEqual(sorted(removed), ["id:46330", "id:9", "id:94600050"])
+        self.assertEqual(merged["id:94633050"]["best_percent"], 81.9)
+        self.assertEqual(merged["id:94633050"]["attempts"], 147)
+        self.assertIn("id:72811345", merged)
+        self.assertIn("id:1", merged)
+        self.assertIn("id:94633051", merged)
+
+    def test_lookalike_id_read_is_the_saved_level(self) -> None:
+        cfg = dict(config.DEFAULT_CONFIG, level_label_enabled=True, level_auto_add=True)
+        with web_app(cfg) as (app, api):
+            app._on_level_result("clubstep startpos (94633050)", "", None, "ok")
+            app._on_level_result("Stereo Madness (1)", "", None, "ok")
+            app._on_level_result("clubstep startpos (94600050)", "", None, "ok")
+            st = api.get_state()
+            self.assertEqual(st["level_label"]["active_level"], "clubstep startpos (94633050)")
+            self.assertEqual(sorted(st["cfg"]["level_profiles"]), ["id:1", "id:94633050"])
+
+    def test_duplicates_are_merged_on_startup_and_by_button(self) -> None:
+        dup = {"name": "clubstep startpos", "level_id": "9463", "enabled": False, "mute_at_percent": None,
+               "auto_added": True, "attempts": 2}
+        real = {**dup, "level_id": "94633050", "attempts": 50}
+        cfg = dict(config.DEFAULT_CONFIG, level_profiles={"id:94633050": real, "id:9463": dup})
+        with web_app(cfg) as (app, api):
+            self.assertEqual(list(app.cfg["level_profiles"]), ["id:94633050"])
+            self.assertEqual(app.cfg["level_profiles"]["id:94633050"]["attempts"], 52)
+            with app.cfg_lock:
+                app.cfg["level_profiles"]["id:946"] = {**dup, "level_id": "946"}
+            st = api.clean_up_duplicate_levels()
+            self.assertEqual(list(st["cfg"]["level_profiles"]), ["id:94633050"])
+            self.assertIn("Merged 1 duplicate level", st["footer_message"])
+
     def test_web_ui_turns_off_saved_beta_updates_on_start(self) -> None:
         import web_ui
 

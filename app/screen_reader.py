@@ -556,7 +556,23 @@ def split_level_id(text: str) -> tuple[str, str | None]:
     if not digits.isdigit() or not re.search(r"\d", match.group("id")):
         return line, None
     level_id = str(int(digits))  # drop leading zeros so "0123" and "123" match
-    return match.group("name").strip(" \t|•-:"), level_id
+    name = match.group("name").strip(" \t|•-:")
+    if re.search(r"[()\[\]{}]", name):
+        # A second bracket means OCR split or garbled the ID ("name (946 (3050)"):
+        # don't trust any of its digits.
+        return line, None
+    return name, level_id
+
+
+def level_ids_look_alike(a: str | None, b: str | None) -> bool:
+    """Whether two level IDs are probably the same ID with an OCR misread
+    (a dropped, added or swapped digit, or a cut-off end)."""
+    if not a or not b or a == b:
+        return bool(a) and a == b
+    shorter, longer = sorted((a, b), key=len)
+    if len(longer) >= 4 and shorter in longer:
+        return True  # cut off or partly read: "(94" / "9463" / "33050" from "94633050"
+    return SequenceMatcher(None, a, b).ratio() >= 0.7
 
 
 def format_level_label(name: str, level_id: str | None) -> str:
@@ -652,17 +668,25 @@ def same_level_label(a: str, b: str) -> bool:
 
 
 class LevelNameTracker:
-    """Emits a level name once it shows up in 2 of the last 5 OCR scans.
+    """Turns noisy per-scan OCR reads into a stable level label.
 
-    OCR of semi-transparent labels over a moving background is noisy, so reads
-    count as the same name when they're close, missed reads don't break the
-    run, and the most common spelling wins. A name that was already reported
-    is not reported again until a different level shows up (or reset()).
+    Name-only labels: reported once a close spelling shows up in 2 of the last
+    scans (most common spelling wins).
+
+    "{levelName} ({levelID})" labels: the level ID is voted on. Reads with a
+    similar name are grouped, and the most common ID among them is reported
+    only once it has at least MIN_ID_VOTES votes and a majority, so a one-off
+    misread ID ("94600050" for "94633050") never becomes a level.
+
+    A label that was already reported isn't reported again until a different
+    level wins (or reset()).
     """
 
     SIMILAR = 0.8
-    WINDOW = 5
+    WINDOW = 9
+    NAME_WINDOW = 5
     NEEDED = 2
+    MIN_ID_VOTES = 3
 
     def __init__(self) -> None:
         self._recent: list[str] = []
@@ -679,14 +703,38 @@ class LevelNameTracker:
         if not self._recent[-1]:
             return None
 
-        cluster = [r for r in self._recent if r and same_level_label(r, text)]
-        if len(cluster) < self.NEEDED:
-            return None
-        counts: dict[str, int] = {}
-        for r in cluster:
-            counts[r] = counts.get(r, 0) + 1
-        # Most common spelling; ties go to the most recent read.
-        best = max(reversed(cluster), key=lambda r: counts[r])
+        name, _level_id = split_level_id(text)
+        # Group by name only, so misread IDs of the same label land together.
+        group = [
+            r for r in self._recent if r and level_name_similarity(split_level_id(r)[0], name) >= self.SIMILAR
+        ]
+        with_id = [r for r in group if split_level_id(r)[1]]
+        if with_id:
+            id_votes: dict[str, int] = {}
+            for r in with_id:
+                lid = split_level_id(r)[1] or ""
+                id_votes[lid] = id_votes.get(lid, 0) + 1
+            best_id, votes = max(id_votes.items(), key=lambda kv: kv[1])
+            if votes < self.MIN_ID_VOTES or votes * 2 <= len(with_id):
+                return None
+            winners = [r for r in with_id if split_level_id(r)[1] == best_id]
+            counts: dict[str, int] = {}
+            for r in winners:
+                counts[r] = counts.get(r, 0) + 1
+            best = max(reversed(winners), key=lambda r: counts[r])
+        else:
+            if any(split_level_id(r)[1] for r in self._recent if r):
+                # ID labels are being read: plain text in between is noise, not a level.
+                return None
+            # Name-only labels keep the short window: 2 of the last 5 scans.
+            cluster = [r for r in self._recent[-self.NAME_WINDOW :] if r and same_level_label(r, text)]
+            if len(cluster) < self.NEEDED:
+                return None
+            counts = {}
+            for r in cluster:
+                counts[r] = counts.get(r, 0) + 1
+            # Most common spelling; ties go to the most recent read.
+            best = max(reversed(cluster), key=lambda r: counts[r])
         if self._reported_text and same_level_label(best, self._reported_text):
             return None
         self._reported_text = best

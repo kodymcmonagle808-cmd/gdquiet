@@ -3,7 +3,7 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
-from screen_reader import level_name_similarity, normalize_level_name, split_level_id
+from screen_reader import level_ids_look_alike, level_name_similarity, normalize_level_name, split_level_id
 
 # OCR reads within this similarity of a saved level name snap to that level.
 MATCH_CUTOFF = 0.8
@@ -88,6 +88,87 @@ def build_level_profile(
 
 def profile_enabled(profile: dict[str, Any]) -> bool:
     return bool(profile.get("enabled", True))
+
+
+def find_lookalike_level(profiles: dict[str, Any], label: str) -> str | None:
+    """For a "{levelName} ({levelID})" read whose ID matches no saved level:
+    the saved level with a similar name and an almost-identical ID, if any.
+    That's an OCR misread of the ID, not a new level."""
+    name, level_id = split_level_id(label)
+    if not level_id:
+        return None
+    best_key, best_attempts = None, -1
+    for key, profile in profiles.items():
+        if not isinstance(profile, dict):
+            continue
+        other_id = clean_level_id(profile.get("level_id"))
+        if not other_id or other_id == level_id:
+            continue
+        if level_name_similarity(name, str(profile.get("name") or "")) < MATCH_CUTOFF:
+            continue
+        if not level_ids_look_alike(level_id, other_id):
+            continue
+        attempts = int(profile.get("attempts") or 0)
+        if attempts > best_attempts:
+            best_key, best_attempts = key, attempts
+    return best_key
+
+
+def _is_untouched_auto_level(profile: dict[str, Any]) -> bool:
+    """Auto-added, still switched off, no % and no apps chosen: nothing the user set."""
+    return (
+        bool(profile.get("auto_added"))
+        and not profile_enabled(profile)
+        and profile.get("mute_at_percent") in (None, "")
+        and "selected_apps" not in profile
+    )
+
+
+def merge_duplicate_levels(profiles: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """Fold OCR-misread duplicates into the real level.
+
+    A level is a duplicate when it's untouched (auto-added, off, no %, no apps)
+    and another level has a similar name and an almost-identical ID. Its best %
+    and attempts are merged into that level (best = higher, attempts added up).
+    Levels you've set up yourself are never removed. Returns (profiles, removed keys).
+    """
+    result = {k: dict(v) for k, v in profiles.items() if isinstance(v, dict)}
+    removed: list[str] = []
+    # Most-played first, so misreads fold into the level you actually played.
+    order = sorted(result, key=lambda k: int(result[k].get("attempts") or 0), reverse=True)
+    for dup_key in reversed(order):
+        dup = result.get(dup_key)
+        if dup is None or not _is_untouched_auto_level(dup):
+            continue
+        dup_id = clean_level_id(dup.get("level_id"))
+        if not dup_id:
+            continue
+        keeper_key = None
+        for key in order:
+            if key == dup_key or key in removed or key not in result:
+                continue
+            keeper = result[key]
+            keeper_id = clean_level_id(keeper.get("level_id"))
+            if (
+                keeper_id
+                and level_name_similarity(str(dup.get("name") or ""), str(keeper.get("name") or "")) >= MATCH_CUTOFF
+                and level_ids_look_alike(dup_id, keeper_id)
+                and int(keeper.get("attempts") or 0) >= int(dup.get("attempts") or 0)
+            ):
+                keeper_key = key
+                break
+        if keeper_key is None:
+            continue
+        keeper = result[keeper_key]
+        bests = [b for b in (keeper.get("best_percent"), dup.get("best_percent")) if isinstance(b, (int, float))]
+        if bests:
+            keeper["best_percent"] = max(bests)
+        attempts = int(keeper.get("attempts") or 0) + int(dup.get("attempts") or 0)
+        if attempts:
+            keeper["attempts"] = attempts
+        del result[dup_key]
+        removed.append(dup_key)
+    return result, removed
 
 
 def new_auto_added_profile(level_name: str, level_id: object = None) -> dict[str, Any]:

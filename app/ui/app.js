@@ -1115,6 +1115,10 @@
         setTimeout(() => (btn.textContent = "Copy diagnostics"), 2600);
       }
     });
+    $("lvl-dedupe-btn").addEventListener("click", async () => {
+      await mutate((a) => a.clean_up_duplicate_levels());
+      flashSaved();
+    });
     $("lvl-sync-btn").addEventListener("click", async () => {
       await mutate((a) => a.sync_levels_now());
     });

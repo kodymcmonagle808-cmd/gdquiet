@@ -29,8 +29,10 @@ from profiles import (
     apply_level_profile,
     build_level_profile,
     clean_level_id,
+    find_lookalike_level,
     find_matching_profile,
     level_key,
+    merge_duplicate_levels,
     new_auto_added_profile,
     profile_enabled,
     profile_key,
@@ -306,6 +308,7 @@ class GDQuietWebApp:
 
         self.auth = DiscordAuth(app_data_dir() / "session.bin")
         self.auth.load()
+        self._merge_duplicate_levels(reason="startup")
         self.level_sync = LevelSync(
             self.auth, app_data_dir(), self._get_level_profiles, self._replace_level_profiles
         )
@@ -1169,6 +1172,30 @@ class GDQuietWebApp:
         log().info(reason)
         return True
 
+    def _merge_duplicate_levels(self, reason: str) -> int:
+        """Fold OCR-misread duplicate levels into the real one. Returns how many were removed."""
+        with self.cfg_lock:
+            profiles = dict(self.cfg.get("level_profiles") or {})
+            merged, removed = merge_duplicate_levels(profiles)
+            if removed:
+                self.cfg["level_profiles"] = merged
+                if self._active_level_key in removed:
+                    self._active_level_key = ""
+                    self._active_level_name = ""
+        if removed:
+            save_config(self.cfg) if reason == "startup" else self._save_cfg()
+            log().info("Merged %d duplicate levels (%s): %s", len(removed), reason, ", ".join(removed))
+        return len(removed)
+
+    def clean_up_duplicate_levels(self) -> dict[str, Any]:
+        count = self._merge_duplicate_levels(reason="button")
+        self._footer_message = (
+            f"Merged {count} duplicate level{'s' if count != 1 else ''} into the real ones."
+            if count
+            else "No duplicate levels found."
+        )
+        return self.get_state()
+
     def _activate_level_profile(self, level_label: str, key: str) -> None:
         """Handle a newly detected level. `level_label` may be "name" or "name (levelID)".
 
@@ -1499,6 +1526,11 @@ class GDQuietWebApp:
                 self._seen_id_labels = True
             # "name (levelID)" labels match by ID only; name-only labels by name.
             key = find_matching_profile(profiles, level_name)
+            if key is None and level_id:
+                # An almost-identical ID on a same-named level is an OCR misread.
+                key = find_lookalike_level(profiles, level_name)
+                if key is not None:
+                    log().info("Read %r as saved level %s (ID misread)", level_name, key)
             if key is None:
                 uses_ids = self._seen_id_labels or any(
                     isinstance(p, dict) and p.get("level_id") for p in profiles.values()
@@ -2259,6 +2291,9 @@ class WebApi:
 
     def find_label_box(self) -> dict[str, Any]:
         return self._app.find_label_box()
+
+    def clean_up_duplicate_levels(self) -> dict[str, Any]:
+        return self._app.clean_up_duplicate_levels()
 
     def save_setup(self) -> dict[str, Any]:
         return self._app.save_setup()

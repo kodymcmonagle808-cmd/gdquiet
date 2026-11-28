@@ -442,3 +442,5 @@ h1 .beta-tag{font-size:10px;letter-spacing:.04em}
 
 /* ---------- Levels: personal bests ---------- */
 .lvl-main .lvl-stats{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+
+.lvl-tools{display:flex;justify-content:flex-end;margin-top:8px}
