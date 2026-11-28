@@ -1,13 +1,18 @@
 # Code signing policy
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+**GD Quiet releases are not code-signed yet.** Windows may show a SmartScreen
+warning ("Windows protected your PC") the first time you run the installer;
+click **More info**, then **Run anyway**. We plan to reapply to the
+[SignPath Foundation](https://signpath.org/) open-source program once the
+project is more widely used.
 
-## What is signed
+## What will be signed
 
-Each release's installer, `GDQuiet-Setup.exe`, is signed. It is built from this
-repository's source by the [Build and Release](.github/workflows/release.yml)
-GitHub Actions workflow when a version tag is pushed, then submitted to SignPath
-for signing. Nothing built outside that workflow is signed.
+Once signing is set up, each release's installer, `GDQuiet-Setup.exe`, will be
+signed. It is built from this repository's source by the
+[Build and Release](.github/workflows/release.yml) GitHub Actions workflow when
+a version tag is pushed, then submitted for signing. Nothing built outside that
+workflow will be signed.
 
 ## Team roles
 
@@ -18,9 +23,9 @@ GD Quiet is maintained by a single developer, who holds every role:
 | Committers and reviewers | [kodymcmonagle808-cmd](https://github.com/kodymcmonagle808-cmd) |
 | Approvers | [kodymcmonagle808-cmd](https://github.com/kodymcmonagle808-cmd) |
 
-Every signing request is approved manually in SignPath before the release is
-published. All team members use multi-factor authentication for GitHub and
-SignPath.
+Once signing is set up, every signing request will be approved manually before
+the release is published. All team members use multi-factor authentication for
+GitHub.
 
 ## Privacy policy
 

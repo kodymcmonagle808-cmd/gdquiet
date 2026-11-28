@@ -127,7 +127,7 @@ jobs:
             echo "### Install GD Quiet"
             echo "Download and run **\`GDQuiet-Setup.exe\`** to open the Windows Setup Wizard (review and accept terms, choose your install location and shortcuts, then launch GD Quiet)."
             echo ""
-            echo "Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). See the [code signing policy](https://github.com/${{ github.repository }}/blob/main/CODE_SIGNING_POLICY.md)."
+            echo "If Windows shows **\"Windows protected your PC\"**, click **More info**, then **Run anyway**. The installer isn't code-signed yet, so Windows doesn't recognise it."
           } > out/release_body.md
       - name: Upload release assets
         uses: softprops/action-gh-release@v3

@@ -127,8 +127,9 @@ GitHub repository: https://github.com/kodymcmonagle808-cmd/gdquiet
 
 10. CODE SIGNING
 --------------------------------------------------------------------------------
-Free code signing provided by SignPath.io, certificate by SignPath Foundation.
-See CODE_SIGNING_POLICY.md in the source repository for the signing policy.
+The GD Quiet installer is not code-signed yet, so Windows may show a
+SmartScreen warning the first time you run it. See CODE_SIGNING_POLICY.md in
+the source repository for details.
 
 By clicking "I accept the agreement" below, you confirm that you accept these
 terms and wish to install GD Quiet.

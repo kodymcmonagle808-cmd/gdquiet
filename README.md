@@ -41,7 +41,7 @@ Standalone Windows app (`GDQuiet.exe`) that reads your level percentage directly
 
 ## Code signing
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). See the [code signing policy](CODE_SIGNING_POLICY.md) for what is signed, who approves releases, and what network access the app uses.
+The installer isn't code-signed yet, so Windows may warn the first time you run it (click **More info → Run anyway**). See the [code signing policy](CODE_SIGNING_POLICY.md) for the plan, who approves releases, and what network access the app uses.
 
 ## License
 
