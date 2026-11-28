@@ -471,6 +471,15 @@ def parse_percent_from_text(
         if 0.0 <= val <= 100.0:
             candidates.append(round(val, 2))
 
+    if not candidates and decimal_places:
+        # Some fonts' '%' comes back as "00": with 2 decimals, "0.0000" is
+        # "0.00" + a misread '%'. Only safe once the decimal format is known.
+        pattern = rf"(?<![\d.,])(\d{{1,3}})[.,](\d{{{decimal_places}}})[0oO]{{2}}(?![\d%])"
+        for match in re.finditer(pattern, norm):
+            val = float(f"{match.group(1)}.{match.group(2)}")
+            if 0.0 <= val <= 100.0:
+                candidates.append(round(val, 2))
+
     if not candidates:
         return None
     if len(candidates) == 1 or last_percent is None:
@@ -988,7 +997,9 @@ class PercentStateDebouncer:
         ts = time.monotonic() if now is None else now
 
         if percent is None:
-            self._low_streak = 0
+            # Keep _low_streak: after a death the % often reads on and off
+            # (low, unreadable, low). Two low readings with gaps between them
+            # still mean you died, so a gap must not reset the count.
             self._full_streak = 0
             if self.last_seen_at > 0:
                 gap = ts - self.last_seen_at

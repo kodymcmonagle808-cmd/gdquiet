@@ -379,6 +379,11 @@ class GDQuietTests(unittest.TestCase):
         self.assertEqual(parse("13.16%", decimal_places=2), 13.16)
         # Without a known format, the old reading is kept.
         self.assertEqual(parse("44%"), 44.0)
+        # A '%' misread as "00" (seen with real Windows OCR), only once the format is known.
+        self.assertEqual(parse("0.0000", decimal_places=2), 0.0)
+        self.assertEqual(parse("12.3400", decimal_places=2), 12.34)
+        self.assertIsNone(parse("0.0000"))
+        self.assertIsNone(parse("12.34001", decimal_places=2))
 
     def test_ocr_learns_and_forgets_decimal_format(self) -> None:
         ocr = screen_reader.WinRtPercentOcr.__new__(screen_reader.WinRtPercentOcr)
@@ -795,6 +800,15 @@ class GDQuietTests(unittest.TestCase):
         # Normal crossing of the threshold still mutes on the first frame.
         self.assertEqual(deb.update(9.9, 10.0, True, now=1.06), (False, True))
         self.assertEqual(deb.update(10.1, 10.0, True, now=1.08), (True, True))
+
+    def test_debouncer_unmutes_after_death_when_percent_reads_on_and_off(self) -> None:
+        deb = screen_reader.PercentStateDebouncer()
+        self.assertEqual(deb.update(29.9, 30.0, True, now=1.00), (False, True))
+        self.assertEqual(deb.update(30.1, 30.0, True, now=1.02), (True, True))
+        # Death: low, unreadable, low (seen with real Windows OCR).
+        self.assertEqual(deb.update(0.6, 30.0, True, now=1.04), (True, True))
+        self.assertEqual(deb.update(None, 30.0, True, now=1.06), (True, True))
+        self.assertEqual(deb.update(1.2, 30.0, True, now=1.08), (False, True))
 
     def test_debouncer_confirms_real_jump_on_second_frame(self) -> None:
         deb = screen_reader.PercentStateDebouncer()

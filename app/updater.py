@@ -15,14 +15,11 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.7.5"
+APP_VERSION = "4.7.6"
 PATCH_NOTES = """\
-- More accurate % reading: GD Quiet learns how many decimals your game shows, so a dropped decimal point is read correctly (4.76%, not 47.6%) or skipped
-- Fixed 18.52% sometimes being read as 85.2%
-- Letters OCR mixes up with numbers (like l for 1 or O for 0) are now read as numbers
-- Fixed a one-frame misread of 100% briefly bringing audio back mid-run
-- Personal bests now need 3 matching frames, so a repeated misread can't set a fake best
-- Fixed signing out sometimes not sticking if it happened while your sign-in was being refreshed
+- Fixed audio sometimes staying muted after you die, when the % flickered between readable and unreadable
+- A % sign that Windows reads as "00" (like 0.0000 for 0.00%) is now understood
+- Tested against the real Windows text reader on thousands of rendered frames
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
