@@ -15,10 +15,11 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.7.3"
+APP_VERSION = "4.7.4"
 PATCH_NOTES = """\
-- Fixed audio sometimes muting early when the % was misread, for example 4.4% read as 44%
-- A sudden jump in % is now checked against the next frame before muting. Normal muting is still instant
+- Fixed audio briefly coming back mid-run when the % couldn't be read for a second. Muting now holds for up to 2.5 seconds without a reading
+- The diagnostics log now says how long the % was missing when audio is restored
+- Update checks are only logged when the result changes, so the log stays readable
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

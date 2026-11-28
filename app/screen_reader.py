@@ -877,6 +877,8 @@ class PercentStateDebouncer:
     # short levels never trip it).
     MAX_JUMP_PER_FRAME = 5.0
     MAX_RISE_PER_S = 10.0
+    # While muted, how long the % may be unreadable before audio is restored.
+    MUTED_MISSING_HOLD_S = 2.5
     # Only treat the previous reading as context if it's this recent.
     MAX_JUMP_CONTEXT_S = 1.0
 
@@ -909,9 +911,12 @@ class PercentStateDebouncer:
             self._low_streak = 0
             if self.last_seen_at > 0:
                 gap = ts - self.last_seen_at
-                # Hold mute for at least 1s when already muted to ride out brief OCR gaps
-                # without false-unmuting.  When not muted, use the shorter configured timeout.
-                effective_timeout = max(self.missing_timeout_s, 1.0) if self.is_muted else self.missing_timeout_s
+                # Hold mute longer when already muted: the % can go unreadable for a
+                # second or more mid-run, and unmuting then blips audio back on.
+                # When not muted, use the shorter configured timeout.
+                effective_timeout = (
+                    max(self.missing_timeout_s, self.MUTED_MISSING_HOLD_S) if self.is_muted else self.missing_timeout_s
+                )
                 if gap >= effective_timeout:
                     self.is_muted = False
                     self.last_percent = None

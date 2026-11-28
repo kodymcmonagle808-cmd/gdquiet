@@ -540,7 +540,7 @@ class GDQuietTests(unittest.TestCase):
         # Missing percent past timeout unmutes
         self.assertEqual(deb.update(62.0, 50.0, True, now=2.0), (True, True))
         self.assertEqual(deb.update(None, 50.0, True, now=2.2), (True, True))
-        self.assertEqual(deb.update(None, 50.0, True, now=3.2), (False, False))
+        self.assertEqual(deb.update(None, 50.0, True, now=4.6), (False, False))
 
     def test_percent_debouncer_keeps_threshold_confirmation_across_brief_ocr_gap(self) -> None:
         deb = screen_reader.PercentStateDebouncer(missing_timeout_s=0.6)
@@ -556,7 +556,20 @@ class GDQuietTests(unittest.TestCase):
         # Above threshold mutes immediately now (1-frame)
         self.assertEqual(deb.update(51.0, 50.0, True, now=1.1), (True, True))
         self.assertEqual(deb.update(52.0, 50.0, True, now=1.2), (True, True))
-        self.assertEqual(deb.update(None, 50.0, True, now=2.3), (False, False))
+        self.assertEqual(deb.update(None, 50.0, True, now=3.8), (False, False))
+
+    def test_percent_debouncer_holds_mute_through_mid_run_ocr_gap(self) -> None:
+        deb = screen_reader.PercentStateDebouncer(missing_timeout_s=0.35)
+        self.assertEqual(deb.update(4.9, 5.0, True, now=1.0), (False, True))
+        self.assertEqual(deb.update(5.02, 5.0, True, now=1.02), (True, True))
+        # % unreadable for ~2s mid-run (seen in a real log): stay muted.
+        self.assertEqual(deb.update(None, 5.0, True, now=2.2), (True, True))
+        self.assertEqual(deb.update(None, 5.0, True, now=3.2), (True, True))
+        self.assertEqual(deb.update(8.26, 5.0, True, now=3.3), (True, True))
+        # Not muted: a missing % still clears quickly.
+        deb.reset()
+        self.assertEqual(deb.update(2.0, 5.0, True, now=1.0), (False, True))
+        self.assertEqual(deb.update(None, 5.0, True, now=1.4), (False, False))
 
     def test_screen_test_session_records_milestones_and_finishes(self) -> None:
         sess = screen_reader.ScreenTestSession(duration_s=30.0)
@@ -587,7 +600,7 @@ class GDQuietTests(unittest.TestCase):
         self.assertEqual(deb.update(49.0, 50.0, True, now=2.0), (False, True))
         self.assertEqual(deb.update(54.0, 50.0, True, now=2.1), (True, True))
         self.assertEqual(deb.update(None, 50.0, True, now=2.2), (True, True))
-        self.assertEqual(deb.update(None, 50.0, True, now=3.2), (False, False))
+        self.assertEqual(deb.update(None, 50.0, True, now=4.7), (False, False))
 
         # 2. DiscordDeafenController enforces cooldown before toggling back to undeafen
         press_times: list[float] = []

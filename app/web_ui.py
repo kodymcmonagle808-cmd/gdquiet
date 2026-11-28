@@ -1616,6 +1616,14 @@ class GDQuietWebApp:
         }
         return self.get_state()
 
+    def _percent_for_log(self, percent: float | None, now_m: float) -> str:
+        if percent is not None:
+            return f"{percent:g}%"
+        seen_at = getattr(self, "_last_percent_seen_at", None)
+        if seen_at is None:
+            return "?% (no % seen yet)"
+        return f"?% (no % seen for {now_m - seen_at:.1f}s)"
+
     def _on_screen_reading(self, reading: ScreenReading) -> None:
         if self._closing:
             return
@@ -1658,6 +1666,8 @@ class GDQuietWebApp:
             )
 
         now_m = time.monotonic()
+        if reading.percent is not None:
+            self._last_percent_seen_at = now_m
         mute_changed = effective_mute != self.current_want_mute
         fade_changed = fade_volume != self._current_fade_volume
         fade_due = fade_changed and (
@@ -1669,7 +1679,7 @@ class GDQuietWebApp:
             log().info(
                 "%s at %s (threshold %g%%%s%s)",
                 ("Ducked" if audio_mode == "duck" else "Muted") if effective_mute else "Restored audio",
-                "?%" if reading.percent is None else f"{reading.percent:g}%",
+                self._percent_for_log(reading.percent, now_m),
                 threshold,
                 f", level {self._active_level_name}" if self._active_level_name else "",
                 "" if level_ok else ", blocked: level has no switched-on %",
@@ -1987,7 +1997,11 @@ class GDQuietWebApp:
             with self.cfg_lock:
                 include_pre = bool(self.cfg.get("beta_updates", False))
             info = check_for_update(current_version=APP_VERSION, include_prereleases=include_pre)
-            log().info("Update check: %s", f"v{info.latest_version} available" if info.update_available else "up to date")
+            result = f"v{info.latest_version} available" if info.update_available else "up to date"
+            # Background checks run every few minutes: only log when the result changes.
+            if not silent or result != getattr(self, "_last_update_log", None):
+                log().info("Update check: %s", result)
+            self._last_update_log = result
             self._refresh_latest_stable_locked()
             if info.update_available:
                 self._pending_update = info
