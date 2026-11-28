@@ -15,11 +15,10 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.7.1"
+APP_VERSION = "4.7.2"
 PATCH_NOTES = """\
-- Fixed: Auto-add levels was creating lots of duplicates when a level ID was misread (like 94600050 instead of 94633050). The level ID is now voted on over several scans, and an almost-identical ID on a same-named level counts as that level
-- Existing duplicates are merged into the real level automatically (best % kept, attempts added up). There's also a "Clean up duplicates" button on the Levels tab
-- Fixed: old update installers piled up in your Temp folder (about 25 MB each). They're now cleaned up automatically
+- Clearer sync entries in the event log: they now list which levels were sent and received
+- Bug check pass: no other problems found in the logs or tests
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

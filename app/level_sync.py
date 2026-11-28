@@ -335,8 +335,14 @@ class LevelSync:
             self._last_synced_fp = fingerprint(levels)
             self._status = "synced"
             self._message = ""
-        if levels != local or cloud_levels != remote_levels:
-            log().info("Level sync: %d levels synced (%d deleted)", len(levels), len(deleted))
+        received = sorted(k for k in set(levels) | set(local) if levels.get(k) != local.get(k))
+        sent = sorted(k for k in set(cloud_levels) | set(remote_levels) if cloud_levels.get(k) != remote_levels.get(k))
+        if received or sent:
+            log().info(
+                "Level sync: sent %s, received %s",
+                ", ".join(sent) or "nothing",
+                ", ".join(received) or "nothing",
+            )
         return True
 
     def _loop(self) -> None:
