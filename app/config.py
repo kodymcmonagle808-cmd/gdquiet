@@ -48,7 +48,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "audio_mode": "mute",
     "ducking_volume": 20.0,
     # Mute/duck your output device instead of apps, so recordings keep the audio.
-    "keep_audio_in_recordings": False,
+    "keep_audio_in_recordings": True,
     "fade_in_mode": "off",
     "close_to_tray": False,
     "obs_overlay_enabled": False,

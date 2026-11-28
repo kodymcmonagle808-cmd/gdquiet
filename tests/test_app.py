@@ -69,6 +69,10 @@ def web_app(cfg: dict | None = None, **extra_patches):
         patch.object(web_ui, "list_open_window_processes", return_value=["geometrydash.exe"]),
         patch.object(web_ui, "ScreenPercentWatcher"),
         patch.object(web_ui.DiscordAuth, "load"),
+        # "Keep audio in recordings" is on by default: never mute the real output device.
+        patch.object(window_audio, "_default_output_device", return_value=None),
+        patch.object(window_audio, "_output_device_by_id", return_value=None),
+        patch.object(window_audio.OutputDeviceMuteController, "restore_from_marker", return_value=False),
     ):
         app = web_ui.GDQuietWebApp()
         try:

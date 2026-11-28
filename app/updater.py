@@ -15,11 +15,12 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.7.6"
+APP_VERSION = "4.8.0"
 PATCH_NOTES = """\
-- Fixed audio sometimes staying muted after you die, when the % flickered between readable and unreadable
-- A % sign that Windows reads as "00" (like 0.0000 for 0.00%) is now understood
-- Tested against the real Windows text reader on thousands of rendered frames
+- New: Keep audio in recordings (on by default). GD Quiet now mutes your headphones/speakers instead of apps, so you hear nothing while OBS still records all the audio
+- Everything you hear goes quiet, Geometry Dash included. Turn it off in Settings to mute only the apps you pick, like before
+- Use the Test button next to the setting to check it works with your headphones/speakers
+- If GD Quiet closes while your sound is muted, it unmutes it the next time it starts
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
