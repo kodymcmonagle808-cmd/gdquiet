@@ -697,10 +697,13 @@
 
     // Overview
     $("ov-threshold-title").textContent = audioMode === "duck" ? "Duck threshold" : "Mute threshold";
-    $("ov-threshold-desc").textContent =
-      audioMode === "duck"
-        ? "Lower selected app volume when your progress passes the threshold."
-        : "Mute selected apps when your progress passes the threshold.";
+    const levelOnly = Boolean(cfg.level_only_mute && cfg.level_label_enabled);
+    const gateText = (state.level_label && state.level_label.mute_gate) || "";
+    $("ov-threshold-desc").textContent = levelOnly
+      ? "Only each level's own % is used (Levels tab). " + (gateText ? gateText + "." : "")
+      : audioMode === "duck"
+      ? "Lower selected app volume when your progress passes the threshold."
+      : "Mute selected apps when your progress passes the threshold.";
     if (document.activeElement !== $("ov-pct-input") && !activeSlider) {
       $("ov-pct-input").value = String(threshold);
     }

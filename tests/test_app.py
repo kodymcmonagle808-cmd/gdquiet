@@ -1743,13 +1743,21 @@ class GDQuietTests(unittest.TestCase):
             app._on_level_result("Stereo Madness (1)", "", None, "ok")
             app._on_screen_reading(reading(80.0, True))
             self.assertEqual(requests, [True])
-            self.assertIn("Muting on for Stereo Madness", api.get_state()["level_label"]["mute_gate"])
+            self.assertEqual(api.get_state()["level_label"]["mute_gate"], "Muting at 30% for Stereo Madness (1)")
 
             # Switched-off level: unmutes and stays unmuted.
             app._on_level_result("Off level (3)", "", None, "ok")
             app._on_screen_reading(reading(80.0, True))
             self.assertEqual(requests, [True, False])
             self.assertIn("isn't switched on", api.get_state()["level_label"]["mute_gate"])
+
+            # A switched-on level with no % never falls back to the overall %.
+            api.add_level("No percent", None, "4")
+            api.set_level_threshold("id:4", "")
+            app._on_level_result("No percent (4)", "", None, "ok")
+            app._on_screen_reading(reading(80.0, True))
+            self.assertEqual(requests[-1], False)
+            self.assertIn("has no % set", api.get_state()["level_label"]["mute_gate"])
 
             # Setting off: normal % muting again.
             api.set_setting("level_only_mute", False)

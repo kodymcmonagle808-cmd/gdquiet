@@ -14,12 +14,10 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.6.2"
+APP_VERSION = "4.6.3"
 PATCH_NOTES = """\
-- New: "Only mute on my levels" setting (Levels tab and Settings). Turns off normal % muting so apps are only muted on levels you've switched on, using that level's %
-- The overall % and the level you're playing now stay in sync: changing either one updates the other
-- Typing a % for a level now switches that level on
-- Fixed: Geometry Dash pause-menu text like "SFX" could be added as a level
+- "Only mute on my levels" is now "Only use each level's %": the overall % is never used. Apps are only muted on levels that are switched on and have their own % set
+- The Overview and Levels tab say which level's % is being used, or why nothing is muting
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

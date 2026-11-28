@@ -1093,12 +1093,13 @@ class GDQuietWebApp:
             self.cfg["level_profiles"] = profiles
 
     def _level_allows_mute(self) -> bool:
-        """With "Only mute on my levels", muting needs a switched-on level being played."""
+        """With "Only use each level's %", muting needs a switched-on level with its
+        own % being played; the overall % is never used."""
         with self.cfg_lock:
             if not (self.cfg.get("level_only_mute", False) and self.cfg.get("level_label_enabled", False)):
                 return True
             profile = (self.cfg.get("level_profiles") or {}).get(self._active_level_key)
-        return isinstance(profile, dict) and profile_enabled(profile)
+        return isinstance(profile, dict) and profile_enabled(profile) and profile_threshold(profile) is not None
 
     def _apply_enabled_level(self, profile: dict[str, Any]) -> bool:
         """Apply a switched-on level's settings and make sure watching is on.
@@ -1411,7 +1412,10 @@ class GDQuietWebApp:
             return ""
         profile = (cfg_copy.get("level_profiles") or {}).get(self._active_level_key)
         if isinstance(profile, dict) and profile_enabled(profile):
-            return f"Muting on for {self._active_level_name}"
+            pct = profile_threshold(profile)
+            if pct is None:
+                return f"Not muting: {self._active_level_name} has no % set"
+            return f"Muting at {pct:g}% for {self._active_level_name}"
         if self._active_level_name:
             return f"Not muting: {self._active_level_name} isn't switched on"
         return "Not muting: no switched-on level detected"
