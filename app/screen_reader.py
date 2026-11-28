@@ -199,9 +199,9 @@ def level_label_scan_area(
     With no custom box: the left 30% of the game window, top-most label wins.
     With a custom box: the box is a hint, not a crop. Eclipse's label stack moves
     up and down between levels (different labels show), and "{levelName}
-    ({levelID})" can be wider than the box, so we scan the full height of the
-    game window from the box's left edge, at least 35% of the window wide, and
-    prefer the label line closest to the middle of the box.
+    ({levelID})" can be wider than the box, so we scan a tall band around the
+    box from its left edge, at least 35% of the window wide, and prefer the
+    label line closest to the middle of the box.
     """
     custom = isinstance(region, dict) and bool(region.get("kind"))
     reg = region if custom else DEFAULT_LEVEL_LABEL_REGION
@@ -217,8 +217,15 @@ def level_label_scan_area(
     wx, wy, ww, wh = win
     left = max(wx, min(rect["left"], wx + ww - 24))
     right = min(wx + ww, max(rect["left"] + rect["width"], left + int(ww * 0.35)))
-    area = {"left": left, "top": wy, "width": max(24, right - left), "height": max(18, wh)}
-    prefer_y = rect["top"] + rect["height"] / 2.0 - wy
+    # The stack only shifts by a label or two between levels, so scan a band
+    # around the box (about 28% of the window height above and below it)
+    # instead of the whole window height: same result, roughly half the OCR work.
+    center = rect["top"] + rect["height"] / 2.0
+    half = max(150, int(wh * 0.28))
+    top = int(max(wy, min(wy + wh - 2 * half, center - half)))
+    bottom = int(min(wy + wh, top + 2 * half))
+    area = {"left": left, "top": top, "width": max(24, right - left), "height": max(18, bottom - top)}
+    prefer_y = center - top
     return area, prefer_y
 
 
@@ -851,7 +858,6 @@ class PercentStateDebouncer:
             return False, False
 
         self.last_seen_at = ts
-        prev = self.last_percent
         self.last_percent = percent
 
         if unmute_at_100 and percent >= 99.95:

@@ -9,7 +9,6 @@ import io
 import os
 from pathlib import Path
 import re
-import sys
 import threading
 import time
 import tkinter as tk
@@ -287,6 +286,8 @@ class GDQuietWebApp:
         # Leaving that level pauses watching again; any manual change clears it.
         self._watch_auto_on = False
         self._level_test: dict[str, Any] | None = None
+        # Set once a "{levelName} ({levelID})" label has been read this session.
+        self._seen_id_labels = False
 
         self.auth = DiscordAuth(app_data_dir() / "session.bin")
         self.auth.load()
@@ -1327,6 +1328,11 @@ class GDQuietWebApp:
             if dict(self.cfg.get("level_profiles") or {}) != expected:
                 return False
             self.cfg["level_profiles"] = deepcopy(new)
+            # If the sync changed the switched-on level you're playing, use it now.
+            active = new.get(self._active_level_key) if self._active_level_key else None
+            before = expected.get(self._active_level_key) if self._active_level_key else None
+            if isinstance(active, dict) and active != before and profile_enabled(active):
+                self.cfg.update(apply_level_profile(self.cfg, active))
         if self._active_level_key and self._active_level_key not in new:
             self._active_level_key = ""
             self._active_level_name = ""
@@ -1404,8 +1410,20 @@ class GDQuietWebApp:
         if level_name:
             with self.cfg_lock:
                 profiles = dict(self.cfg.get("level_profiles") or {})
+            name, level_id = split_level_id(level_name)
+            if level_id:
+                self._seen_id_labels = True
             # "name (levelID)" labels match by ID only; name-only labels by name.
-            key = find_matching_profile(profiles, level_name) or level_key(*split_level_id(level_name))
+            key = find_matching_profile(profiles, level_name)
+            if key is None:
+                uses_ids = self._seen_id_labels or any(
+                    isinstance(p, dict) and p.get("level_id") for p in profiles.values()
+                )
+                if not level_id and uses_ids:
+                    # Plain text that isn't a saved level (menu words, usernames)
+                    # while you use ID labels: not a level, so change nothing.
+                    return
+                key = level_key(name, level_id)
             if key and key != self._active_level_key:
                 self._activate_level_profile(level_name, key)
 

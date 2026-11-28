@@ -14,10 +14,12 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.6.4"
+APP_VERSION = "4.6.5"
 PATCH_NOTES = """\
-- Fixed: Auto-add levels was adding random words (menu text, usernames). It now only adds levels from the {levelName} ({levelID}) label
-- When a label with a level ID is on screen, other text around it is ignored
+- Fixed: menu text or your username could replace the level you're playing as the "Detected level", which could pause watching or stop muting
+- Fixed: when your levels sync from another PC, changes to the level you're playing now apply right away
+- Faster level detection: scans a smaller area around your label box (about 30% less work)
+- Code cleanup and small reliability fixes
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

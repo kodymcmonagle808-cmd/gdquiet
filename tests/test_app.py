@@ -1619,9 +1619,14 @@ class GDQuietTests(unittest.TestCase):
         box = {"kind": "window_rel", "rx": 0.00261, "ry": 0.26574, "rw": 0.14122, "rh": 0.05648}
         with patch.object(screen_reader, "find_window_client_rect", return_value=(0, 0, 1920, 1080)):
             area, prefer_y = screen_reader.level_label_scan_area(box, "geometrydash.exe")
-            # Full window height, at least 35% of the width, starting at the box.
-            self.assertEqual(area, {"left": 5, "top": 0, "width": 672, "height": 1080})
-            self.assertAlmostEqual(prefer_y, 287 + 61 / 2, delta=1)
+            # A tall band around the box (±302 px at 1080p), at least 35% of the width.
+            self.assertEqual(area, {"left": 5, "top": 15, "width": 672, "height": 604})
+            self.assertAlmostEqual(prefer_y, 287 + 61 / 2 - 15, delta=1)
+            # Near the top/bottom the band stays inside the window.
+            low = {**box, "ry": 0.95}
+            area, prefer_y = screen_reader.level_label_scan_area(low, "geometrydash.exe")
+            self.assertEqual(area["top"] + area["height"], 1080)
+            self.assertGreater(prefer_y, 500)
             # No custom box: the default left 30%, top-most label wins.
             area, prefer_y = screen_reader.level_label_scan_area(None, "geometrydash.exe")
             self.assertEqual(area, {"left": 0, "top": 0, "width": 576, "height": 1080})
@@ -1794,6 +1799,34 @@ class GDQuietTests(unittest.TestCase):
         ]
         self.assertEqual(screen_reader.pick_level_name(lines, 11.5, prefer_y=300), "Back On Track (2)")
         self.assertEqual(screen_reader.pick_level_name(lines[:2], 11.5, prefer_y=300), "kodycookie")
+
+    def test_plain_text_never_replaces_the_level_once_ids_are_used(self) -> None:
+        cfg = dict(config.DEFAULT_CONFIG, level_label_enabled=True, level_only_mute=True, watch_enabled=False)
+        with web_app(cfg) as (app, api):
+            api.add_level("Stereo Madness", 5, "1")
+            app._on_level_result("Stereo Madness (1)", "", None, "ok")
+            self.assertTrue(app.cfg["watch_enabled"])
+            # Menu text / username read between attempts: ignored entirely.
+            app._on_level_result("kodycookie", "", None, "ok")
+            st = api.get_state()
+            self.assertEqual(st["level_label"]["active_level"], "Stereo Madness (1)")
+            self.assertTrue(st["cfg"]["watch_enabled"])
+            self.assertEqual(st["level_label"]["mute_gate"], "Muting at 5% for Stereo Madness (1)")
+            # A saved name-only level still matches by name.
+            api.add_level("Old Level", 20)
+            app._on_level_result("Old Level", "", None, "ok")
+            self.assertEqual(api.get_state()["level_label"]["active_level"], "Old Level")
+
+    def test_synced_change_to_the_level_being_played_applies_now(self) -> None:
+        cfg = dict(config.DEFAULT_CONFIG, level_label_enabled=True, mute_at_percent=50.0)
+        with web_app(cfg) as (app, _api):
+            _api.add_level("Stereo Madness", 5, "1")
+            app._on_level_result("Stereo Madness (1)", "", None, "ok")
+            self.assertEqual(app.cfg["mute_at_percent"], 5.0)
+            before = app._get_level_profiles()
+            after = {**before, "id:1": {**before["id:1"], "mute_at_percent": 12.0}}
+            self.assertTrue(app._replace_level_profiles(after, before))
+            self.assertEqual(app.cfg["mute_at_percent"], 12.0)
 
     def test_web_ui_turns_off_saved_beta_updates_on_start(self) -> None:
         import web_ui

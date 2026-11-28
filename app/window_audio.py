@@ -6,7 +6,7 @@ import threading
 from contextlib import contextmanager
 from ctypes import wintypes
 from dataclasses import dataclass, field
-from typing import Iterable
+from typing import Any, Iterable
 
 import comtypes
 import psutil
