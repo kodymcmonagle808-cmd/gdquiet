@@ -27,7 +27,7 @@ jobs:
         run: python -c "import json, os, re; from pathlib import Path; p = Path('app/supabase_config.py'); s = p.read_text(encoding='utf-8'); s = re.sub(r'^SUPABASE_URL = .*$', 'SUPABASE_URL = ' + json.dumps(os.environ.get('SUPABASE_URL', '').strip()), s, flags=re.M); s = re.sub(r'^SUPABASE_KEY = .*$', 'SUPABASE_KEY = ' + json.dumps(os.environ.get('SUPABASE_KEY', '').strip()), s, flags=re.M); p.write_text(s, encoding='utf-8'); print('Supabase configured:', bool(os.environ.get('SUPABASE_URL')) and bool(os.environ.get('SUPABASE_KEY')))"
       - run: python -m unittest discover -s tests -v
       - name: Build GDQuiet.exe
-        run: pyinstaller --onefile --noconsole --name GDQuiet --icon app/assets/gdquiet.ico --add-data "logo.png;." --add-data "app/assets/gdquiet.ico;assets" --add-data "app/ui;ui" --paths app --hidden-import web_ui --collect-submodules winrt --collect-binaries winrt --collect-data winrt --collect-submodules pystray --collect-all webview --collect-all pythonnet --collect-all clr_loader --hidden-import=PIL._tkinter_finder app/gdquiet.py
+        run: pyinstaller --onefile --noconsole --name GDQuiet --icon app/assets/gdquiet.ico --add-data "logo.png;." --add-data "app/assets/gdquiet.ico;assets" --add-data "app/ui;ui" --paths app --hidden-import web_ui --hidden-import region_picker --collect-submodules winrt --collect-binaries winrt --collect-data winrt --collect-submodules pystray --collect-all webview --collect-all pythonnet --collect-all clr_loader --hidden-import=PIL._tkinter_finder app/gdquiet.py
       - name: Build GDQuiet-Setup.exe Wizard
         shell: pwsh
         env:

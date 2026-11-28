@@ -4,14 +4,12 @@ import atexit
 from copy import deepcopy
 import base64
 import ctypes
-from ctypes import wintypes
 import io
 import os
 from pathlib import Path
 import re
 import threading
 import time
-import tkinter as tk
 from typing import Any
 import webbrowser
 
@@ -20,6 +18,7 @@ import psutil
 import webview
 
 from auth import DiscordAuth
+from exe_icons import extract_exe_icon_png
 from diagnostics import build_report, install_crash_logging, log, setup_logging
 from level_sync import LevelSync
 from config import DEFAULT_CONFIG, app_data_dir, config_path, load_config, save_config
@@ -68,7 +67,6 @@ from window_audio import (
 
 from common import (
     PERCENT_PRESETS,
-    RegionSelectorOverlay,
     _resource_path,
     fade_volume_for_percent,
     format_ocr_diagnostics,
@@ -93,139 +91,6 @@ _NUMERIC_BOUNDS: dict[str, tuple[float, float, bool]] = {
     "test_duration_s": (5.0, 120.0, True),
     "discord_cooldown_ms": (0.0, 2000.0, True),
 }
-
-
-class _ICONINFO(ctypes.Structure):
-    _fields_ = [
-        ("fIcon", wintypes.BOOL),
-        ("xHotspot", wintypes.DWORD),
-        ("yHotspot", wintypes.DWORD),
-        ("hbmMask", wintypes.HBITMAP),
-        ("hbmColor", wintypes.HBITMAP),
-    ]
-
-
-class _BITMAP(ctypes.Structure):
-    _fields_ = [
-        ("bmType", wintypes.LONG),
-        ("bmWidth", wintypes.LONG),
-        ("bmHeight", wintypes.LONG),
-        ("bmWidthBytes", wintypes.LONG),
-        ("bmPlanes", wintypes.WORD),
-        ("bmBitsPixel", wintypes.WORD),
-        ("bmBits", ctypes.c_void_p),
-    ]
-
-
-class _BITMAPINFOHEADER(ctypes.Structure):
-    _fields_ = [
-        ("biSize", wintypes.DWORD),
-        ("biWidth", wintypes.LONG),
-        ("biHeight", wintypes.LONG),
-        ("biPlanes", wintypes.WORD),
-        ("biBitCount", wintypes.WORD),
-        ("biCompression", wintypes.DWORD),
-        ("biSizeImage", wintypes.DWORD),
-        ("biXPelsPerMeter", wintypes.LONG),
-        ("biYPelsPerMeter", wintypes.LONG),
-        ("biClrUsed", wintypes.DWORD),
-        ("biClrImportant", wintypes.DWORD),
-    ]
-
-
-def _setup_icon_win32() -> tuple[Any, Any, Any] | None:
-    try:
-        shell32 = ctypes.windll.shell32
-        user32 = ctypes.windll.user32
-        gdi32 = ctypes.windll.gdi32
-        shell32.ExtractIconExW.argtypes = [
-            wintypes.LPCWSTR,
-            ctypes.c_int,
-            ctypes.POINTER(wintypes.HICON),
-            ctypes.POINTER(wintypes.HICON),
-            wintypes.UINT,
-        ]
-        shell32.ExtractIconExW.restype = wintypes.UINT
-        user32.GetIconInfo.argtypes = [wintypes.HICON, ctypes.POINTER(_ICONINFO)]
-        user32.GetIconInfo.restype = wintypes.BOOL
-        user32.DestroyIcon.argtypes = [wintypes.HICON]
-        user32.DestroyIcon.restype = wintypes.BOOL
-        user32.GetDC.argtypes = [wintypes.HWND]
-        user32.GetDC.restype = wintypes.HDC
-        user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
-        user32.ReleaseDC.restype = ctypes.c_int
-        gdi32.GetObjectW.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p]
-        gdi32.GetObjectW.restype = ctypes.c_int
-        gdi32.GetDIBits.argtypes = [
-            wintypes.HDC,
-            wintypes.HBITMAP,
-            wintypes.UINT,
-            wintypes.UINT,
-            ctypes.c_void_p,
-            ctypes.c_void_p,
-            wintypes.UINT,
-        ]
-        gdi32.GetDIBits.restype = ctypes.c_int
-        gdi32.DeleteObject.argtypes = [wintypes.HANDLE]
-        gdi32.DeleteObject.restype = wintypes.BOOL
-        return shell32, user32, gdi32
-    except Exception:
-        return None
-
-
-_ICON_WIN32 = _setup_icon_win32()
-
-
-def _extract_exe_icon_png(exe_path: str) -> str | None:
-    if _ICON_WIN32 is None or not exe_path or not os.path.isfile(exe_path):
-        return None
-    shell32, user32, gdi32 = _ICON_WIN32
-    large = wintypes.HICON()
-    count = shell32.ExtractIconExW(exe_path, 0, ctypes.byref(large), None, 1)
-    if count == 0 or not large.value:
-        return None
-    hicon = large.value
-    try:
-        ii = _ICONINFO()
-        if not user32.GetIconInfo(hicon, ctypes.byref(ii)):
-            return None
-        try:
-            hbmp = ii.hbmColor or ii.hbmMask
-            bm = _BITMAP()
-            if not gdi32.GetObjectW(hbmp, ctypes.sizeof(bm), ctypes.byref(bm)):
-                return None
-            w, h = int(bm.bmWidth), int(bm.bmHeight)
-            if w <= 0 or h <= 0:
-                return None
-            bmi = _BITMAPINFOHEADER()
-            bmi.biSize = ctypes.sizeof(_BITMAPINFOHEADER)
-            bmi.biWidth = w
-            bmi.biHeight = -h
-            bmi.biPlanes = 1
-            bmi.biBitCount = 32
-            bmi.biCompression = 0
-            buf = (ctypes.c_ubyte * (w * h * 4))()
-            hdc = user32.GetDC(None)
-            try:
-                rows = gdi32.GetDIBits(hdc, hbmp, 0, h, buf, ctypes.byref(bmi), 0)
-            finally:
-                user32.ReleaseDC(None, hdc)
-            if not rows:
-                return None
-            img = Image.frombuffer("RGBA", (w, h), bytes(buf), "raw", "BGRA", 0, 1)
-            img = img.resize((32, 32), Image.Resampling.LANCZOS)
-            out = io.BytesIO()
-            img.save(out, format="PNG")
-            return "data:image/png;base64," + base64.b64encode(out.getvalue()).decode("ascii")
-        finally:
-            if ii.hbmColor:
-                gdi32.DeleteObject(ii.hbmColor)
-            if ii.hbmMask:
-                gdi32.DeleteObject(ii.hbmMask)
-    except Exception:
-        return None
-    finally:
-        user32.DestroyIcon(hicon)
 
 
 class GDQuietWebApp:
@@ -897,7 +762,7 @@ class GDQuietWebApp:
                 pass
             for pname in missing:
                 exe_path = exe_by_proc.get(pname, "")
-                self._icon_cache[pname] = _extract_exe_icon_png(exe_path) if exe_path else None
+                self._icon_cache[pname] = extract_exe_icon_png(exe_path) if exe_path else None
         self._all_targets = targets
 
     def refresh_windows(self) -> dict[str, Any]:
@@ -1011,6 +876,11 @@ class GDQuietWebApp:
                     except Exception:
                         pass
                 time.sleep(0.18)
+                # Tk is only needed for this overlay, so it's loaded here on demand.
+                import tkinter as tk
+
+                from region_picker import RegionSelectorOverlay
+
                 root = tk.Tk()
                 root.withdraw()
 
@@ -1058,7 +928,7 @@ class GDQuietWebApp:
                 RegionSelectorOverlay(root, on_selected=on_sel, on_cancel=on_cancel)
                 root.mainloop()
             except Exception:
-                pass
+                log().exception("Screen region picker failed")
             finally:
                 self._region_picking = False
                 if self.window is not None:
@@ -2171,145 +2041,67 @@ class GDQuietWebApp:
 
 
 class WebApi:
-    """Thin pywebview JS API wrapper exposing methods of GDQuietWebApp."""
+    """The object handed to pywebview as js_api: exactly the methods the UI may call.
+
+    pywebview exposes every public attribute of this object to JavaScript, so the
+    app isn't passed directly (that would expose its internals too). Each name in
+    _EXPOSED is bound to the GDQuietWebApp method of the same name; pywebview reads
+    the argument names from those bound methods, so the JS side is unchanged.
+    To expose a new method to the UI, add its name here.
+    """
+
+    _EXPOSED: tuple[str, ...] = (
+        "get_state",
+        "window_minimize",
+        "window_toggle_maximize",
+        "window_close",
+        "set_threshold",
+        "set_setting",
+        "toggle_watching",
+        "force_restore_all",
+        "check_or_install_update",
+        "install_pending_update",
+        "dismiss_update_banner",
+        "dismiss_downgrade_banner",
+        "downgrade_to_stable",
+        "set_watch_hotkey",
+        "clear_watch_hotkey",
+        "set_deafen_hotkey",
+        "clear_deafen_hotkey",
+        "test_deafen_hotkey",
+        "toggle_app",
+        "refresh_windows",
+        "clear_selected_apps",
+        "toggle_screen_test",
+        "set_target_process",
+        "refresh_target_windows",
+        "set_region_preset",
+        "pick_region_now",
+        "reset_level_region",
+        "find_label_box",
+        "save_setup",
+        "add_level",
+        "set_level_enabled",
+        "set_level_threshold",
+        "set_level_apps",
+        "delete_level",
+        "test_level_detection",
+        "sync_levels_now",
+        "get_diagnostics",
+        "discord_sign_in",
+        "discord_cancel_sign_in",
+        "discord_sign_out",
+        "toggle_obs_overlay",
+        "copy_obs_url",
+        "preview_obs_overlay",
+        "open_config_folder",
+        "reset_defaults",
+    )
 
     def __init__(self, app: GDQuietWebApp) -> None:
         self._app = app
-
-    def get_state(self) -> dict[str, Any]:
-        return self._app.get_state()
-
-    def window_minimize(self) -> None:
-        self._app.window_minimize()
-
-    def window_toggle_maximize(self) -> None:
-        self._app.window_toggle_maximize()
-
-    def window_close(self) -> None:
-        self._app.window_close()
-
-    def set_threshold(self, pct: float) -> dict[str, Any]:
-        return self._app.set_threshold(pct)
-
-    def set_setting(self, key: str, value: Any) -> dict[str, Any]:
-        return self._app.set_setting(key, value)
-
-    def toggle_watching(self) -> dict[str, Any]:
-        return self._app.toggle_watching()
-
-    def force_restore_all(self) -> dict[str, Any]:
-        return self._app.force_restore_all()
-
-    def check_or_install_update(self) -> dict[str, Any]:
-        return self._app.check_or_install_update()
-
-    def install_pending_update(self) -> dict[str, Any]:
-        return self._app.install_pending_update()
-
-    def dismiss_update_banner(self) -> dict[str, Any]:
-        return self._app.dismiss_update_banner()
-
-    def dismiss_downgrade_banner(self) -> dict[str, Any]:
-        return self._app.dismiss_downgrade_banner()
-
-    def downgrade_to_stable(self) -> dict[str, Any]:
-        return self._app.downgrade_to_stable()
-
-    def set_watch_hotkey(self, spec: dict[str, Any]) -> dict[str, Any]:
-        return self._app.set_watch_hotkey(spec)
-
-    def clear_watch_hotkey(self) -> dict[str, Any]:
-        return self._app.clear_watch_hotkey()
-
-    def set_deafen_hotkey(self, spec: dict[str, Any]) -> dict[str, Any]:
-        return self._app.set_deafen_hotkey(spec)
-
-    def clear_deafen_hotkey(self) -> dict[str, Any]:
-        return self._app.clear_deafen_hotkey()
-
-    def test_deafen_hotkey(self) -> dict[str, Any]:
-        return self._app.test_deafen_hotkey()
-
-    def toggle_app(self, proc_name: str) -> dict[str, Any]:
-        return self._app.toggle_app(proc_name)
-
-    def refresh_windows(self) -> dict[str, Any]:
-        return self._app.refresh_windows()
-
-    def clear_selected_apps(self) -> dict[str, Any]:
-        return self._app.clear_selected_apps()
-
-    def toggle_screen_test(self) -> dict[str, Any]:
-        return self._app.toggle_screen_test()
-
-    def set_target_process(self, proc: str) -> dict[str, Any]:
-        return self._app.set_target_process(proc)
-
-    def refresh_target_windows(self) -> dict[str, Any]:
-        return self._app.refresh_target_windows()
-
-    def set_region_preset(self, preset: str) -> dict[str, Any]:
-        return self._app.set_region_preset(preset)
-
-    def pick_region_now(self, target: str = "percent") -> dict[str, Any]:
-        return self._app.pick_region_now(target)
-
-    def reset_level_region(self) -> dict[str, Any]:
-        return self._app.reset_level_region()
-
-    def find_label_box(self) -> dict[str, Any]:
-        return self._app.find_label_box()
-
-    def save_setup(self) -> dict[str, Any]:
-        return self._app.save_setup()
-
-    def add_level(self, name: str, threshold: Any = None, level_id: Any = None) -> dict[str, Any]:
-        return self._app.add_level(name, threshold, level_id)
-
-    def set_level_enabled(self, key: str, enabled: bool) -> dict[str, Any]:
-        return self._app.set_level_enabled(key, enabled)
-
-    def set_level_threshold(self, key: str, threshold: Any) -> dict[str, Any]:
-        return self._app.set_level_threshold(key, threshold)
-
-    def set_level_apps(self, key: str, apps: Any) -> dict[str, Any]:
-        return self._app.set_level_apps(key, apps)
-
-    def delete_level(self, key: str) -> dict[str, Any]:
-        return self._app.delete_level(key)
-
-    def test_level_detection(self) -> dict[str, Any]:
-        return self._app.test_level_detection()
-
-    def sync_levels_now(self) -> dict[str, Any]:
-        return self._app.sync_levels_now()
-
-    def get_diagnostics(self) -> str:
-        return self._app.get_diagnostics()
-
-    def discord_sign_in(self) -> dict[str, Any]:
-        return self._app.discord_sign_in()
-
-    def discord_cancel_sign_in(self) -> dict[str, Any]:
-        return self._app.discord_cancel_sign_in()
-
-    def discord_sign_out(self) -> dict[str, Any]:
-        return self._app.discord_sign_out()
-
-    def toggle_obs_overlay(self) -> dict[str, Any]:
-        return self._app.toggle_obs_overlay()
-
-    def copy_obs_url(self) -> dict[str, Any]:
-        return self._app.copy_obs_url()
-
-    def preview_obs_overlay(self) -> dict[str, Any]:
-        return self._app.preview_obs_overlay()
-
-    def open_config_folder(self) -> None:
-        self._app.open_config_folder()
-
-    def reset_defaults(self) -> dict[str, Any]:
-        return self._app.reset_defaults()
+        for name in self._EXPOSED:
+            setattr(self, name, getattr(app, name))
 
 
 def run_web_app() -> None:

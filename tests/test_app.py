@@ -2054,6 +2054,49 @@ class GDQuietTests(unittest.TestCase):
             finally:
                 app._cleanup_sync()
 
+    def test_web_api_exposes_exactly_what_the_ui_calls(self) -> None:
+        """pywebview exposes every public attribute of WebApi to JavaScript (with the
+        argument names it reads off each method), so check that list against app.js."""
+        import inspect
+        import re
+
+        js = (APP_DIR / "ui" / "app.js").read_text(encoding="utf-8")
+        js_calls = set(re.findall(r"\b(?:a|api\(\))\.([a-z_]+)\(", js))
+
+        with web_app() as (app, api):
+            # Same walk pywebview does: public names, methods only, args minus self.
+            exposed = {
+                name: inspect.getfullargspec(getattr(api, name)).args[1:]
+                for name in dir(api)
+                if not name.startswith("_") and inspect.ismethod(getattr(api, name))
+            }
+            self.assertEqual(set(exposed), js_calls)
+            self.assertEqual(set(exposed), set(web_ui_module().WebApi._EXPOSED))
+            for name, args in exposed.items():
+                self.assertIs(getattr(api, name).__self__, app, name)
+                self.assertEqual(args, inspect.getfullargspec(getattr(type(app), name)).args[1:], name)
+            self.assertEqual(api.get_state()["cfg"]["mute_at_percent"], app.get_state()["cfg"]["mute_at_percent"])
+
+    def test_tkinter_is_only_loaded_by_the_region_picker(self) -> None:
+        for path in APP_DIR.glob("*.py"):
+            if path.name == "region_picker.py":
+                continue
+            src = path.read_text(encoding="utf-8")
+            for line in src.splitlines():
+                stripped = line.strip()
+                if stripped.startswith(("import tkinter", "from tkinter", "from PIL import")) and (
+                    "tkinter" in stripped or "ImageTk" in stripped
+                ):
+                    # web_ui may load it lazily, inside the picker, but never at module level.
+                    self.assertEqual(path.name, "web_ui.py", f"{path.name}: {stripped}")
+                    self.assertTrue(line.startswith(" "), f"{path.name}: top-level {stripped}")
+
+
+def web_ui_module():
+    import web_ui
+
+    return web_ui
+
 
 if __name__ == "__main__":
     unittest.main()
