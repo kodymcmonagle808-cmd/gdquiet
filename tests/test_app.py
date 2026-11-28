@@ -1770,6 +1770,31 @@ class GDQuietTests(unittest.TestCase):
             self.assertIsNone(screen_reader.extract_level_name_from_label_text(word), word)
         self.assertEqual(screen_reader.extract_level_name_from_label_text("Back On Track (2)"), "Back On Track (2)")
 
+    def test_auto_add_only_adds_labels_with_a_level_id(self) -> None:
+        cfg = dict(config.DEFAULT_CONFIG, level_label_enabled=True, level_auto_add=True)
+        with web_app(cfg) as (app, api):
+            for junk in ("kodycookie", "SFX menu", "Cloudy"):
+                app._on_level_result(junk, "", None, "ok")
+            self.assertEqual(api.get_state()["cfg"]["level_profiles"], {})
+            # Still shown as detected, just not saved.
+            self.assertEqual(api.get_state()["level_label"]["active_level"], "Cloudy")
+            app._on_level_result("Back On Track (2)", "", None, "ok")
+            self.assertEqual(list(api.get_state()["cfg"]["level_profiles"]), ["id:2"])
+            # Saved name-only levels still match by name.
+            api.add_level("Deadlocked", 40)
+            app._on_level_result("DEADLOCKED", "", None, "ok")
+            self.assertEqual(api.get_state()["level_label"]["active_level"], "Deadlocked")
+
+    def test_plain_text_is_ignored_when_an_id_label_is_on_screen(self) -> None:
+        line = screen_reader.OcrLine
+        lines = [
+            line("FPS: 240", 11, 80, 20),
+            line("kodycookie", 11, 300, 20),  # closest to the box, but no ID
+            line("Back On Track (2)", 11, 200, 20),
+        ]
+        self.assertEqual(screen_reader.pick_level_name(lines, 11.5, prefer_y=300), "Back On Track (2)")
+        self.assertEqual(screen_reader.pick_level_name(lines[:2], 11.5, prefer_y=300), "kodycookie")
+
     def test_web_ui_turns_off_saved_beta_updates_on_start(self) -> None:
         import web_ui
 

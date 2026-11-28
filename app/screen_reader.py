@@ -580,6 +580,11 @@ def pick_level_name(
     candidates = level_label_candidates(lines, align_tolerance)
     if not candidates:
         return None
+    # A "{levelName} ({levelID})" label on screen means other plain-text lines
+    # (menu text, usernames, overlays) aren't the level, so ignore them.
+    with_id = [c for c in candidates if split_level_id(c[0])[1]]
+    if with_id:
+        candidates = with_id
     if prefer_y is None:
         return candidates[0][0]
     return min(candidates, key=lambda c: abs(c[1].cy - prefer_y))[0]

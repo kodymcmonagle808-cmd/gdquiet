@@ -431,3 +431,5 @@ h1 .beta-tag{font-size:10px;letter-spacing:.04em}
 /* ---------- Levels: "only mute on my levels" status ---------- */
 .lvl-gate{margin-top:6px;font-size:12px;color:var(--green)}
 .lvl-gate.bad{color:var(--amber)}
+
+.togrow .sub-desc code{font-family:var(--mono);font-size:10.5px;color:var(--accent-ink)}

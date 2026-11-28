@@ -1145,7 +1145,9 @@ class GDQuietWebApp:
                 if profile_enabled(profile):
                     level_is_on = True
                     watch_turned_on = self._apply_enabled_level(profile)
-            elif self.cfg.get("level_auto_add", False):
+            elif self.cfg.get("level_auto_add", False) and split_level_id(level_label)[1]:
+                # Only labels with a level ID are added: plain text (menu words,
+                # usernames) is too easy to misread as a level.
                 name, level_id = split_level_id(level_label)
                 profile = new_auto_added_profile(name or f"Level {level_id}", level_id)
                 profiles[key] = profile

@@ -14,10 +14,10 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.6.3"
+APP_VERSION = "4.6.4"
 PATCH_NOTES = """\
-- "Only mute on my levels" is now "Only use each level's %": the overall % is never used. Apps are only muted on levels that are switched on and have their own % set
-- The Overview and Levels tab say which level's % is being used, or why nothing is muting
+- Fixed: Auto-add levels was adding random words (menu text, usernames). It now only adds levels from the {levelName} ({levelID}) label
+- When a label with a level ID is on screen, other text around it is ignored
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
