@@ -17,8 +17,8 @@ from typing import Callable
 
 APP_VERSION = "4.7.3"
 PATCH_NOTES = """\
-- Clearer sync entries in the event log: they now list which levels were sent and received
-- Bug check pass: no other problems found in the logs or tests
+- Fixed audio sometimes muting early when the % was misread, for example 4.4% read as 44%
+- A sudden jump in % is now checked against the next frame before muting. Normal muting is still instant
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
