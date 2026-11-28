@@ -9,6 +9,7 @@ import io
 import os
 from pathlib import Path
 import re
+import tempfile
 import threading
 import time
 import tkinter as tk
@@ -62,10 +63,11 @@ from updater import (
     launch_update_swap_and_restart,
 )
 from window_audio import (
-    AudioMuteController,
+    AudioController,
     MuteTarget,
     list_mute_targets,
     list_open_window_processes,
+    run_recording_self_test,
 )
 
 from common import (
@@ -252,7 +254,14 @@ class GDQuietWebApp:
         self._tray_audio_override: bool | None = None
         self.tray_icon: Any | None = None
 
-        self.audio_ctrl = AudioMuteController()
+        self.audio_ctrl = AudioController(marker_path=app_data_dir() / "device_mute.json")
+        try:
+            if self.audio_ctrl.device.restore_from_marker():
+                log().info("Unmuted your output device (GD Quiet closed while it was muted)")
+        except Exception:
+            pass
+        self.audio_ctrl.device_mode = bool(self.cfg.get("keep_audio_in_recordings", False))
+        self._recording_test: dict[str, Any] | None = None
         self.discord_ctrl = DiscordDeafenController(
             toggle_cooldown_s=float(self.cfg.get("discord_cooldown_ms", 180)) / 1000.0
         )
@@ -710,6 +719,7 @@ class GDQuietWebApp:
             "updating": self._updating,
             "checking_updates": self._checking_updates,
             "footer_message": self._footer_message,
+            "recording_test": self._recording_test,
             "obs": {
                 "running": self.obs_overlay_server.running,
                 "url": self.obs_overlay_server.url,
@@ -769,7 +779,8 @@ class GDQuietWebApp:
                 self._sync_active_level_threshold(float(value))
         self._save_cfg()
 
-        if key == "audio_mode":
+        if key in ("audio_mode", "keep_audio_in_recordings"):
+            self.audio_ctrl.device_mode = bool(self.cfg.get("keep_audio_in_recordings", False))
             if self.audio_ctrl.has_active_effect:
                 self.audio_ctrl.restore()
             with self._apply_cond:
@@ -1678,8 +1689,9 @@ class GDQuietWebApp:
         )
         if mute_changed:
             log().info(
-                "%s at %s (threshold %g%%%s%s)",
+                "%s%s at %s (threshold %g%%%s%s)",
                 ("Ducked" if audio_mode == "duck" else "Muted") if effective_mute else "Restored audio",
+                " (output device)" if getattr(self.audio_ctrl, "device_mode", False) else "",
                 self._percent_for_log(reading.percent, now_m),
                 threshold,
                 f", level {self._active_level_name}" if self._active_level_name else "",
@@ -1853,6 +1865,25 @@ class GDQuietWebApp:
             if force_reapply:
                 self._force_reapply = True
             self._apply_cond.notify_all()
+
+    def run_recording_test(self) -> dict[str, Any]:
+        """Check (in the background) that muting the output device keeps audio in recordings."""
+        if self._recording_test and self._recording_test.get("result") == "running":
+            return self.get_state()
+        if self.current_want_mute or self.audio_ctrl.has_active_effect:
+            self._recording_test = {"result": "unknown", "message": "Wait until audio isn't muted, then try again."}
+            return self.get_state()
+        self._recording_test = {"result": "running", "message": "Testing... you may hear a short tone."}
+
+        def worker() -> None:
+            tone = Path(tempfile.gettempdir()) / "gdquiet_recording_test.wav"
+            with self.apply_lock:
+                result, message = run_recording_self_test(self.audio_ctrl.device, tone)
+            log().info("Recording self-test: %s (%s)", result, message)
+            self._recording_test = {"result": result, "message": message}
+
+        threading.Thread(target=worker, daemon=True).start()
+        return self.get_state()
 
     def force_restore_all(self) -> dict[str, Any]:
         self._tray_audio_override = None
@@ -2249,6 +2280,9 @@ class WebApi:
 
     def force_restore_all(self) -> dict[str, Any]:
         return self._app.force_restore_all()
+
+    def run_recording_test(self) -> dict[str, Any]:
+        return self._app.run_recording_test()
 
     def check_or_install_update(self) -> dict[str, Any]:
         return self._app.check_or_install_update()

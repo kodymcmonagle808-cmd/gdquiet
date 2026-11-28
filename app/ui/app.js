@@ -922,6 +922,12 @@
     if (document.activeElement !== $("set-fade-mode") && $("set-fade-mode").value !== fadeMode) {
       $("set-fade-mode").value = fadeMode;
     }
+    const recTest = state.recording_test;
+    const recMsg = $("recording-test-msg");
+    recMsg.textContent = recTest ? recTest.message : "Plays a short quiet tone.";
+    recMsg.style.color =
+      recTest && recTest.result === "pass" ? "var(--green)" : recTest && recTest.result === "fail" ? "var(--red, #ef4444)" : "";
+    $("recording-test-btn").disabled = Boolean(recTest && recTest.result === "running");
 
     const obsBadge = $("obs-status-badge");
     obsBadge.classList.toggle("off", !obs.running);
@@ -1407,6 +1413,9 @@
         await mutate((a) => a.set_setting(key, next));
         flashSaved();
       });
+    });
+    $("recording-test-btn").addEventListener("click", async () => {
+      await mutate((a) => a.run_recording_test());
     });
     $("set-apply-audio-mode").addEventListener("click", async () => {
       await mutate((a) => a.set_setting("audio_mode", $("set-audio-mode").value));
