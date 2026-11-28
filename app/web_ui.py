@@ -260,7 +260,7 @@ class GDQuietWebApp:
                 log().info("Unmuted your output device (GD Quiet closed while it was muted)")
         except Exception:
             pass
-        self.audio_ctrl.device_mode = bool(self.cfg.get("keep_audio_in_recordings", True))
+        self.audio_ctrl.device_mode = bool(self.cfg.get("keep_audio_in_recordings", False))
         self._recording_test: dict[str, Any] | None = None
         self.discord_ctrl = DiscordDeafenController(
             toggle_cooldown_s=float(self.cfg.get("discord_cooldown_ms", 180)) / 1000.0
@@ -775,12 +775,14 @@ class GDQuietWebApp:
 
         with self.cfg_lock:
             self.cfg[key] = value
+            if key == "keep_audio_in_recordings":
+                self.cfg["keep_audio_in_recordings_chosen"] = True
             if key == "mute_at_percent":
                 self._sync_active_level_threshold(float(value))
         self._save_cfg()
 
         if key in ("audio_mode", "keep_audio_in_recordings"):
-            self.audio_ctrl.device_mode = bool(self.cfg.get("keep_audio_in_recordings", True))
+            self.audio_ctrl.device_mode = bool(self.cfg.get("keep_audio_in_recordings", False))
             if self.audio_ctrl.has_active_effect:
                 self.audio_ctrl.restore()
             with self._apply_cond:

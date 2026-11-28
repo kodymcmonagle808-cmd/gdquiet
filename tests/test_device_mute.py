@@ -139,5 +139,29 @@ class DeviceMuteTests(unittest.TestCase):
             self.assertEqual(self.devices["A"].EndpointVolume.muted, 0)
 
 
+class KeepAudioDefaultTests(unittest.TestCase):
+    def load(self, saved: dict) -> dict:
+        import json
+
+        import config
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            path.write_text(json.dumps(saved), encoding="utf-8")
+            with patch.object(config, "config_path", return_value=path):
+                return config.load_config()
+
+    def test_off_by_default(self) -> None:
+        self.assertFalse(self.load({})["keep_audio_in_recordings"])
+
+    def test_v480_default_on_is_turned_off(self) -> None:
+        # 4.8.0 saved the setting as on without the user choosing it.
+        self.assertFalse(self.load({"keep_audio_in_recordings": True})["keep_audio_in_recordings"])
+
+    def test_users_choice_is_kept(self) -> None:
+        cfg = self.load({"keep_audio_in_recordings": True, "keep_audio_in_recordings_chosen": True})
+        self.assertTrue(cfg["keep_audio_in_recordings"])
+
+
 if __name__ == "__main__":
     unittest.main()
