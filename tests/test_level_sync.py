@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 APP_DIR = Path(__file__).resolve().parent.parent / "app"
 sys.path.insert(0, str(APP_DIR))
-os.environ.setdefault("GDQUIET_NO_LOG_FILE", "1")  # tests must not write the real log
+import _isolation  # noqa: E402,F401  (temp APPDATA, no log file, no game access)
 
 import level_sync  # noqa: E402
 from level_sync import fingerprint, merge_levels  # noqa: E402

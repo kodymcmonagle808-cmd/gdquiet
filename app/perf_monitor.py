@@ -21,6 +21,7 @@ from collections import deque
 import ctypes
 from ctypes import wintypes
 import json
+import os
 from pathlib import Path
 import socket
 import struct
@@ -370,7 +371,7 @@ class PerformanceMonitor:
 
     def _sample_once(self, previous: tuple[int, float] | None) -> tuple[int, float] | None:
         ctx = self._context()
-        if not ctx.get("enabled"):
+        if not ctx.get("enabled") or os.environ.get("GDQUIET_NO_GAME_ACCESS"):
             if self._counter is not None:
                 self._counter.close()
                 self._counter = None

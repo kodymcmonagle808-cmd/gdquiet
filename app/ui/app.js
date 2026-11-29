@@ -315,6 +315,69 @@
       "</tbody>";
   }
 
+  // ---- Levels tab: where you die ----
+  let deathTimer = null;
+  let deathKey = "";
+  let deathData = null;
+
+  function renderDeaths(d) {
+    deathData = d;
+    const sel = $("death-level");
+    const levels = d.levels || [];
+    const sig = levels.map((l) => `${l.key}:${l.deaths}`).join("|");
+    if (sel.dataset.sig !== sig && document.activeElement !== sel) {
+      sel.dataset.sig = sig;
+      sel.innerHTML = levels
+        .map((l) => `<option value="${escapeHtml(l.key)}">${escapeHtml(l.name)} (${l.deaths})</option>`)
+        .join("");
+    }
+    if (document.activeElement !== sel && d.key) sel.value = d.key;
+    sel.parentElement.hidden = !levels.length;
+    const s = d.summary;
+    $("death-empty").hidden = Boolean(s && s.total);
+    $("death-body").hidden = !(s && s.total);
+    if (!s || !s.total) return;
+    const max = Math.max(1, ...s.groups);
+    const chart = $("death-chart");
+    chart.innerHTML =
+      s.groups
+        .map((n, i) => `<div class="col${n ? "" : " zero"}" data-i="${i}" style="height:${n ? Math.max(3, (100 * n) / max) : 0}%"></div>`)
+        .join("") +
+      (d.threshold !== null && d.threshold !== undefined
+        ? `<div class="mark" style="left:${Math.max(0, Math.min(100, d.threshold))}%"><span>mute ${Number(d.threshold).toFixed(0)}%</span></div>`
+        : "");
+    chart.querySelectorAll(".col").forEach((col) => {
+      const i = Number(col.dataset.i);
+      col.onpointermove = (evt) =>
+        showPerfTip(evt, `${s.groups[i]} ${s.groups[i] === 1 ? "death" : "deaths"}`, ` · ${i * 2}-${i * 2 + 2}%`);
+      col.onpointerleave = hidePerfTip;
+    });
+    const worst = s.spots[0];
+    let summary = `<b>${s.total}</b> ${s.total === 1 ? "death" : "deaths"} recorded.`;
+    if (worst) summary += ` You die most at <b>${worst.from}-${worst.to}%</b>.`;
+    if (s.suggested !== null && s.suggested !== undefined) {
+      summary += ` Suggested mute %: <b>${s.suggested}%</b> (only about 1 in 4 of your runs get past it).`;
+    } else {
+      summary += " A suggested mute % shows after 20 deaths.";
+    }
+    $("death-summary").innerHTML = summary;
+    $("death-spots").innerHTML = s.spots
+      .map((sp) => `<li>${sp.from}-${sp.to}%: ${sp.deaths} ${sp.deaths === 1 ? "death" : "deaths"}</li>`)
+      .join("");
+    const use = $("death-use-btn");
+    use.hidden = !(d.saved_level && s.suggested !== null && s.suggested !== undefined);
+    if (!use.hidden) use.textContent = `Use ${s.suggested}% for this level`;
+  }
+
+  async function deathLoop() {
+    clearTimeout(deathTimer);
+    if (!$("view-levels").classList.contains("on")) return;
+    try {
+      if (api() && api().get_deaths) renderDeaths(await api().get_deaths(deathKey));
+    } catch (_) {}
+    deathTimer = setTimeout(deathLoop, 5000);
+  }
+
   async function perfLoop() {
     clearTimeout(perfTimer);
     if (!$("view-processing").classList.contains("on")) return;
@@ -332,6 +395,7 @@
       v.classList.toggle("on", v.id === "view-" + page);
     });
     if (page === "processing") perfLoop();
+    if (page === "levels") deathLoop();
     else hidePerfTip();
   }
 
@@ -584,6 +648,8 @@
   let editingAppsKey = null; // level whose app picker is open
   let appsDraft = new Set(); // apps ticked in the open picker
   let armedDeleteKey = null;
+  let armedResetKey = null;
+  let armedResetTimer = null;
   let armedDeleteTimer = null;
 
   function renderLevelLabel(state) {
@@ -710,7 +776,7 @@
     const targets = (latestState && latestState.targets) || [];
     const sig =
       JSON.stringify(levels) +
-      "|" + armedDeleteKey + "|" + query + "|" + editingAppsKey + "|" + [...appsDraft].sort().join(",") +
+      "|" + armedDeleteKey + "|" + armedResetKey + "|" + query + "|" + editingAppsKey + "|" + [...appsDraft].sort().join(",") +
       "|" + targets.map((t) => t.process_name).join(",");
     const typing =
       document.activeElement && list.contains(document.activeElement) && document.activeElement.matches("input[data-level-threshold]");
@@ -735,7 +801,11 @@
           l.best || l.attempts || l.practice_best
             ? `<span class="lvl-stats"${l.stats_from_game ? ' title="From Geometry Dash"' : ""}>Best ${bestTxt(l.best)}${
                 l.attempts ? ` · ${l.attempts} ${l.attempts === 1 ? "attempt" : "attempts"}` : ""
-              }${l.practice_best ? ` · Practice ${bestTxt(l.practice_best)}` : ""}</span>`
+              }${l.practice_best ? ` · Practice ${bestTxt(l.practice_best)}` : ""} · <button type="button" class="lvl-reset${
+                armedResetKey === l.key ? " armed" : ""
+              }" data-level-reset title="Clear this level's best % and attempts">${
+                armedResetKey === l.key ? "Click again to reset" : "Reset stats"
+              }</button></span>`
             : "";
         const face = l.difficulty ? faceImg(l.difficulty, "lvl-face", l.difficulty_name) : "";
         return `<div class="lvl-row${l.enabled ? "" : " off"}${l.active ? " active" : ""}" data-key="${key}">
@@ -1064,6 +1134,9 @@
     $("deafen-toggle").classList.toggle("on", Boolean(cfg.auto_deafen));
     if (recordingTarget !== "deafen") {
       $("deafen-hk-input").value = dhk && dhk.label ? dhk.label : "Not set";
+      const hkWarn = (state.hotkey_warnings || {}).deafen || "";
+      $("deafen-hk-warn").hidden = !hkWarn;
+      $("deafen-hk-warn").textContent = hkWarn ? `${hkWarn} Record a new one.` : "";
     }
 
     const dPill = $("deafen-status-pill");
@@ -1528,6 +1601,21 @@
         tog.classList.toggle("on", next);
         await mutate((a) => a.set_level_enabled(key, next));
         flashSaved();
+      } else if (e.target.closest("[data-level-reset]")) {
+        if (armedResetKey === key) {
+          armedResetKey = null;
+          clearTimeout(armedResetTimer);
+          await mutate((a) => a.reset_level_stats(key));
+          flashSaved();
+        } else {
+          armedResetKey = key;
+          clearTimeout(armedResetTimer);
+          armedResetTimer = setTimeout(() => {
+            armedResetKey = null;
+            if (latestState) renderLevels(latestState.levels || []);
+          }, 3000);
+          if (latestState) renderLevels(latestState.levels || []);
+        }
       } else if (e.target.closest("[data-level-delete]")) {
         if (armedDeleteKey === key) {
           armedDeleteKey = null;
@@ -1752,6 +1840,36 @@
     });
     $("set-diff-pcts").addEventListener("keydown", (e) => {
       if (e.key === "Enter" && e.target.matches("input[data-diff-key]")) e.target.blur();
+    });
+    $("death-level").addEventListener("change", (e) => {
+      deathKey = e.target.value;
+      deathLoop();
+    });
+    $("death-use-btn").addEventListener("click", async () => {
+      if (!deathData || !deathData.summary || deathData.summary.suggested === null) return;
+      await mutate((a) => a.set_level_threshold(deathData.key, deathData.summary.suggested));
+      flashSaved();
+      deathLoop();
+    });
+    let deathClearArmed = false;
+    $("death-clear-btn").addEventListener("click", async () => {
+      const btn = $("death-clear-btn");
+      if (!deathClearArmed) {
+        deathClearArmed = true;
+        btn.textContent = "Click again to clear";
+        setTimeout(() => {
+          deathClearArmed = false;
+          btn.textContent = "Clear deaths";
+        }, 3000);
+        return;
+      }
+      deathClearArmed = false;
+      btn.textContent = "Clear deaths";
+      if (deathData && deathData.key) {
+        try {
+          renderDeaths(await api().reset_deaths(deathData.key));
+        } catch (_) {}
+      }
     });
     let perfResetArmed = false;
     $("perf-reset-btn").addEventListener("click", async () => {

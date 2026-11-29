@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import os
 import plistlib
 import re
 import threading
@@ -111,7 +112,7 @@ class DifficultyIcons:
                         self._icons = {k: v for k, v in saved.items() if k in ICON_FRAMES and isinstance(v, str)}
                 except Exception:
                     pass
-            if len(self._icons) < len(ICON_FRAMES):
+            if len(self._icons) < len(ICON_FRAMES) and not os.environ.get("GDQUIET_NO_GAME_ACCESS"):
                 try:
                     from font_reader import game_folder_for_process
 

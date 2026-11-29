@@ -9,6 +9,7 @@ import io
 import os
 from pathlib import Path
 import re
+import sys
 import threading
 import time
 import tkinter as tk
@@ -23,6 +24,8 @@ from auth import DiscordAuth
 from diagnostics import build_report, install_crash_logging, log, setup_logging
 from difficulty_icons import DifficultyIcons
 from perf_monitor import PerformanceMonitor
+from run_tracker import DeathStats, RunTracker
+import autostart
 from level_sync import LevelSync
 from config import DEFAULT_CONFIG, app_data_dir, config_path, load_config, save_config
 from discord_hotkey import DiscordDeafenController, GlobalHotkeyWatcher, send_hotkey
@@ -238,6 +241,39 @@ def _extract_exe_icon_png(exe_path: str) -> str | None:
 # "GD Quiet" output rename.
 RESET_KEEPS_KEYS = ("level_profiles", "recording_output_renamed")
 
+# Keys Geometry Dash reacts to while you play: jump, move, restart, pause and the
+# practice checkpoint keys. GD Quiet presses the Discord hotkey while you play
+# (the game gets that key too), and its own toggle hotkey takes the key away from
+# the game, so neither may use one of these.
+GD_GAME_KEYS = {
+    0x20: "Space", 0x26: "Up", 0x25: "Left", 0x27: "Right", 0x28: "Down",
+    0x57: "W", 0x41: "A", 0x44: "D", 0x52: "R", 0x5A: "Z", 0x58: "X",
+    0x1B: "Esc", 0x0D: "Enter",
+}
+
+
+def hotkey_problem(spec: Any, purpose: str) -> str:
+    """Why a hotkey can't be used ("" if it's fine). `purpose` is "deafen" or "watch"."""
+    if not isinstance(spec, dict) or "vk" not in spec:
+        return ""
+    try:
+        key = GD_GAME_KEYS.get(int(spec["vk"]))
+    except (TypeError, ValueError):
+        return ""
+    if not key:
+        return ""
+    if purpose == "deafen":
+        return (
+            f"{key} is a Geometry Dash key. GD Quiet presses your Discord hotkey while you play, "
+            f"and the game would get it too (it could make you jump). Use something like Ctrl+Shift+F12, "
+            f"in Discord and here."
+        )
+    return (
+        f"{key} is a Geometry Dash key. While it's GD Quiet's hotkey the game wouldn't get it. "
+        f"Use something like Ctrl+Shift+F11."
+    )
+
+
 MEMORY_READ_KEYS = ("memory_read_percent", "memory_read_level_id", "memory_read_level_name")
 
 
@@ -391,12 +427,19 @@ class GDQuietWebApp:
         self.level_sync.start()
         self.perf = PerformanceMonitor(app_data_dir() / "performance.json", self._perf_context)
         self.perf.start()
+        self.runs = RunTracker()
+        self.deaths = DeathStats(app_data_dir() / "deaths.json")
+        self._deaths_saved_at = 0.0
+        self._last_menu_at = 0.0
+        self._run_best_before = 0.0
+        self._alert: dict[str, Any] = {"id": 0, "text": ""}
 
         self._start_tray_icon()
         atexit.register(self._cleanup_sync)
 
         if is_packaged_executable():
             cleanup_stale_update_files(current_executable_path())
+            self._sync_autostart()
 
         self._update_thread = threading.Thread(target=self._update_scheduler_loop, daemon=True)
         self._update_thread.start()
@@ -745,6 +788,11 @@ class GDQuietWebApp:
             "capture_short": capture_short,
             "region_description": self._describe_region_mode(),
             "watch_hotkey_status": self._watch_hotkey_status,
+            # Hotkeys saved before GD's keys were refused: shown as warnings.
+            "hotkey_warnings": {
+                "deafen": hotkey_problem(cfg_copy.get("deafen_hotkey"), "deafen"),
+                "watch": hotkey_problem(cfg_copy.get("watch_toggle_hotkey"), "watch"),
+            },
             "active_level_profile": active_profile,
             "level_detection_status": level_det_status,
             "level_label": {
@@ -898,6 +946,8 @@ class GDQuietWebApp:
                 self._apply_mute_state(False)
         elif key == "always_on_top":
             self._apply_window_preferences()
+        elif key == "start_with_windows":
+            self._apply_start_with_windows(bool(value))
         elif key == "beta_updates":
             self._dismissed_update_version = ""
             if not value:
@@ -947,6 +997,10 @@ class GDQuietWebApp:
             self._watch_hotkey_status = status
 
     def set_watch_hotkey(self, spec: dict[str, Any]) -> dict[str, Any]:
+        problem = hotkey_problem(spec, "watch")
+        if problem:
+            self._footer_message = problem
+            return self.get_state()
         with self.cfg_lock:
             self.cfg["watch_toggle_hotkey"] = spec
         self._save_cfg()
@@ -961,6 +1015,11 @@ class GDQuietWebApp:
         return self.get_state()
 
     def set_deafen_hotkey(self, spec: dict[str, Any]) -> dict[str, Any]:
+        problem = hotkey_problem(spec, "deafen")
+        if problem:
+            self._footer_message = problem
+            log().info("Refused Discord hotkey %s: it's a Geometry Dash key", spec.get("label") if isinstance(spec, dict) else spec)
+            return self.get_state()
         with self.cfg_lock:
             self.cfg["deafen_hotkey"] = spec
         self._save_cfg()
@@ -1633,6 +1692,35 @@ class GDQuietWebApp:
             self._apply_mute_state(True, force_reapply=True)
         return self.get_state()
 
+    STAT_KEYS = ("best_percent", "attempts", "gd_best", "gd_attempts", "gd_practice_best")
+
+    def reset_level_stats(self, key: str) -> dict[str, Any]:
+        """Clear a level's best % and attempts (e.g. a wrong best from an older version).
+
+        With game memory reading on, Geometry Dash's own numbers come back the
+        next time the level is read; this mostly fixes numbers counted from the screen.
+        """
+        with self.cfg_lock:
+            profiles = dict(self.cfg.get("level_profiles") or {})
+            profile = profiles.get(key)
+            if not isinstance(profile, dict):
+                return self.get_state()
+            updated = {k: v for k, v in profile.items() if k not in self.STAT_KEYS}
+            try:
+                updated["stats_epoch"] = int(profile.get("stats_epoch") or 0) + 1
+            except (TypeError, ValueError):
+                updated["stats_epoch"] = 1
+            profiles[key] = updated
+            self.cfg["level_profiles"] = profiles
+        self._stats_pending.pop(key, None)
+        if self._stats_key == key:
+            self._stats_best = 0.0
+            self._stats_key = ""
+        self._save_cfg()
+        self._footer_message = f"Reset the best % and attempts for {updated.get('name') or key}."
+        log().info("Stats reset for %s", key)
+        return self.get_state()
+
     def delete_level(self, key: str) -> dict[str, Any]:
         with self.cfg_lock:
             profiles = dict(self.cfg.get("level_profiles") or {})
@@ -2022,7 +2110,8 @@ class GDQuietWebApp:
             audio_mode = str(self.cfg.get("audio_mode", "mute"))
             ducking_volume = float(self.cfg.get("ducking_volume", 20.0))
 
-        level_ok = self._level_allows_mute()
+        self._follow_runs(reading)
+        level_ok = self._level_allows_mute() and self._run_allows_mute()
         effective_mute = (
             self._tray_audio_override
             if self._tray_audio_override is not None
@@ -2067,6 +2156,8 @@ class GDQuietWebApp:
                     ctypes.windll.user32.MessageBeep(0x00000040 if effective_mute else 0x0)
                 except Exception:
                     pass
+            if mute_changed and effective_mute and reading.percent is not None:
+                self._raise_alert(f"Past {threshold:g}%: {'ducked' if audio_mode == 'duck' else 'muted'}")
         elif effective_mute and (now_m - self._last_audio_enforce_at) >= remute_interval_s:
             self._last_audio_enforce_at = now_m
             self._apply_mute_state(True, force_reapply=True)
@@ -2077,6 +2168,120 @@ class GDQuietWebApp:
             self._latest_reading = reading
 
     # ---- Personal bests ----
+
+    # ---- Runs, deaths and alerts ----
+
+    def _follow_runs(self, reading: ScreenReading) -> None:
+        """Feed the run tracker; record deaths and announce new bests."""
+        now = time.monotonic()
+        watcher = getattr(self, "watcher", None)
+        try:
+            in_level = watcher.in_level if watcher is not None else None
+        except Exception:
+            in_level = None
+        if in_level is False:
+            self._last_menu_at = now
+        key = self._active_level_key
+        was = (self.runs.level, self.runs.start, self.runs._started)
+        events = self.runs.update(key, reading.percent, now, entered_level=now - self._last_menu_at < 5.0)
+        # Judge the run that just ended against the best from before it, then
+        # remember the best the new run has to beat.
+        for event in events:
+            if event["type"] == "run_end":
+                self._on_run_end(event)
+            elif event["type"] == "complete" and event.get("full") is not False:
+                self._announce(f"{self._active_level_name or 'Level'} complete!", sound=True)
+        if events or (self.runs.level, self.runs.start, self.runs._started) != was:
+            self._run_best_before = self._saved_best(key)
+
+    def _saved_best(self, key: str) -> float:
+        with self.cfg_lock:
+            profile = (self.cfg.get("level_profiles") or {}).get(key)
+        if not isinstance(profile, dict):
+            return 0.0
+        values = [profile.get(k) for k in ("gd_best", "best_percent")]
+        return max([float(v) for v in values if isinstance(v, (int, float))] or [0.0])
+
+    def _on_run_end(self, event: dict[str, Any]) -> None:
+        key, peak = event.get("level") or "", float(event.get("peak") or 0.0)
+        if not key or event.get("full") is not True or event.get("completed"):
+            return
+        self.deaths.add(key, self._active_level_name, peak)
+        if peak > self._run_best_before + 0.005 and self._run_best_before > 0:
+            self._announce(f"New best on {self._active_level_name or 'this level'}: {peak:g}%", sound=True)
+        now = time.monotonic()
+        if now - self._deaths_saved_at >= 20.0:
+            self._deaths_saved_at = now
+            self.deaths.save()
+
+    def _run_allows_mute(self) -> bool:
+        """With "Don't mute in practice or from a start position", only runs that
+        started at the beginning of the level mute (an unknown start still does)."""
+        with self.cfg_lock:
+            only_full = bool(self.cfg.get("mute_only_full_runs", True))
+        return not only_full or self.runs.full_run is not False
+
+    def _announce(self, text: str, sound: bool = False) -> None:
+        with self.cfg_lock:
+            beep = sound and bool(self.cfg.get("alert_new_best_sound", True))
+        log().info("Alert: %s", text)
+        self._raise_alert(text)
+        if beep:
+            try:
+                ctypes.windll.user32.MessageBeep(0x00000040)
+            except Exception:
+                pass
+
+    def _raise_alert(self, text: str) -> None:
+        with self.cfg_lock:
+            on = bool(self.cfg.get("alert_overlay", True))
+        if on:
+            self._alert = {"id": int(self._alert.get("id") or 0) + 1, "text": text}
+
+    def get_deaths(self, key: str = "") -> dict[str, Any]:
+        """"Where you die" for one level (the one being played if none is given)."""
+        levels = self.deaths.levels()
+        chosen = key or self._active_level_key or (levels[0]["key"] if levels else "")
+        summary = self.deaths.summary(chosen) if chosen else None
+        with self.cfg_lock:
+            profile = (self.cfg.get("level_profiles") or {}).get(chosen)
+        return {
+            "levels": levels,
+            "key": chosen,
+            "summary": summary,
+            "saved_level": isinstance(profile, dict),
+            "threshold": profile_threshold(profile) if isinstance(profile, dict) else None,
+        }
+
+    def reset_deaths(self, key: str) -> dict[str, Any]:
+        self.deaths.reset(key)
+        self.deaths.save()
+        return self.get_deaths(key)
+
+    # ---- Start with Windows ----
+
+    def _sync_autostart(self) -> None:
+        """Keep the Windows startup entry matching the setting (and this exe's path)."""
+        with self.cfg_lock:
+            wanted = bool(self.cfg.get("start_with_windows", False))
+        exe = current_executable_path()
+        have = autostart.current_command()
+        if wanted and have != autostart.command_for(exe):
+            autostart.set_autostart(True, exe)
+        elif not wanted and have is not None:
+            autostart.set_autostart(False, None)
+
+    def _apply_start_with_windows(self, enabled: bool) -> None:
+        if not is_packaged_executable():
+            self._footer_message = "Start with Windows only works in the installed GD Quiet."
+            return
+        if autostart.set_autostart(enabled, current_executable_path()):
+            self._footer_message = (
+                "GD Quiet will start minimized when you sign in to Windows." if enabled
+                else "GD Quiet won't start with Windows."
+            )
+        else:
+            self._footer_message = "Windows didn't allow changing the startup setting."
 
     def _track_stats(self, reading: ScreenReading, testing: bool) -> None:
         """Record the best % and attempt count for the saved level being played.
@@ -2547,7 +2752,24 @@ class GDQuietWebApp:
             "ducking": bool(self.audio_ctrl.is_ducking),
             "level": split_level_id(self._active_level_name)[0] if self._active_level_name else "",
             "best": self._overlay_best(),
+            "attempts": self._overlay_attempts(),
+            "difficulty": self._overlay_difficulty(),
+            "alert": dict(self._alert),
         }
+
+    def _overlay_attempts(self) -> int | None:
+        with self.cfg_lock:
+            profile = (self.cfg.get("level_profiles") or {}).get(self._active_level_key)
+        if not isinstance(profile, dict):
+            return None
+        for key in ("gd_attempts", "attempts"):
+            if isinstance(profile.get(key), int) and profile[key] > 0:
+                return int(profile[key])
+        return None
+
+    def _overlay_difficulty(self) -> str:
+        difficulty = self._active_difficulty()
+        return DIFFICULTY_NAMES.get(str(difficulty), "") if difficulty else ""
 
     def _overlay_best(self) -> float | None:
         with self.cfg_lock:
@@ -2889,6 +3111,10 @@ class GDQuietWebApp:
         except Exception:
             pass
         try:
+            self.deaths.save()
+        except Exception:
+            pass
+        try:
             self.watcher.stop()
         except Exception:
             pass
@@ -3076,6 +3302,15 @@ class WebApi:
     def delete_level(self, key: str) -> dict[str, Any]:
         return self._app.delete_level(key)
 
+    def reset_level_stats(self, key: str) -> dict[str, Any]:
+        return self._app.reset_level_stats(key)
+
+    def get_deaths(self, key: str = "") -> dict[str, Any]:
+        return self._app.get_deaths(key)
+
+    def reset_deaths(self, key: str) -> dict[str, Any]:
+        return self._app.reset_deaths(key)
+
     def test_level_detection(self) -> dict[str, Any]:
         return self._app.test_level_detection()
 
@@ -3127,7 +3362,7 @@ def run_web_app() -> None:
         frameless=True,
         easy_drag=False,
         shadow=True,
-        minimized=bool(app.cfg.get("start_minimized", False)),
+        minimized=bool(app.cfg.get("start_minimized", False)) or autostart.AUTOSTART_FLAG in sys.argv,
         on_top=bool(app.cfg.get("always_on_top", False)),
         background_color="#1a1b1e",
     )

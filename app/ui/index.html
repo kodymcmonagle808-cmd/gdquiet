@@ -311,6 +311,8 @@
                   </div>
                 </div>
 
+                <div class="hk-warn" id="deafen-hk-warn" hidden></div>
+
                 <div class="prow">
                   <div class="prow-l">Current state</div>
                   <span class="ready" id="deafen-status-pill"><span class="dot"></span><span id="deafen-status-txt">Disabled</span></span>
@@ -390,7 +392,7 @@
               </ul>
               <div class="panel-divider"></div>
               <div class="plain-note">
-                <b>Before every run:</b> Start undeafened so the first toggle deafens and the end-of-attempt toggle restores voice audio. Avoid Space, Up, W, or Esc as hotkeys.
+                <b>Before every run:</b> Start undeafened so the first toggle deafens and the end-of-attempt toggle restores voice audio. Keys Geometry Dash uses (Space, arrows, W, A, D, R, Z, X, Esc, Enter) can't be used.
               </div>
               <div class="panel-foot">
                 <button type="button" class="btn ghost sm" id="deafen-trouble-btn">Open troubleshooting</button>
@@ -681,6 +683,27 @@
 
           <div class="stack">
             <div class="panel-group">
+              <div class="panel-title">Where you die</div>
+              <div class="panel pad">
+                <div class="death-head">
+                  <div class="select-sm"><select class="inp" id="death-level" aria-label="Level"></select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg></div>
+                </div>
+                <div class="death-empty" id="death-empty">Play a level from the start and die a few times: GD Quiet records the % of every death here.</div>
+                <div id="death-body" hidden>
+                  <div class="death-chart" id="death-chart"></div>
+                  <div class="death-axis"><span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span></div>
+                  <div class="death-summary" id="death-summary"></div>
+                  <ol class="death-spots" id="death-spots"></ol>
+                  <div class="death-actions">
+                    <button type="button" class="btn primary sm" id="death-use-btn" hidden>Use it</button>
+                    <button type="button" class="btn ghost sm" id="death-clear-btn">Clear deaths</button>
+                  </div>
+                </div>
+                <p class="cap-note death-note">Only full runs count (from the start, not practice or start positions). Kept on this PC.</p>
+              </div>
+            </div>
+
+            <div class="panel-group">
               <div class="panel-title">Detection</div>
               <div class="panel pad">
                 <div class="lvl-status"><span class="dot" id="lvl-status-dot"></span><span id="lvl-status-txt">Starting…</span></div>
@@ -759,6 +782,18 @@
                 <div class="togrow"><span>Restore audio &amp; undeafen at 100%</span><button type="button" class="toggle" data-bool-key="unmute_at_100" aria-label="Restore audio and undeafen at 100%"></button></div>
                 <div class="togrow"><span>Show background audio processes</span><button type="button" class="toggle" data-bool-key="show_background_audio" aria-label="Show background audio processes"></button></div>
                 <div class="togrow"><span>Play sound chime on audio change</span><button type="button" class="toggle" data-bool-key="sound_feedback" aria-label="Play sound chime on audio change"></button></div>
+                <div class="togrow">
+                  <div><span>Don't mute in practice or from a start position</span><span class="sub-desc">Only runs from the beginning of the level mute. After you die in practice mode, or when you play from a start position, the run starts part-way in and isn't muted.</span></div>
+                  <button type="button" class="toggle" data-bool-key="mute_only_full_runs" aria-label="Don't mute in practice or from a start position"></button>
+                </div>
+                <div class="togrow">
+                  <div><span>Sound on a new best</span><span class="sub-desc">A short sound when a run beats your best on that level, or you complete it.</span></div>
+                  <button type="button" class="toggle" data-bool-key="alert_new_best_sound" aria-label="Sound on a new best"></button>
+                </div>
+                <div class="togrow">
+                  <div><span>Pop-ups on the OBS overlay</span><span class="sub-desc">The overlay shows a pop-up for new bests, completions and when you pass your mute %.</span></div>
+                  <button type="button" class="toggle" data-bool-key="alert_overlay" aria-label="Pop-ups on the OBS overlay"></button>
+                </div>
               </div>
             </div>
 
@@ -822,6 +857,10 @@
               <div class="panel-title">Window &amp; updates</div>
               <div class="panel pad-rows">
                 <div class="togrow"><span>Always on top</span><button type="button" class="toggle" data-bool-key="always_on_top" aria-label="Always on top"></button></div>
+                <div class="togrow">
+                  <div><span>Start with Windows</span><span class="sub-desc">Opens GD Quiet minimized when you sign in, so muting is ready before you start Geometry Dash.</span></div>
+                  <button type="button" class="toggle" data-bool-key="start_with_windows" aria-label="Start with Windows"></button>
+                </div>
                 <div class="togrow"><span>Start minimized</span><button type="button" class="toggle" data-bool-key="start_minimized" aria-label="Start minimized"></button></div>
                 <div class="togrow"><span>Close to system tray</span><button type="button" class="toggle" data-bool-key="close_to_tray" aria-label="Close to system tray"></button></div>
                 <div class="togrow"><span>Automatically check for updates</span><button type="button" class="toggle" data-bool-key="auto_check_updates" aria-label="Automatically check for updates"></button></div>

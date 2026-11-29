@@ -15,8 +15,13 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "5.1.1"
-PATCH_NOTES = """\n- Settings is laid out in two columns that stack on their own, so there are no more big empty gaps between sections
+APP_VERSION = "5.2.0"
+PATCH_NOTES = """\n- Where you die: the Levels tab charts the % of every death on a level, shows your worst spots and suggests a mute % (with a button to use it)
+- Practice mode and start positions no longer mute: only runs from the start of the level do (you can turn this off in Settings)
+- Run alerts: a sound on a new best or a completion, and pop-ups on the OBS overlay, which now also shows the level's difficulty and attempts
+- New option: Start with Windows (Settings > Window & updates)
+- Keys Geometry Dash uses (Space, arrows, W, A, D, R, Z, X, Esc, Enter) can't be GD Quiet hotkeys any more: a Discord hotkey on one could make you jump
+- Each level has a Reset stats link to clear a wrong best % or attempt count, and the reset sticks across your synced PCs
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

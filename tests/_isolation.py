@@ -1,0 +1,17 @@
+"""Imported first by every test file: keeps the tests away from the real app and game.
+
+- APPDATA points at a temporary folder, so config.json, session.bin (the Discord
+  sign-in), performance.json and the log are never the player's real ones.
+- No log file is written.
+- GDQUIET_NO_GAME_ACCESS stops background readers (the Processing tab's FPS
+  monitor, the difficulty faces) from opening a Geometry Dash that's running.
+"""
+
+import os
+import tempfile
+
+if not os.environ.get("GDQUIET_TEST_APPDATA"):
+    os.environ["GDQUIET_TEST_APPDATA"] = tempfile.mkdtemp(prefix="gdquiet-tests-")
+os.environ["APPDATA"] = os.environ["GDQUIET_TEST_APPDATA"]
+os.environ["GDQUIET_NO_LOG_FILE"] = "1"
+os.environ["GDQUIET_NO_GAME_ACCESS"] = "1"

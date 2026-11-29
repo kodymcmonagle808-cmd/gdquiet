@@ -13,7 +13,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 APP_DIR = Path(__file__).resolve().parent.parent / "app"
 sys.path.insert(0, str(APP_DIR))
-os.environ.setdefault("GDQUIET_NO_LOG_FILE", "1")  # tests must not write the real log
+import _isolation  # noqa: E402,F401  (temp APPDATA, no log file, no game access)
 
 import common  # noqa: E402
 import config  # noqa: E402
@@ -2873,6 +2873,92 @@ class RobustnessTests(unittest.TestCase):
             demon = Image.open(_io.BytesIO(base64.b64decode(icons["hard_demon"].split(",", 1)[1])))
             self.assertGreater(demon.width, demon.height)        # turned back the right way
             self.assertEqual(difficulty_icons.icons_from_game_folder(None), {})
+
+    def test_geometry_dash_keys_cant_be_gd_quiet_hotkeys(self) -> None:
+        with web_app() as (app, api):
+            st = api.set_deafen_hotkey({"vk": 0x20, "modifiers": ["ctrl"], "label": "Ctrl+Space"})
+            self.assertIsNone(st["cfg"]["deafen_hotkey"])
+            self.assertIn("Space is a Geometry Dash key", st["footer_message"])
+            st = api.set_watch_hotkey({"vk": 0x26, "modifiers": [], "label": "Up"})
+            self.assertIsNone(st["cfg"]["watch_toggle_hotkey"])
+            st = api.set_deafen_hotkey({"vk": 0x7B, "modifiers": ["ctrl", "shift"], "label": "Ctrl+Shift+F12"})
+            self.assertEqual(st["cfg"]["deafen_hotkey"]["label"], "Ctrl+Shift+F12")
+            self.assertEqual(st["hotkey_warnings"]["deafen"], "")
+        # One saved before the check: shown as a warning.
+        with web_app(dict(config.DEFAULT_CONFIG, deafen_hotkey={"vk": 0x57, "modifiers": [], "label": "W"})) as (_a, api):
+            self.assertIn("W is a Geometry Dash key", api.get_state()["hotkey_warnings"]["deafen"])
+
+    def test_reset_level_stats_survives_sync(self) -> None:
+        import level_sync
+
+        cfg = dict(config.DEFAULT_CONFIG, level_profiles={
+            "id:14": {"name": "Clubstep", "level_id": "14", "best_percent": 100.0, "attempts": 429, "gd_best": 62}
+        })
+        with web_app(cfg) as (app, api):
+            api.reset_level_stats("id:14")
+            profile = app._snapshot_cfg()["level_profiles"]["id:14"]
+            for k in ("best_percent", "attempts", "gd_best"):
+                self.assertNotIn(k, profile)
+            self.assertEqual(profile["stats_epoch"], 1)
+        # The cloud still has the old numbers: they must not come back.
+        old = {"name": "Clubstep", "level_id": "14", "best_percent": 100.0, "attempts": 429, "updated_at": 100.0}
+        base = {"id:14": {"fp": level_sync.edit_fingerprint({k: v for k, v in old.items() if k != "updated_at"}), "t": 100.0}}
+        levels, _d, _s = level_sync.merge_levels({"id:14": profile}, base, {}, {"id:14": old}, {}, now=200.0)
+        self.assertNotIn("best_percent", levels["id:14"])
+        self.assertEqual(levels["id:14"]["stats_epoch"], 1)
+
+    def test_practice_runs_dont_mute_and_deaths_and_bests_are_tracked(self) -> None:
+        cfg = dict(
+            config.DEFAULT_CONFIG,
+            mute_at_percent=50.0,
+            level_profiles={"id:14": {"name": "Clubstep", "level_id": "14", "enabled": True,
+                                      "mute_at_percent": 50.0, "best_percent": 40.0}},
+        )
+        with web_app(cfg) as (app, api):
+            app._active_level_key, app._active_level_name = "id:14", "Clubstep (14)"
+            app.watcher.in_level = None
+            # No apps are selected, so muting changes nothing on this PC; current_want_mute
+            # is GD Quiet's own decision.
+            with patch("ctypes.windll.user32.MessageBeep"):
+                # A full run from 0 past 50% mutes, then dies at 60%: a new best and a death.
+                for i in range(121):
+                    app._on_screen_reading(reading(i * 0.5, i * 0.5 >= 50))
+                self.assertTrue(app.current_want_mute)
+                app._on_screen_reading(reading(0.0, False))
+                app._on_screen_reading(reading(0.0, False))
+                self.assertIn("New best on Clubstep (14): 60%", app._alert["text"])
+                self.assertEqual(app.deaths.summary("id:14")["total"], 1)
+                # Practice: die at 70%, respawn at a checkpoint at 55%: past 50% but not muted.
+                for i in range(141):
+                    app._on_screen_reading(reading(i * 0.5, i * 0.5 >= 50))
+                app._on_screen_reading(reading(55.0, True))
+                app._on_screen_reading(reading(55.1, True))
+                self.assertIs(app.runs.full_run, False)
+                self.assertFalse(app._run_allows_mute())
+                app._on_screen_reading(reading(55.2, True))
+                self.assertFalse(app.current_want_mute)
+                self.assertEqual(app.deaths.summary("id:14")["total"], 2)   # 60% and 70%
+                # The option off: practice mutes like before.
+                api.set_setting("mute_only_full_runs", False)
+                self.assertTrue(app._run_allows_mute())
+            status = app._get_obs_overlay_status()
+            self.assertIn("alert", status)
+            self.assertEqual(app.get_deaths("id:14")["summary"]["total"], 2)
+
+    def test_start_with_windows_only_in_the_installed_app(self) -> None:
+        import web_ui
+
+        with web_app() as (app, api):
+            with patch.object(web_ui, "is_packaged_executable", return_value=False), \
+                    patch.object(web_ui.autostart, "set_autostart") as set_auto:
+                st = api.set_setting("start_with_windows", True)
+            set_auto.assert_not_called()
+            self.assertIn("installed GD Quiet", st["footer_message"])
+            with patch.object(web_ui, "is_packaged_executable", return_value=True), \
+                    patch.object(web_ui, "current_executable_path", return_value=Path("C:/GD Quiet/GDQuiet.exe")), \
+                    patch.object(web_ui.autostart, "set_autostart", return_value=True) as set_auto:
+                api.set_setting("start_with_windows", True)
+            set_auto.assert_called_once_with(True, Path("C:/GD Quiet/GDQuiet.exe"))
 
     def test_bad_setting_values_are_rejected_without_an_error(self) -> None:
         with web_app() as (_app, api):

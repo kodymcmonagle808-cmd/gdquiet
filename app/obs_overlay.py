@@ -66,6 +66,10 @@ button.primary:hover{background:var(--accent-hover)}
 .threshold{-webkit-appearance:none;appearance:none;flex:1;min-width:90px;height:16px;background:transparent;cursor:pointer}
 .threshold::-webkit-slider-runnable-track{height:4px;border-radius:1px;background:var(--line2)}
 .threshold::-webkit-slider-thumb{-webkit-appearance:none;width:9px;height:14px;border-radius:2px;background:#eceff4;border:1px solid #2b2f38;margin-top:-5px}
+.toast{position:absolute;left:50%;top:44px;transform:translate(-50%,-6px);opacity:0;transition:opacity .2s ease,transform .2s ease;
+background:var(--accent);color:#fff;font-size:13px;font-weight:600;padding:7px 14px;border-radius:2px;box-shadow:0 4px 16px rgba(0,0,0,.45);white-space:nowrap;pointer-events:none}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.panel{position:relative}
 .error{display:none;padding:7px 12px;border-top:1px solid var(--line);background:#2b1b1c;color:#efb0ae;font-size:11.5px}
 </style>
 </head>
@@ -92,12 +96,22 @@ button.primary:hover{background:var(--accent-hover)}
     <input id="threshold" class="threshold" type="range" min="0" max="100" step="1" value="50" aria-label="Mute threshold">
   </div>
   <div id="error" class="error"></div>
+  <div id="toast" class="toast" role="status"></div>
 </main>
 <script>
 const byId=id=>document.getElementById(id);
 let watching=true;
 let threshold=50;
 let requestPending=false;
+let lastAlert=null;
+let toastTimer=null;
+function showToast(text){
+  const t=byId('toast');
+  t.textContent=text;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>t.classList.remove('show'),4000);
+}
 async function refresh(){
   try{
     const response=await fetch('/api/status',{cache:'no-store'});
@@ -111,7 +125,16 @@ async function refresh(){
     byId('fill').style.width=pct===null?'0%':`${pct}%`;
     const level=typeof data.level==='string'?data.level.trim():'';
     const best=Number.isFinite(data.best)&&data.best>0?data.best:null;
-    byId('level-label').textContent=level?(best===null?level:`${level} · best ${best.toFixed(best>=99.95?0:1)}%`):'Geometry Dash progress';
+    const bits=[level];
+    if(typeof data.difficulty==='string'&&data.difficulty)bits.push(data.difficulty);
+    if(best!==null)bits.push(`best ${best.toFixed(best>=99.95||Number.isInteger(best)?0:1)}%`);
+    if(Number.isFinite(data.attempts)&&data.attempts>0)bits.push(`${data.attempts} att`);
+    byId('level-label').textContent=level?bits.join(' · '):'Geometry Dash progress';
+    const alert=data.alert&&typeof data.alert==='object'?data.alert:null;
+    if(alert&&Number.isFinite(alert.id)){
+      if(lastAlert!==null&&alert.id!==lastAlert&&alert.text)showToast(String(alert.text));
+      lastAlert=alert.id;
+    }
     byId('thresh-tick').style.left=`${Math.max(0,Math.min(100,threshold))}%`;
     byId('threshold-text').textContent=`${threshold.toFixed(0)}%`;
     if(document.activeElement!==byId('threshold')){

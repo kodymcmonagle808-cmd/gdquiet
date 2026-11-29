@@ -44,5 +44,9 @@ Name: "{group}\GD Quiet"; Filename: "{app}\GDQuiet.exe"; IconFilename: "{app}\GD
 Name: "{group}\Uninstall GD Quiet"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\GD Quiet"; Filename: "{app}\GDQuiet.exe"; IconFilename: "{app}\GDQuiet.exe"; Tasks: desktopicon
 
+[Registry]
+; "Start with Windows" (Settings) adds this value; remove it on uninstall.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "GD Quiet"; Flags: uninsdeletevalue
+
 [Run]
 Filename: "{app}\GDQuiet.exe"; Description: "{cm:LaunchProgram,GD Quiet}"; Flags: nowait postinstall skipifsilent

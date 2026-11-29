@@ -92,6 +92,14 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "recording_output_renamed": None,
     "fade_in_mode": "off",
     "close_to_tray": False,
+    # Start GD Quiet (minimized) when you sign in to Windows.
+    "start_with_windows": False,
+    # Don't mute on runs that start part-way into a level (practice checkpoints,
+    # start positions); only runs from the beginning mute.
+    "mute_only_full_runs": True,
+    # Run alerts: a sound on a new best, and pop-ups on the OBS overlay.
+    "alert_new_best_sound": True,
+    "alert_overlay": True,
     "obs_overlay_enabled": False,
     "test_duration_s": 30.0,
 }

@@ -60,6 +60,13 @@ def edit_fingerprint(profile: dict[str, Any]) -> str:
     return json.dumps({k: v for k, v in profile.items() if k not in skip}, sort_keys=True, default=str)
 
 
+def _stats_epoch(profile: dict[str, Any]) -> int:
+    try:
+        return int(profile.get("stats_epoch") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def merge_levels(
     local: dict[str, dict[str, Any]],
     baseline: dict[str, dict[str, Any]] | None,
@@ -126,7 +133,13 @@ def merge_levels(
         t, _rank, profile = max(candidates, key=lambda c: (c[0], c[1]))
         if profile is not None:
             # Stats only ever go up, so keep the higher value from either side.
-            others = [c[2] for c in candidates if isinstance(c[2], dict) and c[2] is not profile]
+            # Only from the same "stats generation": resetting a level's stats bumps it,
+            # so an older copy's higher numbers can't bring the old stats back.
+            epoch = _stats_epoch(profile)
+            others = [
+                c[2] for c in candidates
+                if isinstance(c[2], dict) and c[2] is not profile and _stats_epoch(c[2]) == epoch
+            ]
             for stat in STAT_FIELDS:
                 values = [p.get(stat) for p in [profile, *others] if isinstance(p.get(stat), (int, float))]
                 if values and max(values) != profile.get(stat):

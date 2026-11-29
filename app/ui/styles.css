@@ -463,6 +463,9 @@ h1 .beta-tag{font-size:10px;letter-spacing:.04em}
 .diff-pcts.off{opacity:.45}
 .diff-pct{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--ink)}
 .diff-pct .val{width:74px;flex:none}
+.lvl-reset{background:none;border:0;padding:0;font:inherit;font-size:11px;color:var(--faint);cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+.lvl-reset:hover{color:var(--ink)}
+.lvl-reset.armed{color:var(--red);text-decoration:none;font-weight:600}
 .lvl-main .lvl-stats{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
 
 .lvl-tools{display:flex;justify-content:flex-end;margin-top:8px}
@@ -533,6 +536,24 @@ h1 .beta-tag{font-size:10px;letter-spacing:.04em}
 .perf-tools{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 14px}
 .perf-toggle{border-bottom:0;flex:1}
 .perf-ping-row{padding-top:0}
+.hk-warn{margin:0 14px 10px;padding:8px 10px;border:1px solid rgba(217,164,65,.45);border-radius:2px;background:rgba(217,164,65,.08);color:var(--amber);font-size:11.5px;line-height:1.45}
+/* Levels tab: where you die */
+.death-head{margin-bottom:10px}
+.death-head .select-sm{max-width:260px}
+.death-empty{font-size:12px;color:var(--faint)}
+.death-chart{position:relative;display:flex;align-items:flex-end;gap:2px;height:110px;border-bottom:1px solid var(--line)}
+.death-chart .col{flex:1;min-width:0;background:#3591a4;border-radius:4px 4px 0 0;min-height:0}
+.death-chart .col.zero{background:transparent}
+.death-chart .col:hover{background:#82d1e0}
+.death-chart .mark{position:absolute;top:0;bottom:0;width:0;border-left:1px dashed var(--muted);pointer-events:none}
+.death-chart .mark span{position:absolute;top:-2px;left:4px;font-size:10px;color:var(--muted);white-space:nowrap}
+.death-axis{display:flex;justify-content:space-between;font-size:10px;color:var(--faint);font-family:var(--mono);margin-top:4px}
+.death-summary{font-size:12px;color:var(--muted);margin-top:10px;line-height:1.5}
+.death-summary b{color:var(--ink)}
+.death-spots{margin:6px 0 0;padding-left:18px;font-size:12px;color:var(--muted)}
+.death-spots li{margin:2px 0}
+.death-actions{display:flex;gap:8px;margin-top:10px}
+.death-note{margin-top:10px}
 .perf-tip{position:fixed;z-index:50;pointer-events:none;background:var(--bar);border:1px solid var(--line2);border-radius:2px;padding:6px 8px;font-size:11.5px;color:var(--muted);box-shadow:0 4px 14px rgba(0,0,0,.4)}
 .perf-tip b{display:block;color:var(--ink);font-size:12.5px}
 #perf-body.locked{opacity:.45;pointer-events:none}
