@@ -2279,6 +2279,38 @@ class GDQuietTests(unittest.TestCase):
             api.set_setting("keep_audio_in_recordings", False)
             self.assertFalse(app.audio_ctrl.route_mode)
 
+    def test_listening_and_recording_outputs(self) -> None:
+        import web_ui
+
+        outputs = [("MIXER", "Speakers (fifine SC3)", True), ("REALTEK", "Speakers (Realtek(R) Audio)", False),
+                   ("HEADSET", "Headphones (C30)", False)]
+        cfg = dict(config.DEFAULT_CONFIG, keep_audio_in_recordings=True, recording_output_id="REALTEK")
+        with (
+            web_app(cfg) as (app, api),
+            patch.object(web_ui, "list_output_devices", return_value=outputs),
+            patch.object(web_ui, "set_default_output", return_value=True) as switch,
+            patch.object(web_ui, "rename_output_device", return_value=True) as rename,
+            patch.object(web_ui, "get_output_label", return_value="Speakers"),
+        ):
+            # Can't listen on the recording output.
+            st = api.set_listening_output("REALTEK")
+            self.assertIn("recording output", st["footer_message"])
+            switch.assert_not_called()
+            st = api.set_listening_output("HEADSET")
+            switch.assert_called_once_with("HEADSET")
+            self.assertEqual(st["footer_message"], "Now listening on Headphones (C30).")
+            st = api.set_listening_output("NOPE")
+            self.assertIn("isn't connected", st["footer_message"])
+
+            # Rename the recording output to "GD Quiet", then undo it.
+            st = api.name_recording_output("REALTEK")
+            rename.assert_called_with("REALTEK", "GD Quiet")
+            self.assertEqual(app.cfg["recording_output_renamed"], {"id": "REALTEK", "name": "Speakers"})
+            self.assertTrue(app.audio_ctrl.route_mode)
+            st = api.restore_recording_output_name()
+            rename.assert_called_with("REALTEK", "Speakers")
+            self.assertIsNone(app.cfg["recording_output_renamed"])
+
     def test_web_ui_keeps_beta_updates_and_memory_setting_is_beta_only(self) -> None:
         import web_ui
 

@@ -69,6 +69,7 @@ from window_audio import (
     get_output_label,
     list_output_devices,
     rename_output_device,
+    set_default_output,
     run_route_self_test,
 )
 
@@ -1913,6 +1914,34 @@ class GDQuietWebApp:
             threading.Thread(target=refresh, daemon=True).start()
         return list(self._outputs)
 
+    def set_listening_output(self, device_id: str) -> dict[str, Any]:
+        """Switch where you listen (the Windows default output). Geometry Dash and
+        un-muted apps play there; muted apps still go to the recording output."""
+        device_id = str(device_id or "")
+        names = {i: n for i, n, _d in list_output_devices()}
+        if device_id not in names:
+            self._footer_message = "That output isn't connected."
+            return self.get_state()
+        with self.cfg_lock:
+            recording = str(self.cfg.get("recording_output_id") or "")
+        if device_id == recording:
+            self._footer_message = "That's your recording output. Pick a different one to listen on."
+            return self.get_state()
+        # Put muted apps back first so nothing is left on the old device.
+        was_muted = bool(self.current_want_mute)
+        with self.apply_lock:
+            if self.audio_ctrl.has_active_effect:
+                self.audio_ctrl.restore()
+        if not set_default_output(device_id):
+            self._footer_message = "Windows didn't switch the output."
+            return self.get_state()
+        self._outputs_at = 0.0
+        log().info("Listening output set to %s", names[device_id])
+        self._footer_message = f"Now listening on {names[device_id]}."
+        if was_muted:
+            self._apply_mute_state(True, force_reapply=True)
+        return self.get_state()
+
     def name_recording_output(self, device_id: str) -> dict[str, Any]:
         """Rename the chosen output to "GD Quiet" and use it as the recording output."""
         device_id = str(device_id or "")
@@ -2420,6 +2449,9 @@ class WebApi:
 
     def name_recording_output(self, device_id: str) -> dict[str, Any]:
         return self._app.name_recording_output(device_id)
+
+    def set_listening_output(self, device_id: str) -> dict[str, Any]:
+        return self._app.set_listening_output(device_id)
 
     def restore_recording_output_name(self) -> dict[str, Any]:
         return self._app.restore_recording_output_name()

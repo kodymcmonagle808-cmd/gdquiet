@@ -19,6 +19,7 @@ APP_VERSION = "4.9.0"
 PATCH_NOTES = """\
 - Fixed: Geometry Dash no longer goes quiet when GD Quiet mutes. Muted apps are silenced in your headphones only
 - Keep audio in recordings now moves muted apps to a second output you pick (Settings > Recording output), so OBS records everything with an Audio Output Capture. Press Test with something playing to check it
+- New: Settings > Listening output picks where you hear Geometry Dash and un-muted apps (your mixer, headphones...)
 - New: one-click "Rename" makes your recording output show up as "GD Quiet" in Windows and OBS (Restore name undoes it)
 - New: the % is read by matching Geometry Dash's own font, and learns custom fonts from your screen. More accurate and about 5x faster than OCR alone
 - Beta updates are available again. Beta builds can read the exact % straight from Geometry Dash's memory (read-only; ask your list's moderators before using it for records)

@@ -941,6 +941,20 @@
     const mem = state.memory_reading || {};
     $("set-memory-row").hidden = !mem.available;
     if (mem.available && mem.text) $("memory-status").textContent = mem.text;
+    const listenSel = $("set-listening-output");
+    if (document.activeElement !== listenSel) {
+      const recId = cfg.recording_output_id || "";
+      const current = (rec.outputs.find((o) => o.default) || {}).id || "";
+      const lsig = JSON.stringify(rec.outputs) + "|" + recId;
+      if (listenSel.dataset.sig !== lsig) {
+        listenSel.dataset.sig = lsig;
+        listenSel.innerHTML = rec.outputs
+          .filter((o) => o.id !== recId || o.default)
+          .map((o) => `<option value="${escapeHtml(o.id)}">${escapeHtml(o.name)}</option>`)
+          .join("");
+        listenSel.value = current;
+      }
+    }
     $("recording-status").textContent = rec.status || "";
     $("rec-restore-name-btn").hidden = !rec.renamed;
     const recTest = state.recording_test;
@@ -1434,6 +1448,10 @@
         await mutate((a) => a.set_setting(key, next));
         flashSaved();
       });
+    });
+    $("set-apply-listening-output").addEventListener("click", async () => {
+      await mutate((a) => a.set_listening_output($("set-listening-output").value));
+      flashSaved();
     });
     $("rec-name-btn").addEventListener("click", async () => {
       const id = $("set-recording-output").value;

@@ -732,6 +732,38 @@ def rename_output_device(device_id: str, label: str) -> bool:
             return False
 
 
+_CLSID_POLICY_CONFIG = "{870af99c-171d-4f9e-af0d-e63df40c2bc9}"
+_IID_POLICY_CONFIG = "{f8679f50-850a-41cf-9c72-430f290290c8}"
+_SET_DEFAULT_ENDPOINT_SLOT = 13  # IUnknown (3) + 10 methods, then SetDefaultEndpoint
+
+
+def set_default_output(device_id: str) -> bool:
+    """Make `device_id` the Windows default output for media, system sounds and
+    calls, the same as choosing it from the Windows volume menu."""
+    if not device_id:
+        return False
+    with com_scope():
+        ptr = ctypes.c_void_p()
+        try:
+            ctypes.OleDLL("ole32").CoCreateInstance(
+                ctypes.byref(comtypes.GUID(_CLSID_POLICY_CONFIG)), None, 1,  # CLSCTX_INPROC_SERVER
+                ctypes.byref(comtypes.GUID(_IID_POLICY_CONFIG)), ctypes.byref(ptr),
+            )
+        except OSError:
+            return False
+        if not ptr.value:
+            return False
+        vtbl = ctypes.cast(ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        set_default = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int)(
+            vtbl[_SET_DEFAULT_ENDPOINT_SLOT]
+        )
+        release = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtbl[2])
+        try:
+            return all(set_default(ptr, device_id, role) == 0 for role in (0, 1, 2))
+        finally:
+            release(ptr)
+
+
 def _session_peak(session: Any) -> float:
     try:
         from pycaw.pycaw import IAudioMeterInformation
