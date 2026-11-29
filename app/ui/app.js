@@ -593,8 +593,7 @@
     if (wHead.className !== wantHeadCls) wHead.className = wantHeadCls;
     const rawHead = status.headline || "Watching";
     $("watcher-state-txt").textContent = rawHead.charAt(0).toUpperCase() + rawHead.slice(1).toLowerCase();
-    $("watcher-pct").textContent =
-      reading.percent !== null && reading.percent !== undefined ? `${reading.percent.toFixed(1)} %` : "-- %";
+    if (Date.now() - liveAt > 600) renderLivePct(reading.percent);
     $("watcher-sub").textContent = status.sub || "Waiting for a run";
 
     $("watcher-thresh").textContent = `${audioMode === "duck" ? "Ducks at" : "Mutes past"} ${threshold}%`;
@@ -883,8 +882,7 @@
         : "Resume watching to see live screen data.";
     }
 
-    $("cap-detected-pct").textContent =
-      reading.percent !== null && reading.percent !== undefined ? `${reading.percent.toFixed(2)} %` : "-- %";
+
     $("cap-status-txt").textContent = reading.status_text || (watchingOn ? "Waiting for Geometry Dash..." : "Screen watcher paused");
     $("cap-ocr-diag").textContent = reading.diagnostic || "Raw OCR: (waiting)";
     const pillCls = "pill " + (watchingOn ? "active" : "paused");
@@ -1583,6 +1581,24 @@
     );
   }
 
+  // Live %: a tiny call every 50 ms so the number keeps up with the game.
+  let liveAt = 0;
+  function renderLivePct(pct) {
+    const txt = pct !== null && pct !== undefined ? `${Number(pct).toFixed(2)} %` : "-- %";
+    if ($("watcher-pct").textContent !== txt) $("watcher-pct").textContent = txt;
+    if ($("cap-detected-pct").textContent !== txt) $("cap-detected-pct").textContent = txt;
+  }
+  async function liveLoop() {
+    try {
+      if (api() && api().get_live) {
+        const live = await api().get_live();
+        liveAt = Date.now();
+        renderLivePct(live.percent);
+      }
+    } catch (_) {}
+    setTimeout(liveLoop, 50);
+  }
+
   async function pollLoop() {
     try {
       if (api() && activeMutations === 0) {
@@ -1604,5 +1620,6 @@
       }
     } catch (_) {}
     pollLoop();
+    liveLoop();
   });
 })();

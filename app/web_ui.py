@@ -1723,6 +1723,7 @@ class GDQuietWebApp:
         now_m = time.monotonic()
         if reading.percent is not None:
             self._last_percent_seen_at = now_m
+            self._last_percent_value = reading.percent
         mute_changed = effective_mute != self.current_want_mute
         fade_changed = fade_volume != self._current_fade_volume
         fade_due = fade_changed and (
@@ -2014,6 +2015,18 @@ class GDQuietWebApp:
         else:
             self._footer_message = "Couldn't rename it back (is it unplugged?)."
         return self.get_state()
+
+    LIVE_HOLD_S = 0.6
+
+    def get_live(self) -> dict[str, Any]:
+        """Just the live %, for the UI's fast refresh (the full state is ~17 KB).
+        A gap shorter than LIVE_HOLD_S keeps showing the last value instead of "--"."""
+        with self.reading_lock:
+            reading = self._latest_reading
+        pct = reading.percent if reading is not None else None
+        if pct is None and time.monotonic() - getattr(self, "_last_percent_seen_at", 0.0) < self.LIVE_HOLD_S:
+            pct = getattr(self, "_last_percent_value", None)
+        return {"percent": pct}
 
     def _memory_reading_state(self, cfg_copy: dict[str, Any]) -> dict[str, Any]:
         watcher = getattr(self, "watcher", None)
@@ -2518,6 +2531,9 @@ class WebApi:
 
     def accept_memory_reading(self) -> dict[str, Any]:
         return self._app.accept_memory_reading()
+
+    def get_live(self) -> dict[str, Any]:
+        return self._app.get_live()
 
     def withdraw_memory_reading(self) -> dict[str, Any]:
         return self._app.withdraw_memory_reading()

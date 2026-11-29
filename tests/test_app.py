@@ -2324,6 +2324,34 @@ class GDQuietTests(unittest.TestCase):
             rename.assert_called_with("REALTEK", "Speakers")
             self.assertIsNone(app.cfg["recording_output_renamed"])
 
+    def test_live_percent_feed_holds_short_gaps(self) -> None:
+        import time
+
+        import web_ui
+
+        with (
+            patch.object(web_ui, "load_config", return_value=dict(config.DEFAULT_CONFIG)),
+            patch.object(web_ui, "save_config"),
+            patch.object(web_ui, "list_mute_targets", return_value=[]),
+            patch.object(web_ui, "list_open_window_processes", return_value=["geometrydash.exe"]),
+            patch.object(web_ui, "ScreenPercentWatcher"),
+            patch.object(web_ui.DiscordAuth, "load"),
+        ):
+            app = web_ui.GDQuietWebApp()
+            try:
+                api = web_ui.WebApi(app)
+                self.assertEqual(api.get_live(), {"percent": None})
+                app._latest_reading = SimpleNamespace(percent=35.12)
+                self.assertEqual(api.get_live(), {"percent": 35.12})
+                # A one-frame gap keeps the last value instead of flashing "--".
+                app._last_percent_seen_at, app._last_percent_value = time.monotonic(), 35.12
+                app._latest_reading = SimpleNamespace(percent=None)
+                self.assertEqual(api.get_live(), {"percent": 35.12})
+                app._last_percent_seen_at = time.monotonic() - 5
+                self.assertEqual(api.get_live(), {"percent": None})   # really gone: show "--"
+            finally:
+                app._cleanup_sync()
+
     def test_web_ui_keeps_beta_updates_and_memory_reading_needs_the_warning_accepted(self) -> None:
         import web_ui
 

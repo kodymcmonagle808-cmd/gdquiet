@@ -15,10 +15,10 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.9.2"
+APP_VERSION = "4.9.3"
 PATCH_NOTES = """\
-- Game memory: Percentage now reads the game's own % label directly. With it on, the screen isn't read for the % at all (no more misreads like muting at 40% because the screen looked like 87%)
-- It works the moment a level starts, with no waiting to "lock on". The screen is only used if Geometry Dash can't be read at all
+- The live % in the sidebar and Screen capture page now updates about 20 times a second, so it keeps up with the game instead of jumping (33, --, 35.1)
+- It shows two decimals, and a one-frame gap no longer flashes "--"
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
