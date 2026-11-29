@@ -175,6 +175,10 @@ class GameLevelReader:
         self._forget_layout()
         self.status = "idle"   # idle | unavailable | menu | ok
         self.message = ""
+        # True while a level is open, False when Geometry Dash has no PlayLayer
+        # (you're in the menus), None when that can't be told (game not read).
+        # False is certain, so muting can end the moment you leave a level.
+        self.in_level: bool | None = None
 
     def _forget_layout(self) -> None:
         self._vt: dict[str, int] = {}
@@ -286,6 +290,7 @@ class GameLevelReader:
 
     def _play_layer(self) -> int | None:
         """The PlayLayer while a level is open, else None (.status says why)."""
+        self.in_level = None
         if not self._ensure_process():
             return None
         if self._gm_static is None:
@@ -303,16 +308,20 @@ class GameLevelReader:
         if self._play_off is None:
             self._play_off = self._find_pointer(gm, self.GM_SCAN, "PlayLayer")
             if self._play_off is None:
+                self.in_level = False
                 self.status, self.message = "menu", "Not in a level."
                 return None
         play = self._qword(gm + self._play_off)
         if not play:
+            self.in_level = False
             self.status, self.message = "menu", "Not in a level."
             return None
         if not self._is(play, "PlayLayer"):
             self._play_off = self._level_off = self._label = None
+            self.in_level = False
             self.status, self.message = "menu", "Not in a level."
             return None
+        self.in_level = True
         return play
 
     def read(self) -> LevelInfo | None:

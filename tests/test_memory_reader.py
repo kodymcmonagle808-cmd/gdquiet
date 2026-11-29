@@ -100,6 +100,37 @@ class MemoryReaderTests(unittest.TestCase):
         fake.status = "unavailable"
         self.assertEqual(watcher._read_level_from_memory(cfg, "gd.exe"), (False, None))  # fall back to Eclipse
 
+    def test_leaving_a_level_unmutes_at_once_but_a_blank_percent_mid_level_holds(self) -> None:
+        watcher = sr.ScreenPercentWatcher(get_settings=dict, on_reading=lambda _r: None)
+        # Muted at 50.53% on a 50% threshold.
+        self.assertEqual(watcher._update_mute_state(50.53, 50.0, True, left_level=False), (True, True))
+        # Still in the level, % unreadable for a frame: keep muting.
+        self.assertEqual(watcher._update_mute_state(None, 50.0, True, left_level=False), (True, True))
+        # Memory shows no PlayLayer (back in the menus): unmute now, not 2.5 s later.
+        self.assertEqual(watcher._update_mute_state(None, 50.0, True, left_level=True), (False, False))
+        self.assertFalse(watcher._debouncer.is_muted)
+        # A % still being read wins even if the level flag is stale.
+        self.assertEqual(watcher._update_mute_state(60.0, 50.0, True, left_level=True), (True, True))
+
+    def test_reader_knows_when_you_are_in_a_level(self) -> None:
+        with patch.object(mr, "_kernel32"):
+            reader = mr.GameLevelReader()
+        gm, play = 0x300000, 0x400000
+        reader._gm_static, reader._play_off = 0x1000, 0x208
+        reader._vt = {"GameManager": 0xAAA, "PlayLayer": 0xBBB}
+        memory = {0x1000: gm, gm: 0xAAA, gm + 0x208: play, play: 0xBBB}
+        with patch.object(reader, "_ensure_process", return_value=True), patch.object(
+            reader, "_qword", side_effect=lambda addr: memory.get(addr)
+        ):
+            self.assertEqual(reader._play_layer(), play)
+            self.assertTrue(reader.in_level)
+            memory[gm + 0x208] = 0  # left the level: GameManager's PlayLayer is null
+            self.assertIsNone(reader._play_layer())
+            self.assertIs(reader.in_level, False)
+        with patch.object(reader, "_ensure_process", return_value=False):
+            reader._play_layer()  # game not readable: unknown, so the normal hold applies
+            self.assertIsNone(reader.in_level)
+
     def test_reads_gd_strings_and_level_fields(self) -> None:
         import struct
 

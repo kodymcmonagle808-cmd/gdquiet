@@ -15,17 +15,10 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.9.4"
+APP_VERSION = "4.9.5"
 PATCH_NOTES = """\
-- Game memory: levels you play are now added to the Levels tab automatically (with Auto-add levels on), just like with screen reading. This works with only Level name turned on too, and for levels without an ID
-- Levels read from memory match exactly, so "Clubstep 2" is never mixed up with "Clubstep"
-- Reset to defaults keeps your levels (it used to delete them, and with sync on, from your other PCs too)
-- If anything goes wrong while watching, GD Quiet now recovers by itself instead of quietly stopping (and possibly leaving apps muted)
-- A short Supabase outage no longer signs you out of Discord
-- If an update can't start, GD Quiet keeps working instead of stopping until you restart it. Updates are only installed after their download is verified
-- A damaged settings file is backed up before defaults load, so your levels can be recovered
-- Playing a level on one PC no longer undoes a % you changed on another
-- Fixed the recording test getting stuck on "running", and a cancelled Discord sign-in being remembered
+- Leaving a level while muted now brings your audio back right away (it used to stay muted for a few seconds). This uses Game memory reading: turn on Percentage, Level ID or Level name on the Game memory tab
+- A % that goes unreadable for a moment while you're still playing keeps you muted, as before
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

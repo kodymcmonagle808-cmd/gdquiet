@@ -1555,6 +1555,20 @@ class ScreenPercentWatcher:
             bool(cfg.get("memory_read_level_name", False)), bool(cfg.get("memory_read_level_id", False)),
         )
 
+    def _update_mute_state(
+        self, pct: float | None, threshold: float, unmute_at_100: bool, left_level: bool
+    ) -> tuple[bool, bool]:
+        """(should_mute, is_playing) for this frame.
+
+        A missing % normally holds the mute for a moment (it can go unreadable
+        mid-run). When game memory shows you've left the level there's nothing
+        to wait for, so audio comes back straight away.
+        """
+        if pct is None and left_level:
+            self._debouncer.reset()
+            return False, False
+        return self._debouncer.update(pct, threshold=threshold, unmute_at_100=unmute_at_100)
+
     def _level_scan_wait(self, last_label_at: float) -> float:
         """Scan every second while a label or a % has been seen recently; otherwise
         (no Eclipse label set up, or sitting in menus) back off to every 5 seconds."""
@@ -1738,8 +1752,8 @@ class ScreenPercentWatcher:
                             pct = None
                         if memory.status in ("ok", "menu"):
                             scan_ms = (time.perf_counter() - frame_t0) * 1000.0
-                            should_mute, is_playing = self._debouncer.update(
-                                pct, threshold=threshold, unmute_at_100=unmute_100
+                            should_mute, is_playing = self._update_mute_state(
+                                pct, threshold, unmute_100, left_level=memory.in_level is False
                             )
                             consecutive_missed_reads = 0
                             level_name_candidate, level_label_raw, level_detection_error = self._take_level_result()
@@ -1843,10 +1857,11 @@ class ScreenPercentWatcher:
                         prefer_luma=prefer_luma,
                     )
                     scan_ms = (time.perf_counter() - frame_t0) * 1000.0
-                    should_mute, is_playing = self._debouncer.update(
-                        pct,
-                        threshold=threshold,
-                        unmute_at_100=unmute_100,
+                    # Level reading from memory (its own thread) also knows when you're in the menus.
+                    level_memory = self._level_memory
+                    should_mute, is_playing = self._update_mute_state(
+                        pct, threshold, unmute_100,
+                        left_level=level_memory is not None and getattr(level_memory, "in_level", None) is False,
                     )
                     consecutive_missed_reads = consecutive_missed_reads + 1 if pct is None else 0
 
