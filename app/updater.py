@@ -15,10 +15,9 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.9.5"
-PATCH_NOTES = """\
-- Leaving a level while muted now brings your audio back right away (it used to stay muted for a few seconds). This uses Game memory reading: turn on Percentage, Level ID or Level name on the Game memory tab
-- A % that goes unreadable for a moment while you're still playing keeps you muted, as before
+APP_VERSION = "4.9.6"
+PATCH_NOTES = """\n- Dying past your mute % now brings your audio back as soon as you die (about 0.3 s after the % stops), instead of waiting for the respawn. Turn it off with "Restore audio & undeafen as soon as you die" in Settings
+- Respawning at a practice checkpoint above your % mutes again right away, and pausing above your % unmutes until you resume
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

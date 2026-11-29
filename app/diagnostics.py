@@ -108,7 +108,7 @@ def _fmt_levels(profiles: dict[str, Any]) -> list[str]:
 # hotkey details, region coordinates beyond what's listed) is left out.
 _CONFIG_KEYS = (
     "watch_enabled", "mute_at_percent", "audio_mode", "ducking_volume", "keep_audio_in_recordings", "fade_in_mode",
-    "unmute_at_100", "missing_timeout_s", "watch_mode", "target_process", "custom_region",
+    "unmute_at_100", "unmute_on_death", "missing_timeout_s", "watch_mode", "target_process", "custom_region",
     "auto_deafen", "level_label_enabled", "level_label_region", "level_auto_add",
     "level_only_mute", "obs_overlay_enabled", "auto_check_updates",
 )

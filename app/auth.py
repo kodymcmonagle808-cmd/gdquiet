@@ -372,8 +372,14 @@ class DiscordAuth:
                 self._status = "signed_in" if self._session else "signed_out"
                 self._message = "Sign-in cancelled."
 
-    def _finish_attempt(self, attempt: int, session: dict[str, Any] | None, message: str) -> bool:
-        """Record the result of a sign-in attempt. False if it was cancelled or replaced."""
+    def _finish_attempt(
+        self, attempt: int, session: dict[str, Any] | None, message: str, persist: bool = False
+    ) -> bool:
+        """Record the result of a sign-in attempt. False if it was cancelled or replaced.
+
+        With `persist`, the session is saved to disk first (only if the attempt
+        still counts), so "signed in" is never shown before it's remembered.
+        """
         try:
             from diagnostics import log
 
@@ -383,6 +389,8 @@ class DiscordAuth:
         with self._lock:
             if attempt != self._attempt:
                 return False
+            if persist and session is not None:
+                self._persist(session)
             if session is not None:
                 self._session = session
             self._status = "signed_in" if self._session else "signed_out"
@@ -440,8 +448,7 @@ class DiscordAuth:
         name = user_from_session(session)["display_name"]
         # Save it only if this attempt still counts: a sign-in cancelled while the
         # browser reply was in flight must not be signed in on the next launch.
-        if self._finish_attempt(attempt, session, f"Signed in as {name}."):
-            self._persist(session)
+        self._finish_attempt(attempt, session, f"Signed in as {name}.", persist=True)
 
     def sign_out(self) -> None:
         with self._lock:

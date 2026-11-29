@@ -2487,6 +2487,70 @@ class GDQuietTests(unittest.TestCase):
                 app._cleanup_sync()
 
 
+class UnmuteOnDeathTests(unittest.TestCase):
+    """Dying past the mute % restores audio when the % freezes, not at the respawn."""
+
+    def play(self, deb, start_pct, step, frames, t0, dt=0.016, **kw):
+        t, pct, out = t0, start_pct, None
+        for _ in range(frames):
+            out = deb.update(round(pct, 2), threshold=50.0, unmute_at_100=True, now=t, unmute_on_death=True, **kw)
+            pct += step
+            t += dt
+        return out, t, round(pct - step, 2)
+
+    def frozen(self, deb, pct, t, seconds, dt=0.016):
+        out = None
+        end = t + seconds
+        while t < end:
+            out = deb.update(pct, threshold=50.0, unmute_at_100=True, now=t, unmute_on_death=True)
+            t += dt
+        return out, t
+
+    def test_dying_above_the_threshold_unmutes_once_the_percent_freezes(self) -> None:
+        deb = screen_reader.PercentStateDebouncer()
+        out, t, pct = self.play(deb, 45.0, 0.05, 200, t0=100.0)  # play from 45% to ~55%
+        self.assertEqual(out, (True, True))
+        out, t = self.frozen(deb, pct, t, 0.2)       # death animation, briefly: still muted
+        self.assertEqual(out, (True, True))
+        out, t = self.frozen(deb, pct, t, 0.2)       # frozen past 0.3 s: you died, audio back
+        self.assertEqual(out, (False, True))
+        out, t = self.frozen(deb, pct, t, 0.5)       # stays unmuted for the rest of the death
+        self.assertEqual(out, (False, True))
+        out = deb.update(0.0, threshold=50.0, unmute_at_100=True, now=t, unmute_on_death=True)
+        self.assertEqual(out, (False, True))         # respawn at 0%
+
+    def test_respawning_at_a_checkpoint_above_the_threshold_mutes_again(self) -> None:
+        deb = screen_reader.PercentStateDebouncer()
+        _out, t, pct = self.play(deb, 45.0, 0.05, 200, t0=100.0)
+        out, t = self.frozen(deb, pct, t, 0.5)
+        self.assertEqual(out, (False, True))
+        out, _t, _p = self.play(deb, 52.0, 0.05, 3, t0=t)   # practice checkpoint at 52%, moving again
+        self.assertEqual(out, (True, True))
+
+    def test_slow_levels_need_a_longer_freeze(self) -> None:
+        deb = screen_reader.PercentStateDebouncer()
+        # A very long level: the % only ticks every 0.25 s.
+        _out, t, pct = self.play(deb, 50.5, 0.01, 40, t0=100.0, dt=0.25)
+        out, t = self.frozen(deb, pct, t, 0.6)       # 0.6 s between ticks is normal here
+        self.assertEqual(out, (True, True))
+        out, t = self.frozen(deb, pct, t, 0.6)       # 1.2 s (about 4x the usual gap): died
+        self.assertEqual(out, (False, True))
+
+    def test_off_by_default_in_the_debouncer_and_ignored_until_learned(self) -> None:
+        deb = screen_reader.PercentStateDebouncer()
+        t = 100.0
+        for _ in range(100):  # a constant % (no movement learned): never counts as a death
+            out = deb.update(60.0, threshold=50.0, unmute_at_100=True, now=t, unmute_on_death=True)
+            t += 0.016
+        self.assertEqual(out, (True, True))
+        deb = screen_reader.PercentStateDebouncer()
+        _out, t, pct = self.play(deb, 45.0, 0.05, 200, t0=100.0)
+        for _ in range(60):  # setting off: the old behaviour, muted until the respawn
+            out = deb.update(pct, threshold=50.0, unmute_at_100=True, now=t)
+            t += 0.016
+        self.assertEqual(out, (True, True))
+
+
 class RobustnessTests(unittest.TestCase):
     """Failures that used to leave GD Quiet stuck, muted, or without your levels."""
 
