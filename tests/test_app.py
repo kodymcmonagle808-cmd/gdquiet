@@ -2960,6 +2960,43 @@ class RobustnessTests(unittest.TestCase):
                 api.set_setting("start_with_windows", True)
             set_auto.assert_called_once_with(True, Path("C:/GD Quiet/GDQuiet.exe"))
 
+    def test_game_memory_options(self) -> None:
+        mem = screen_reader.memory_level_label
+        cfg = dict(config.DEFAULT_CONFIG, level_auto_add=True, level_label_enabled=True,
+                   memory_reading_accepted=True)
+        with web_app(cfg) as (app, api):
+            levels = lambda: app._snapshot_cfg()["level_profiles"]  # noqa: E731
+            # Your own levels (ID 0) are added by default...
+            app._on_level_result(mem("My level", 0, True, True), "", None, "memory")
+            self.assertIn("mylevel", levels())
+            # ...and not when that option is off (still detected, just not saved).
+            api.set_setting("memory_auto_add_local", False)
+            app._on_level_result(mem("Editor test", 0, True, True), "", None, "memory")
+            self.assertNotIn("editortest", levels())
+            self.assertEqual(app._active_level_name, "Editor test")
+            app._on_level_result(mem("Bloodbath", 10565740, True, True), "", None, "memory")
+            self.assertIn("id:10565740", levels())          # uploaded levels still are
+
+            # Speeds only take the three choices.
+            self.assertEqual(api.set_setting("memory_read_speed", "fast")["cfg"]["memory_read_speed"], "fast")
+            self.assertEqual(api.set_setting("memory_level_speed", "warp")["cfg"]["memory_level_speed"], "normal")
+
+            # Level info on the overlay can be turned off.
+            app._active_level_difficulty = "extreme_demon"
+            self.assertEqual(app._get_obs_overlay_status()["difficulty"], "Extreme Demon")
+            api.set_setting("overlay_level_info", False)
+            self.assertEqual(app._get_obs_overlay_status()["difficulty"], "")
+            self.assertIsNone(app._get_obs_overlay_status()["attempts"])
+
+            # Search again and the memory report.
+            api.rescan_memory()
+            app.watcher.request_memory_rescan.assert_called_once()
+            app.watcher.memory_report.return_value = ["% reader: ok - Reading", "  found: ..."]
+            report = api.get_memory_report()
+            self.assertIn("memory report", report)
+            self.assertIn("memory_read_speed: 'fast'", report)
+            self.assertIn("% reader: ok", report)
+
     def test_bad_setting_values_are_rejected_without_an_error(self) -> None:
         with web_app() as (_app, api):
             st = api.set_setting("mute_at_percent", "abc")

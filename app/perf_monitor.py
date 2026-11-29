@@ -312,6 +312,22 @@ class PerformanceMonitor:
         self._message = ""
         self._saved_at = time.monotonic()
         self._threads: list[threading.Thread] = []
+        self._rescan = False
+
+    def request_rescan(self) -> None:
+        """Find the frame counter again on the next sample."""
+        self._rescan = True
+
+    def report(self) -> list[str]:
+        counter = self._counter
+        if counter is None:
+            return [f"FPS counter: {self._status} {self._message}".rstrip()]
+        found = counter._director is not None
+        return [
+            f"FPS counter: {'found' if found else 'not found'} ({self._status}) {counter.message}".rstrip(),
+            f"  director {hex(counter._director) if found else '-'}, frames at +"
+            f"{hex(counter._offset) if counter._offset is not None else '-'}",
+        ]
 
     # ---- storage ----
 
@@ -378,6 +394,10 @@ class PerformanceMonitor:
             self._status, self._message = "off", ""
             return None
         process, version = str(ctx.get("process") or "geometrydash.exe"), str(ctx.get("version") or "auto")
+        if self._rescan and self._counter is not None:
+            self._rescan = False
+            self._counter.close()
+            self._counter = None
         counter = self._counter
         if counter is None or counter.process_name != process.lower() or counter.version != version:
             if counter is not None:

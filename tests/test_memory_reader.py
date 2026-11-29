@@ -391,6 +391,24 @@ class OlderVersionTests(unittest.TestCase):
         self.assertEqual(label, "Bloodbath (2019) (10565740)")
         self.assertEqual((label.level_name, label.level_id), ("Bloodbath (2019)", "10565740"))
 
+    def test_search_again_rebuilds_both_readers_and_the_report_lists_them(self) -> None:
+        watcher = sr.ScreenPercentWatcher(get_settings=dict, on_reading=lambda _r: None)
+        on = {"memory_reading_accepted": True, "memory_read_percent": True, "memory_read_level_id": True}
+        with patch("memory_reader._kernel32"):
+            pct, lvl = watcher._memory_reader(on, "gd.exe"), watcher._level_memory_reader(on, "gd.exe")
+            self.assertIs(watcher._memory_reader(on, "gd.exe"), pct)
+            watcher.request_memory_rescan()
+            self.assertIsNot(watcher._memory_reader(on, "gd.exe"), pct)
+            self.assertIsNot(watcher._level_memory_reader(on, "gd.exe"), lvl)
+            report = " | ".join(watcher.memory_report())
+        self.assertIn("% reader:", report)
+        self.assertIn("Level reader:", report)
+        self.assertIn("PlayLayer ", report)
+
+    def test_local_levels_are_flagged(self) -> None:
+        self.assertTrue(sr.memory_level_label("My level", 0, True, True).local)
+        self.assertFalse(sr.memory_level_label("Bloodbath", 10565740, True, True).local)
+
     def test_watcher_rebuilds_the_reader_when_the_version_changes(self) -> None:
         watcher = sr.ScreenPercentWatcher(get_settings=dict, on_reading=lambda _r: None)
         on = {"memory_reading_accepted": True, "memory_read_percent": True}

@@ -729,16 +729,18 @@ class MemoryLevelLabel(str):
     level_id: str | None
     stars: int | None
     difficulty: str | None
+    local: bool   # your own or an editor level: not uploaded, so it has no level ID
 
     def __new__(
         cls, text: str, level_name: str, level_id: str | None,
-        stars: int | None = None, difficulty: str | None = None,
+        stars: int | None = None, difficulty: str | None = None, local: bool = False,
     ) -> "MemoryLevelLabel":
         obj = super().__new__(cls, text)
         obj.level_name = level_name
         obj.level_id = level_id
         obj.stars = stars
         obj.difficulty = difficulty
+        obj.local = local
         return obj
 
     @property
@@ -757,8 +759,13 @@ def memory_level_label(
         shown = name if use_name and name else f"Level {level_id}"
         return MemoryLevelLabel(f"{shown} ({level_id})", shown, str(level_id), stars, difficulty)
     if use_name and name:
-        return MemoryLevelLabel(name, name, None, stars, difficulty)
+        return MemoryLevelLabel(name, name, None, stars, difficulty, local=level_id <= 0)
     return None
+
+
+# How often game memory is read, by the speed settings on the Game memory tab.
+MEMORY_READ_WAIT_S = {"fast": 0.004, "saver": 0.05}            # "normal" uses the scan interval
+MEMORY_LEVEL_WAIT_S = {"fast": 0.25, "normal": 0.5, "saver": 1.0}
 
 
 class LevelNameTracker:
@@ -1475,6 +1482,9 @@ class ScreenPercentWatcher:
         # own stats) and the label it was posted under; None in menus.
         self.memory_level_info: Any = None
         self.memory_level_label: str | None = None
+        # Set by "Search again": each thread rebuilds its reader on its next read.
+        self._rescan_memory = False
+        self._rescan_level_memory = False
         self._level_lock = threading.Lock()
         self._level_pending_candidate: str | None = None
         self._level_pending_raw: str | None = None
@@ -1586,6 +1596,10 @@ class ScreenPercentWatcher:
                 self._memory = None
             return None
         version = _gd_version(cfg)
+        if self._rescan_memory and self._memory is not None:
+            self._rescan_memory = False
+            self._memory.close()
+            self._memory = None
         if self._memory is None or self._memory.process_name != (target_process or "").lower() or getattr(
             self._memory, "version", "auto"
         ) != version:
@@ -1603,6 +1617,45 @@ class ScreenPercentWatcher:
     def memory_status(self) -> tuple[str, str] | None:
         memory = self._memory
         return (memory.status, memory.message) if memory is not None else None
+
+    def request_memory_rescan(self) -> None:
+        """"Search again": find everything in Geometry Dash's memory from scratch."""
+        self._rescan_memory = self._rescan_level_memory = True
+
+    def memory_report(self) -> list[str]:
+        """What each memory reader found, for the "Copy memory report" button."""
+        lines = []
+        for title, reader in (("% reader", self._memory), ("Level reader", self._level_memory)):
+            if reader is None:
+                lines.append(f"{title}: off")
+                continue
+            layout = getattr(reader, "layout", None)
+
+            def off(value: Any, plus: bool = True) -> str:
+                if not isinstance(value, int):
+                    return "—"   # not found (yet)
+                return ("+" if plus else "") + hex(value)
+
+            label = getattr(reader, "_label", None)
+            lines += [
+                f"{title}: {getattr(reader, 'status', '?')} - {getattr(reader, 'message', '')}",
+                f"  process {getattr(reader, 'process_name', '?')}, picked version {getattr(reader, 'version', '?')}, "
+                f"{getattr(reader, 'bits', None) or '?'}-bit, layout {layout}",
+                f"  in level: {getattr(reader, 'in_level', None)}",
+                "  found: GameManager static " + off(getattr(reader, "_gm_static", None), plus=False)
+                + ", PlayLayer " + off(getattr(reader, "_play_off", None))
+                + ", level " + off(getattr(reader, "_level_off", None))
+                + ", name " + off(getattr(reader, "_name_off", None))
+                + ", ID " + off(getattr(reader, "_id_off", None))
+                + ", difficulty " + off(getattr(reader, "_meta_off", None))
+                + ", face " + off(getattr(reader, "_face_off", None))
+                + ", stats " + off(getattr(reader, "_stats_off", None))
+                + ", % label " + (f"+{hex(label[0])}/+{hex(label[1])}" if isinstance(label, tuple) else "—"),
+            ]
+        info = self.memory_level_info
+        if info is not None:
+            lines.append(f"Last level read: {info}")
+        return lines
 
     @property
     def in_level(self) -> bool | None:
@@ -1638,6 +1691,10 @@ class ScreenPercentWatcher:
                 self._level_memory = None
             return None
         version = _gd_version(cfg)
+        if self._rescan_level_memory and self._level_memory is not None:
+            self._rescan_level_memory = False
+            self._level_memory.close()
+            self._level_memory = None
         if self._level_memory is None or self._level_memory.process_name != (target_process or "").lower() or getattr(
             self._level_memory, "version", "auto"
         ) != version:
@@ -1674,6 +1731,8 @@ class ScreenPercentWatcher:
             getattr(info, "stars", None) if with_difficulty else None,
             getattr(info, "difficulty", None) if with_difficulty else None,
         )
+        if label is not None and getattr(info, "level_id", 1) == 0:
+            label.local = True
         self.memory_level_info = info
         self.memory_level_label = str(label) if label else None
         return True, label
@@ -1740,7 +1799,7 @@ class ScreenPercentWatcher:
                             last_memory_label = label_key
                         # "memory": exact, not OCR, so the app can auto-add it even without an ID.
                         self._post_level_result(fresh, f"memory: {label or '(not in a level)'}", None, "memory")
-                        self._stop.wait(0.5)
+                        self._stop.wait(MEMORY_LEVEL_WAIT_S.get(str(cfg.get("memory_level_speed") or "normal"), 0.5))
                         continue
                     last_memory_label = None
                     if self._level_memory is not None and not cfg.get("memory_screen_fallback", True):
@@ -1914,7 +1973,8 @@ class ScreenPercentWatcher:
                                     level_label_raw=level_label_raw,
                                 )
                             )
-                            self._stop.wait(play_wait_s if is_playing else idle_wait_s)
+                            memory_wait = MEMORY_READ_WAIT_S.get(str(cfg.get("memory_read_speed") or "normal"), play_wait_s)
+                            self._stop.wait(memory_wait if is_playing else idle_wait_s)
                             continue
                         # Memory can't be read (GD closed or changed): read the screen meanwhile,
                         # unless that backup is turned off on the Game memory tab.

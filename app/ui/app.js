@@ -1304,6 +1304,13 @@
     $("mem-level-status").textContent = mem.level_text || "";
     $("mem-opts").classList.toggle("locked", !mem.accepted);
     document.querySelectorAll("#mem-opts button.toggle").forEach((tog) => { tog.disabled = !mem.accepted; });
+    document.querySelectorAll("#mem-opts select[data-select-key]").forEach((sel) => {
+      sel.disabled = !mem.accepted;
+      const want = String((state.cfg || {})[sel.dataset.selectKey] || "normal");
+      if (document.activeElement !== sel && sel.value !== want) sel.value = want;
+    });
+    $("mem-rescan-btn").disabled = !mem.accepted;
+    $("mem-report-btn").disabled = !mem.accepted;
     renderMemoryLive(mem);
     const listenSel = $("set-listening-output");
     if (document.activeElement !== listenSel) {
@@ -1892,6 +1899,41 @@
     $("mem-gd-version").addEventListener("change", async (e) => {
       await mutate((a) => a.set_setting("memory_gd_version", e.target.value));
       flashSaved();
+    });
+    document.querySelectorAll("#mem-opts select[data-select-key]").forEach((sel) => {
+      sel.addEventListener("change", async () => {
+        await mutate((a) => a.set_setting(sel.dataset.selectKey, sel.value));
+        flashSaved();
+      });
+    });
+    $("mem-rescan-btn").addEventListener("click", async () => {
+      await mutate((a) => a.rescan_memory());
+    });
+    $("mem-report-btn").addEventListener("click", async () => {
+      const btn = $("mem-report-btn");
+      if (!api()) return;
+      btn.disabled = true;
+      try {
+        const text = await api().get_memory_report();
+        let copied = false;
+        try {
+          await navigator.clipboard.writeText(text);
+          copied = true;
+        } catch (_) {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          copied = document.execCommand("copy");
+          ta.remove();
+        }
+        btn.textContent = copied ? "Copied" : "Couldn't copy";
+      } finally {
+        btn.disabled = false;
+        setTimeout(() => (btn.textContent = "Copy memory report"), 2600);
+      }
     });
     $("mem-ack").addEventListener("change", () => {
       $("mem-accept-btn").disabled = !$("mem-ack").checked;

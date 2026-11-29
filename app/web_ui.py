@@ -876,6 +876,8 @@ class GDQuietWebApp:
                 return self.get_state()
         if key == "memory_gd_version" and value not in GD_VERSIONS:
             return self.get_state()
+        if key in ("memory_read_speed", "memory_level_speed") and value not in ("fast", "normal", "saver"):
+            return self.get_state()
         if key == "memory_reading_accepted":
             if value:
                 # Only accept_memory_reading() turns this on (after the warning is read).
@@ -1933,9 +1935,13 @@ class GDQuietWebApp:
         difficulty = getattr(label, "difficulty", None)
         self._remember_difficulty(key, stars, difficulty)
         self._active_memory_label, self._active_memory_key = str(label), key
+        with self.cfg_lock:
+            add_local = bool(self.cfg.get("memory_auto_add_local", True))
+        # Your own and editor levels have no ID; "Auto-add your own levels" decides if they're added.
+        exact = add_local or not getattr(label, "local", False)
         if key != self._active_level_key:
             self._activate_level_profile(
-                str(label), key, exact=True, parts=(name, level_id), stars=stars, difficulty=difficulty
+                str(label), key, exact=exact, parts=(name, level_id), stars=stars, difficulty=difficulty
             )
         elif difficulty:
             self._active_level_difficulty = difficulty
@@ -2648,6 +2654,36 @@ class GDQuietWebApp:
             "percent": number(pct),
         }
 
+    def rescan_memory(self) -> dict[str, Any]:
+        """"Search again": find everything in Geometry Dash's memory from scratch."""
+        watcher = getattr(self, "watcher", None)
+        try:
+            watcher.request_memory_rescan()
+        except Exception:
+            pass
+        self.perf.request_rescan()
+        log().info("Game memory: searching again")
+        self._footer_message = "Searching Geometry Dash's memory again..."
+        return self.get_state()
+
+    def get_memory_report(self) -> str:
+        """Text for "Copy memory report": what memory reading found, for bug reports."""
+        with self.cfg_lock:
+            cfg = {k: self.cfg.get(k) for k in self.cfg if k.startswith("memory_") or k.startswith("perf_")}
+        lines = [f"GD Quiet {APP_VERSION} memory report", ""]
+        lines += [f"{k}: {v!r}" for k, v in sorted(cfg.items())]
+        lines.append("")
+        watcher = getattr(self, "watcher", None)
+        try:
+            lines += [str(line) for line in watcher.memory_report()]
+        except Exception as exc:
+            lines.append(f"(readers unavailable: {exc})")
+        try:
+            lines += self.perf.report()
+        except Exception:
+            pass
+        return "\n".join(str(line) for line in lines)
+
     def accept_memory_reading(self) -> dict[str, Any]:
         """The player read the warning (it may count as a hack; records may be rejected) and accepted it."""
         with self.cfg_lock:
@@ -2742,6 +2778,7 @@ class GDQuietWebApp:
         with self.cfg_lock:
             watching = bool(self.cfg.get("watch_enabled", True))
             threshold = float(self.cfg.get("mute_at_percent", 50.0))
+            overlay_info = bool(self.cfg.get("overlay_level_info", True))
         with self.reading_lock:
             reading = self._latest_reading
         return {
@@ -2752,8 +2789,8 @@ class GDQuietWebApp:
             "ducking": bool(self.audio_ctrl.is_ducking),
             "level": split_level_id(self._active_level_name)[0] if self._active_level_name else "",
             "best": self._overlay_best(),
-            "attempts": self._overlay_attempts(),
-            "difficulty": self._overlay_difficulty(),
+            "attempts": self._overlay_attempts() if overlay_info else None,
+            "difficulty": self._overlay_difficulty() if overlay_info else "",
             "alert": dict(self._alert),
         }
 
@@ -3307,6 +3344,12 @@ class WebApi:
 
     def get_deaths(self, key: str = "") -> dict[str, Any]:
         return self._app.get_deaths(key)
+
+    def rescan_memory(self) -> dict[str, Any]:
+        return self._app.rescan_memory()
+
+    def get_memory_report(self) -> str:
+        return self._app.get_memory_report()
 
     def reset_deaths(self, key: str) -> dict[str, Any]:
         return self._app.reset_deaths(key)

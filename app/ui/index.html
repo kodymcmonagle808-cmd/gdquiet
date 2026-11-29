@@ -528,6 +528,22 @@
                 </div>
               </div>
             </div>
+
+            <div class="panel-group">
+              <div class="panel-title">How memory reading works</div>
+              <div class="panel pad mem-how">
+                <ol class="steps">
+                  <li><b>It only looks.</b> GD Quiet asks Windows for read-only access to Geometry Dash, the same kind of access a task manager uses to show a program's details. It can't change anything in the game: not your progress, not your settings, not how a level plays.</li>
+                  <li><b>It finds things by name.</b> Geometry Dash's code keeps the names of its parts, like <code>GameManager</code> (the game itself) and <code>PlayLayer</code> (the level you're playing). GD Quiet looks for those names, then follows them to the level and its details. Because it searches by name instead of fixed spots, it usually keeps working after a game update.</li>
+                  <li><b>It reads what the game already shows.</b> The % in the corner (the same text the game draws), the level's name and ID, its stars and difficulty, your best % and attempts, and for the Processing tab, the engine's count of frames drawn.</li>
+                  <li><b>A few times a second.</b> The % is read about every frame while you play (the <b>% read speed</b> option), the level twice a second, and the frame count four times a second. Each read is a tiny copy of a few bytes, so it costs almost no CPU.</li>
+                  <li><b>It uses those numbers like the screen ones.</b> Muting at your %, knowing which level you're on, the Levels tab's faces and stats, and the Processing tab all work the same, just exactly instead of from reading the screen.</li>
+                  <li><b>If it can't find something,</b> for example after a big game update or with the wrong version picked, that part goes back to reading the screen (unless you turned that off). <b>Search again</b> starts the search over, and <b>Copy memory report</b> shows what it found.</li>
+                  <li><b>Nothing leaves your PC.</b> What it reads stays in GD Quiet. If you sign in with Discord, your saved levels sync as before (including their stars, difficulty, best % and attempts); nothing else is sent.</li>
+                </ol>
+                <p class="cap-note mem-how-note">Even though it never changes the game, many lists treat any tool that reads game memory as a hack. Turn it off and lock it again before runs you plan to submit.</p>
+              </div>
+            </div>
           </div>
 
           <div class="stack">
@@ -560,6 +576,33 @@
                 <div class="togrow">
                   <div><span>Read the screen if memory can't be read</span><span class="sub-desc">If Geometry Dash can't be read (after a game update, or the wrong version picked), fall back to reading the % and level label from the screen.</span></div>
                   <button type="button" class="toggle" data-bool-key="memory_screen_fallback" aria-label="Read the screen if memory can't be read"></button>
+                </div>
+                <div class="togrow">
+                  <div><span>% read speed</span><span class="sub-desc">How often the % is read while you play. Fast reacts quickest; Battery saver uses the least CPU.</span></div>
+                  <div class="select-sm mem-sel"><select class="inp" id="mem-read-speed" data-select-key="memory_read_speed" aria-label="Percent read speed"><option value="fast">Fast</option><option value="normal">Normal</option><option value="saver">Battery saver</option></select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg></div>
+                </div>
+                <div class="togrow">
+                  <div><span>Level check speed</span><span class="sub-desc">How often GD Quiet checks which level you're in. Faster picks up a new level sooner.</span></div>
+                  <div class="select-sm mem-sel"><select class="inp" id="mem-level-speed" data-select-key="memory_level_speed" aria-label="Level check speed"><option value="fast">Fast (4 a second)</option><option value="normal">Normal (2 a second)</option><option value="saver">Battery saver (1 a second)</option></select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg></div>
+                </div>
+                <div class="togrow">
+                  <div><span>Auto-add your own and editor levels</span><span class="sub-desc">With Auto-add levels on, also add levels that aren't uploaded (they have no level ID).</span></div>
+                  <button type="button" class="toggle" data-bool-key="memory_auto_add_local" aria-label="Auto-add your own and editor levels"></button>
+                </div>
+                <div class="togrow">
+                  <div><span>Track FPS and lag</span><span class="sub-desc">The Processing tab: FPS from Geometry Dash's frame counter and which levels lag the most.</span></div>
+                  <button type="button" class="toggle" data-bool-key="perf_enabled" aria-label="Track FPS and lag"></button>
+                </div>
+                <div class="togrow">
+                  <div><span>Level info on the OBS overlay</span><span class="sub-desc">Shows the level's difficulty and attempts next to its name on the overlay.</span></div>
+                  <button type="button" class="toggle" data-bool-key="overlay_level_info" aria-label="Level info on the OBS overlay"></button>
+                </div>
+                <div class="mem-tools">
+                  <div class="mem-tools-text"><span>Trouble reading the game?</span><span class="sub-desc">Search again after a Geometry Dash update. Copy the memory report to send with a bug report.</span></div>
+                  <div class="mem-tools-btns">
+                    <button type="button" class="btn ghost sm" id="mem-rescan-btn">Search again</button>
+                    <button type="button" class="btn ghost sm" id="mem-report-btn">Copy memory report</button>
+                  </div>
                 </div>
               </div>
             </div>
