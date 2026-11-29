@@ -231,6 +231,10 @@ def _extract_exe_icon_png(exe_path: str) -> str | None:
         user32.DestroyIcon(hicon)
 
 
+# Kept by "Reset to defaults": saved levels and the record needed to undo the
+# "GD Quiet" output rename.
+RESET_KEEPS_KEYS = ("level_profiles", "recording_output_renamed")
+
 MEMORY_READ_KEYS = ("memory_read_percent", "memory_read_level_id", "memory_read_level_name")
 
 
@@ -245,6 +249,9 @@ def _memory_level_on(cfg: dict[str, Any]) -> bool:
 
 class GDQuietWebApp:
     """Backend controller powering the WebView2 HTML/CSS/JS desktop UI."""
+
+    # How often an idle audio worker retries moving apps back from the recording output.
+    PENDING_UNROUTE_RETRY_S = 5.0
 
     def __init__(self) -> None:
         self.window: webview.Window | None = None
@@ -409,8 +416,15 @@ class GDQuietWebApp:
             return dict(self.cfg)
 
     def _save_cfg(self) -> None:
+        """Save the config. A failed write is logged, never raised: it's called
+        from the watcher and sync threads too, and the settings stay in memory
+        (the next save writes them)."""
         with self.cfg_lock:
-            save_config(self.cfg)
+            try:
+                save_config(self.cfg)
+            except Exception as exc:
+                log().error("Couldn't save settings: %s", exc)
+                self._footer_message = f"Couldn't save settings: {exc}"
 
     # ---- Window actions ----
 
@@ -778,6 +792,18 @@ class GDQuietWebApp:
         return self.get_state()
 
     def set_setting(self, key: str, value: Any) -> dict[str, Any]:
+        if key not in DEFAULT_CONFIG:
+            log().warning("Ignored unknown setting %r", key)
+            return self.get_state()
+        if key in _NUMERIC_BOUNDS:
+            try:
+                parsed = float(value)
+            except (TypeError, ValueError):
+                self._footer_message = "That needs to be a number."
+                return self.get_state()
+            if parsed != parsed or parsed in (float("inf"), float("-inf")):
+                self._footer_message = "That needs to be a number."
+                return self.get_state()
         if key == "memory_reading_accepted":
             if value:
                 # Only accept_memory_reading() turns this on (after the warning is read).
@@ -1238,7 +1264,7 @@ class GDQuietWebApp:
                     self._active_level_key = ""
                     self._active_level_name = ""
         if removed:
-            save_config(self.cfg) if reason == "startup" else self._save_cfg()
+            self._save_cfg()
             log().info("Merged %d duplicate levels (%s): %s", len(removed), reason, ", ".join(removed))
         return len(removed)
 
@@ -1251,13 +1277,16 @@ class GDQuietWebApp:
         )
         return self.get_state()
 
-    def _activate_level_profile(self, level_label: str, key: str) -> None:
+    def _activate_level_profile(self, level_label: str, key: str, exact: bool = False) -> None:
         """Handle a newly detected level. `level_label` may be "name" or "name (levelID)".
 
         - Saved and switched on: apply its threshold/settings and turn watching on.
         - Saved and switched off: recognised only; nothing changes.
         - Not saved: added (switched off, empty %) when "Auto-add levels" is on,
           otherwise just shown as the detected level.
+
+        `exact` is True for levels read from game memory: those are added even
+        without a level ID (name-only reading, or local levels with ID 0).
         """
         watch_turned_on = False
         added = False
@@ -1269,9 +1298,9 @@ class GDQuietWebApp:
                 if profile_enabled(profile):
                     level_is_on = True
                     watch_turned_on = self._apply_enabled_level(profile)
-            elif self.cfg.get("level_auto_add", False) and split_level_id(level_label)[1]:
-                # Only labels with a level ID are added: plain text (menu words,
-                # usernames) is too easy to misread as a level.
+            elif self.cfg.get("level_auto_add", False) and (exact or split_level_id(level_label)[1]):
+                # OCR labels are only added with a level ID: plain text (menu words,
+                # usernames) is too easy to misread as a level. Memory reads are exact.
                 name, level_id = split_level_id(level_label)
                 profile = new_auto_added_profile(name or f"Level {level_id}", level_id)
                 profiles[key] = profile
@@ -1573,7 +1602,9 @@ class GDQuietWebApp:
             self._level_scan_status = "scanning"
             self._last_level_scan_at = time.time()
         level_name = (candidate or "").strip()
-        if level_name:
+        if level_name and status == "memory":
+            self._on_memory_level(level_name)
+        elif level_name:
             with self.cfg_lock:
                 profiles = dict(self.cfg.get("level_profiles") or {})
             name, level_id = split_level_id(level_name)
@@ -1600,6 +1631,36 @@ class GDQuietWebApp:
                 key = level_key(name, level_id)
             if key and key != self._active_level_key:
                 self._activate_level_profile(level_name, key)
+
+    def _on_memory_level(self, label: str) -> None:
+        """A level read from game memory: "name (id)", "Level <id> (id)" or just "name".
+
+        Memory reads are exact, so none of the OCR guesswork applies: an ID only
+        matches that ID (no "misread ID" look-alikes) and a name only matches the
+        same name (no fuzzy spelling, so "Clubstep 2" never becomes "Clubstep").
+        """
+        name, level_id = split_level_id(label)
+        with self.cfg_lock:
+            profiles = dict(self.cfg.get("level_profiles") or {})
+        key: str | None = None
+        if level_id:
+            key = find_matching_profile(profiles, label) or level_key(name, level_id)
+        else:
+            wanted = profile_key(name)
+            if not wanted:
+                return
+            if isinstance(profiles.get(wanted), dict):
+                key = wanted
+            else:
+                key = next(
+                    (
+                        k for k, p in profiles.items()
+                        if isinstance(p, dict) and profile_key(str(p.get("name") or "")) == wanted
+                    ),
+                    wanted,
+                )
+        if key != self._active_level_key:
+            self._activate_level_profile(label, key, exact=True)
 
     def _level_mute_gate_text(self, cfg_copy: dict[str, Any]) -> str:
         if not (cfg_copy.get("level_only_mute", False) and cfg_copy.get("level_label_enabled", False)):
@@ -1842,15 +1903,30 @@ class GDQuietWebApp:
     def _apply_worker(self) -> None:
         restore_retries = 0
         while True:
+            idle = False
             with self._apply_cond:
                 while (
                     self._pending_mute is None
                     and not self._force_reapply
                     and not self._apply_stop
                 ):
-                    self._apply_cond.wait()
+                    if not self._apply_cond.wait(timeout=self.PENDING_UNROUTE_RETRY_S):
+                        idle = True
+                        break
                 if self._apply_stop:
                     return
+            if idle:
+                # Apps that were moved to the recording output but weren't running
+                # when we moved them back: try again now they may have started.
+                try:
+                    route = self.audio_ctrl.route
+                    if not self.current_want_mute and self._current_fade_volume is None and route.has_pending_unroute:
+                        with self.apply_lock:
+                            route.retry_pending_unroute()
+                except Exception:
+                    pass
+                continue
+            with self._apply_cond:
                 want_mute = self._pending_mute
                 fade_volume = self._pending_fade_volume
                 force_reapply = self._force_reapply
@@ -2110,14 +2186,18 @@ class GDQuietWebApp:
         def worker() -> None:
             with self.cfg_lock:
                 selected = list(self.cfg.get("selected_apps") or [])
-            with self.apply_lock:
-                if self.audio_ctrl.route_mode:
-                    result, message = run_route_self_test(self.audio_ctrl.route, selected)
-                else:
-                    result, message = (
-                        "unknown",
-                        "Turn on Keep audio in recordings and pick a recording output, then test.",
-                    )
+            try:
+                with self.apply_lock:
+                    if self.audio_ctrl.route_mode:
+                        result, message = run_route_self_test(self.audio_ctrl.route, selected)
+                    else:
+                        result, message = (
+                            "unknown",
+                            "Turn on Keep audio in recordings and pick a recording output, then test.",
+                        )
+            except Exception as exc:
+                # Without this the test would show "running" until GD Quiet restarts.
+                result, message = "unknown", f"The test couldn't finish: {exc}"
             log().info("Recording self-test: %s (%s)", result, message)
             self._recording_test = {"result": result, "message": message}
 
@@ -2213,14 +2293,25 @@ class GDQuietWebApp:
         if self.current_want_mute or self.discord_ctrl.deafened_by_us or self.audio_ctrl.is_muted:
             self.force_restore_all()
 
+        # Undo any routing before the recording output setting is reset below.
+        with self.apply_lock:
+            self.audio_ctrl.restore()
+
         with self.cfg_lock:
+            # Levels are kept: they aren't settings, and with sync on, clearing
+            # them here would delete them from the cloud and every other PC.
+            # The renamed-output record is kept so the rename can still be undone.
+            kept = {k: deepcopy(self.cfg.get(k)) for k in RESET_KEEPS_KEYS if self.cfg.get(k) is not None}
             self.cfg.clear()
-            self.cfg.update(dict(DEFAULT_CONFIG))
+            self.cfg.update(deepcopy(DEFAULT_CONFIG))
+            self.cfg.update(kept)
         self._active_level_name = ""
         self._active_level_key = ""
         self._last_level_label_raw = ""
         self._level_detection_error = ""
+        self._watch_auto_on = False
         self._save_cfg()
+        self._apply_recording_mode()
 
         self.discord_ctrl.set_cooldown_ms(float(DEFAULT_CONFIG["discord_cooldown_ms"]))
         with self.test_lock:
@@ -2230,7 +2321,7 @@ class GDQuietWebApp:
         self._apply_watch_toggle_hotkey()
         self._refresh_windows()
         self._refresh_target_windows()
-        self._footer_message = "All settings reset to defaults."
+        self._footer_message = "All settings reset to defaults. Your levels were kept."
         return self.get_state()
 
     # ---- Updater ----
@@ -2325,6 +2416,75 @@ class GDQuietWebApp:
         self._dismissed_downgrade = True
         return self.get_state()
 
+    def _verified_update_info(self, info: UpdateInfo) -> UpdateInfo | None:
+        """`info` with a SHA-256 to check the download against, or None.
+
+        The backup update check (used when GitHub's API is rate-limited) has no
+        hash, so ask the API once more; without one, don't run the download.
+        """
+        if info.sha256:
+            return info
+        try:
+            fresh = check_for_update(
+                current_version=APP_VERSION,
+                include_prereleases=is_prerelease_version(info.latest_version),
+            )
+        except Exception:
+            return None
+        if fresh.latest_version == info.latest_version and fresh.sha256 and fresh.download_url:
+            return fresh
+        return None
+
+    def _download_and_install(self, info: UpdateInfo, restore_btn_text: str, verb: str) -> None:
+        """Download, verify and launch an installer (runs on a worker thread).
+
+        The installer is launched before anything is shut down: its script waits
+        for GD Quiet to exit. If it can't be launched, GD Quiet keeps running
+        normally instead of being left with watching and hotkeys stopped.
+        """
+        try:
+            verified = self._verified_update_info(info)
+            if verified is None:
+                webbrowser.open(info.release_url)
+                self._updating = False
+                self._update_btn_text = restore_btn_text
+                self._footer_message = (
+                    f"Couldn't verify the v{info.latest_version} download, so its release page was opened instead."
+                )
+                return
+            target_exe = current_executable_path()
+
+            def on_prog(done: int, total: int) -> None:
+                pct = f"{int(done * 100 / total)}%" if total > 0 else f"{done // 1024} KB"
+                self._update_btn_text = f"Downloading {pct}..."
+                self._footer_message = f"{verb} v{info.latest_version} ({pct})..."
+
+            staged_file = download_update(verified, target_exe, progress_cb=on_prog)
+            self._update_btn_text = "Launching setup..." if verified.is_installer else "Restarting..."
+            self._footer_message = "Starting installer..."
+            self._save_cfg()
+            launch_update_swap_and_restart(
+                staged_file,
+                target_exe,
+                current_pid=os.getpid(),
+                is_installer=verified.is_installer,
+            )
+        except Exception as exc:
+            log().warning("Update to v%s failed: %s", info.latest_version, exc)
+            self._updating = False
+            self._update_btn_text = restore_btn_text
+            self._footer_message = f"Update failed: {exc}"
+            return
+        self._cleanup_sync()
+        self._save_cfg()
+        self._force_exit = True
+        if self.window is not None:
+            try:
+                self.window.destroy()
+            except Exception:
+                pass
+        threading.Timer(1.2, lambda: os._exit(0)).start()
+
     def _start_installer_download(self, info: UpdateInfo, restore_btn_text: str, action_word: str) -> dict[str, Any]:
         if not is_packaged_executable():
             webbrowser.open(info.release_url)
@@ -2334,40 +2494,9 @@ class GDQuietWebApp:
         self._updating = True
         self._update_btn_text = "Downloading 0%..."
         self._footer_message = f"{action_word} v{info.latest_version}..."
-
-        def worker() -> None:
-            try:
-                target_exe = current_executable_path()
-
-                def on_prog(done: int, total: int) -> None:
-                    pct = f"{int(done * 100 / total)}%" if total > 0 else f"{done // 1024} KB"
-                    self._update_btn_text = f"Downloading {pct}..."
-                    self._footer_message = f"{action_word} v{info.latest_version} ({pct})..."
-
-                staged_file = download_update(info, target_exe, progress_cb=on_prog)
-                self._update_btn_text = "Launching setup..." if info.is_installer else "Restarting..."
-                self._footer_message = "Starting installer..."
-                self._cleanup_sync()
-                self._save_cfg()
-                launch_update_swap_and_restart(
-                    staged_file,
-                    target_exe,
-                    current_pid=os.getpid(),
-                    is_installer=info.is_installer,
-                )
-                self._force_exit = True
-                if self.window is not None:
-                    try:
-                        self.window.destroy()
-                    except Exception:
-                        pass
-                threading.Timer(1.2, lambda: os._exit(0)).start()
-            except Exception as exc:
-                self._updating = False
-                self._update_btn_text = restore_btn_text
-                self._footer_message = f"Update failed: {exc}"
-
-        threading.Thread(target=worker, daemon=True).start()
+        threading.Thread(
+            target=self._download_and_install, args=(info, restore_btn_text, action_word), daemon=True
+        ).start()
         return self.get_state()
 
     def install_pending_update(self) -> dict[str, Any]:
@@ -2387,47 +2516,24 @@ class GDQuietWebApp:
         def resolve_and_install() -> None:
             try:
                 info = self._latest_stable or check_latest_stable_release(current_version=APP_VERSION)
-                if not info.download_url:
-                    self._updating = False
-                    self._update_btn_text = "Check for updates"
-                    self._footer_message = "No stable release installer found."
-                    return
-                self._latest_stable = info
-                if not is_packaged_executable():
-                    webbrowser.open(info.release_url)
-                    self._updating = False
-                    self._update_btn_text = "Check for updates"
-                    self._footer_message = f"Opened stable release page for v{info.latest_version}."
-                    return
-                target_exe = current_executable_path()
-
-                def on_prog(done: int, total: int) -> None:
-                    pct = f"{int(done * 100 / total)}%" if total > 0 else f"{done // 1024} KB"
-                    self._update_btn_text = f"Downloading {pct}..."
-                    self._footer_message = f"Downgrading to v{info.latest_version} ({pct})..."
-
-                staged_file = download_update(info, target_exe, progress_cb=on_prog)
-                self._update_btn_text = "Launching setup..."
-                self._footer_message = f"Starting stable v{info.latest_version} installer..."
-                self._cleanup_sync()
-                self._save_cfg()
-                launch_update_swap_and_restart(
-                    staged_file,
-                    target_exe,
-                    current_pid=os.getpid(),
-                    is_installer=info.is_installer,
-                )
-                self._force_exit = True
-                if self.window is not None:
-                    try:
-                        self.window.destroy()
-                    except Exception:
-                        pass
-                threading.Timer(1.2, lambda: os._exit(0)).start()
             except Exception as exc:
                 self._updating = False
                 self._update_btn_text = "Check for updates"
                 self._footer_message = f"Downgrade failed: {exc}"
+                return
+            if not info.download_url:
+                self._updating = False
+                self._update_btn_text = "Check for updates"
+                self._footer_message = "No stable release installer found."
+                return
+            self._latest_stable = info
+            if not is_packaged_executable():
+                webbrowser.open(info.release_url)
+                self._updating = False
+                self._update_btn_text = "Check for updates"
+                self._footer_message = f"Opened stable release page for v{info.latest_version}."
+                return
+            self._download_and_install(info, "Check for updates", "Downgrading to")
 
         if self._latest_stable is not None and not is_packaged_executable():
             webbrowser.open(self._latest_stable.release_url)
@@ -2472,10 +2578,18 @@ class GDQuietWebApp:
                 self._apply_cond.notify_all()
         except Exception:
             pass
+        # Let a mute the worker is in the middle of finish first, or it could
+        # land after the restore below and leave apps muted once we've exited.
+        if self._apply_thread is not threading.current_thread():
+            self._apply_thread.join(timeout=3.0)
+        got_lock = self.apply_lock.acquire(timeout=3.0)
         try:
             self.audio_ctrl.restore()
         except Exception:
             pass
+        finally:
+            if got_lock:
+                self.apply_lock.release()
         try:
             with self.cfg_lock:
                 hk = self.cfg.get("deafen_hotkey")

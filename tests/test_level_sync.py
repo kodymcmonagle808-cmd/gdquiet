@@ -37,6 +37,19 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(stamps, {"id:1": 200.0, "id:2": 150.0})
         self.assertEqual(deleted, {})
 
+    def test_playing_a_level_does_not_overwrite_an_edit_from_another_pc(self) -> None:
+        start = {"id:1": lvl("A", 50, attempts=3, best_percent=20.0)}
+        base = {k: {"fp": level_sync.edit_fingerprint(p), "t": 100.0} for k, p in start.items()}
+        # The other PC changed the % at t=150.
+        remote = {"id:1": {**lvl("A", 80, attempts=3, best_percent=20.0), "updated_at": 150.0}}
+        # This PC only played it: more attempts and a new best, no edits.
+        local = {"id:1": lvl("A", 50, attempts=9, best_percent=41.5)}
+        levels, _d, stamps = merge_levels(local, base, {}, remote, {}, now=200.0)
+        self.assertEqual(levels["id:1"]["mute_at_percent"], 80)   # the edit survives
+        self.assertEqual(levels["id:1"]["attempts"], 9)           # and so do the stats
+        self.assertEqual(levels["id:1"]["best_percent"], 41.5)
+        self.assertEqual(stamps["id:1"], 150.0)
+
     def test_same_level_newest_edit_wins(self) -> None:
         start = {"id:1": lvl("A", 50)}
         base = baseline_of(start, 100.0)

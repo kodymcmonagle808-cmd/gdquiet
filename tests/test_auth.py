@@ -188,6 +188,17 @@ class AuthTests(unittest.TestCase):
             self.assertIsNone(ctl.access_token())
         self.assertEqual(ctl.to_state()["status"], "signed_in")
 
+        # So do a Supabase outage and rate limiting; a rejected token (400) doesn't.
+        for status, still_signed_in in ((503, True), (429, True), (400, False)):
+            auth.save_session(self.session_path, fake_session(expires_in=-10))
+            ctl = auth.DiscordAuth(self.session_path)
+            with patch.object(auth, "refresh_session", side_effect=auth.AuthError("nope", status=status)):
+                with patch.object(threading.Thread, "start"):
+                    ctl.load()
+                self.assertIsNone(ctl.access_token())
+            self.assertEqual(ctl.to_state()["status"] == "signed_in", still_signed_in, status)
+            self.assertEqual(self.session_path.exists(), still_signed_in, status)
+
     def test_sign_out_during_refresh_does_not_resave_session(self) -> None:
         auth.save_session(self.session_path, fake_session(expires_in=-10))
         ctl = auth.DiscordAuth(self.session_path)

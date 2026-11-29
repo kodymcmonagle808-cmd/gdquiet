@@ -44,8 +44,20 @@ class SyncError(RuntimeError):
 # ---------------------------------------------------------------------------
 
 
+# Play stats only ever go up and are merged by taking the higher value, so they
+# aren't edits: playing a level must not make this PC's copy "newer" and
+# overwrite a % or app change made on another PC.
+STAT_FIELDS = ("best_percent", "attempts")
+
+
 def fingerprint(profile: dict[str, Any]) -> str:
     return json.dumps({k: v for k, v in profile.items() if k != "updated_at"}, sort_keys=True, default=str)
+
+
+def edit_fingerprint(profile: dict[str, Any]) -> str:
+    """Fingerprint of what the user set up (no timestamp, no play stats)."""
+    skip = ("updated_at", *STAT_FIELDS)
+    return json.dumps({k: v for k, v in profile.items() if k not in skip}, sort_keys=True, default=str)
 
 
 def merge_levels(
@@ -71,7 +83,8 @@ def merge_levels(
     local_t: dict[str, float] = {}
     for key, profile in local.items():
         prev = baseline.get(key)
-        if prev and prev.get("fp") == fingerprint(profile):
+        # Older versions stored the full fingerprint; accept either.
+        if prev and prev.get("fp") in (edit_fingerprint(profile), fingerprint(profile)):
             local_t[key] = float(prev.get("t") or 0.0)
         elif first_sync and key in remote_levels:
             local_t[key] = 0.0  # first sync on this PC: the cloud copy wins
@@ -114,7 +127,7 @@ def merge_levels(
         if profile is not None:
             # Stats only ever go up, so keep the higher value from either side.
             others = [c[2] for c in candidates if isinstance(c[2], dict) and c[2] is not profile]
-            for stat in ("best_percent", "attempts"):
+            for stat in STAT_FIELDS:
                 values = [p.get(stat) for p in [profile, *others] if isinstance(p.get(stat), (int, float))]
                 if values and max(values) != profile.get(stat):
                     profile = {**profile, stat: max(values)}
@@ -326,7 +339,7 @@ class LevelSync:
         self._save_state(
             user_id,
             {
-                "baseline": {k: {"fp": fingerprint(p), "t": stamps[k]} for k, p in levels.items()},
+                "baseline": {k: {"fp": edit_fingerprint(p), "t": stamps[k]} for k, p in levels.items()},
                 "tombstones": deleted,
             },
         )

@@ -1564,6 +1564,9 @@ class ScreenPercentWatcher:
         return 1.0 if recently_labelled or recently_playing else 5.0
 
     def _level_loop(self) -> None:
+        self._run_guarded(self._level_loop_once, "level reader", unmute=False)
+
+    def _level_loop_once(self) -> None:
         """Reads the Eclipse level label about once a second on its own thread.
 
         It has its own OCR engine and screen grabber so the ~100 ms label scan
@@ -1593,7 +1596,8 @@ class ScreenPercentWatcher:
                         if label:
                             last_label_at = time.monotonic()
                             last_memory_label = label
-                        self._post_level_result(fresh, f"memory: {label or '(not in a level)'}", None, "ok")
+                        # "memory": exact, not OCR, so the app can auto-add it even without an ID.
+                        self._post_level_result(fresh, f"memory: {label or '(not in a level)'}", None, "memory")
                         self._stop.wait(0.5)
                         continue
                     last_memory_label = None
@@ -1623,6 +1627,45 @@ class ScreenPercentWatcher:
             ocr.close()
 
     def _run(self) -> None:
+        """Run the % loop, restarting it after an unexpected error.
+
+        Without this, one exception (a failed config save, an OCR or capture
+        error) would end the thread for good: watching would silently stop and
+        audio could stay muted until GD Quiet was restarted.
+        """
+        self._run_guarded(self._run_loop, "screen watcher", unmute=True)
+
+    def _run_guarded(self, loop: Callable[[], None], name: str, unmute: bool) -> None:
+        while not self._stop.is_set():
+            try:
+                loop()
+            except Exception as exc:
+                try:
+                    from diagnostics import log
+
+                    log().error("The %s hit an error and is restarting: %s", name, exc, exc_info=True)
+                except Exception:
+                    pass
+                if unmute:
+                    self._debouncer.reset()
+                    try:
+                        self._on_reading(
+                            ScreenReading(
+                                percent=None,
+                                raw_text="",
+                                should_mute=False,
+                                is_playing=False,
+                                status_text=f"Screen watcher error, restarting: {exc}",
+                                preview_image=None,
+                            )
+                        )
+                    except Exception:
+                        pass
+                self._stop.wait(1.0)
+            else:
+                return
+
+    def _run_loop(self) -> None:
         ocr = WinRtPercentOcr()
         try:
             with mss.MSS() as sct:

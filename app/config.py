@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import shutil
+import time
 from typing import Any
 
 
@@ -74,10 +76,17 @@ def load_config() -> dict[str, Any]:
     if path.is_file():
         try:
             loaded = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                data.update(loaded)
-        except Exception:
-            pass
+        except Exception as exc:
+            loaded = None
+            problem = str(exc)
+        else:
+            problem = "" if isinstance(loaded, dict) else "not a settings object"
+        if isinstance(loaded, dict):
+            data.update(loaded)
+        else:
+            # The next save would overwrite it with defaults (and lose every
+            # level), so keep a copy the user can recover from first.
+            _back_up_unreadable_config(path, problem)
     # Removed in 4.4.4: the pause-screen level guessing beta was replaced by
     # reading the Eclipse level-name label.
     for legacy_key in _LEGACY_KEYS:
@@ -93,8 +102,33 @@ def load_config() -> dict[str, Any]:
 _LEGACY_KEYS = ("level_detection_beta", "level_name_corrections")
 
 
+def _back_up_unreadable_config(path: Path, problem: str) -> None:
+    backup = path.with_name(f"config.unreadable-{time.strftime('%Y%m%d-%H%M%S')}.json")
+    try:
+        shutil.copy2(path, backup)
+        saved = f"; a copy was saved as {backup.name}"
+    except Exception:
+        saved = ""
+    try:
+        from diagnostics import log
+
+        log().error("config.json couldn't be read (%s), so defaults were loaded%s", problem, saved)
+    except Exception:
+        pass
+
+
 def save_config(cfg: dict[str, Any]) -> None:
     path = config_path()
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
-    tmp.replace(path)
+    text = json.dumps(cfg, indent=2)
+    # Antivirus or backup tools can hold config.json open for a moment, and
+    # Windows then refuses the replace; retry briefly before giving up.
+    for attempt in range(5):
+        try:
+            tmp.write_text(text, encoding="utf-8")
+            tmp.replace(path)
+            return
+        except PermissionError:
+            if attempt == 4:
+                raise
+            time.sleep(0.05 * (attempt + 1))

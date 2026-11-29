@@ -828,8 +828,36 @@ class AppRouteController:
 
     @property
     def has_active_effect(self) -> bool:
+        # Apps waiting to be moved back (they weren't running) don't count: they
+        # can't be fixed until they start, and counting them made GD Quiet
+        # retry a restore forever. retry_pending_unroute() handles them.
         with self._lock:
-            return bool(self._routed) or bool(self._pending_unroute) or self.fallback.has_active_effect
+            return bool(self._routed) or self.fallback.has_active_effect
+
+    @property
+    def has_pending_unroute(self) -> bool:
+        with self._lock:
+            return bool(self._pending_unroute)
+
+    def _move_back(self, policy: _AudioPolicyConfig, exes: set[str]) -> set[str]:
+        """Point every running process of `exes` back at the default output. Returns the exes moved."""
+        moved_back: set[str] = set()
+        for proc in psutil.process_iter(["name", "pid"]):
+            name = (proc.info.get("name") or "").lower()
+            if name in exes and policy.set_app_output(int(proc.info["pid"]), None):
+                moved_back.add(name)
+        return moved_back
+
+    def retry_pending_unroute(self) -> None:
+        """Move back apps left on the recording output that have started since."""
+        with self._lock, com_scope():
+            policy = self._get_policy()
+            if policy is None or not self._pending_unroute:
+                return
+            moved = self._move_back(policy, set(self._pending_unroute))
+            if moved:
+                self._pending_unroute -= moved
+                self._write_marker()
 
     @property
     def routed_apps(self) -> list[str]:
@@ -931,14 +959,8 @@ class AppRouteController:
             policy = self._get_policy()
             exes = self._exes | self._pending_unroute
             if policy is not None and exes:
-                moved_back: set[str] = set()
-                for proc in psutil.process_iter(["name", "pid"]):
-                    name = (proc.info.get("name") or "").lower()
-                    if name in exes:
-                        if policy.set_app_output(int(proc.info["pid"]), None):
-                            moved_back.add(name)
                 # Apps that aren't running (or have no audio yet) stay pending until seen.
-                self._pending_unroute = exes - moved_back
+                self._pending_unroute = exes - self._move_back(policy, exes)
             self._routed.clear()
             self._exes.clear()
             self._restore_target_device()

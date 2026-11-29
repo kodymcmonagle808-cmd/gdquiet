@@ -45,7 +45,18 @@ HTTP_TIMEOUT_S = 15.0
 
 
 class AuthError(RuntimeError):
-    """Raised when a Supabase auth request fails."""
+    """Raised when a Supabase auth request fails. `status` is the HTTP status, if any."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
+    @property
+    def temporary(self) -> bool:
+        """Network trouble, a server error or rate limiting: the session may still be good."""
+        if self.status is not None:
+            return self.status >= 500 or self.status in (408, 429)
+        return "reach Supabase" in str(self)
 
 
 def supabase_settings() -> tuple[str, str]:
@@ -179,9 +190,11 @@ def _post_json(url: str, api_key: str, body: dict[str, Any], bearer: str | None 
             detail = str(err.get("error_description") or err.get("msg") or err.get("message") or err.get("error") or "")
         except Exception:
             pass
-        raise AuthError(detail or f"Supabase returned HTTP {exc.code}") from exc
+        raise AuthError(detail or f"Supabase returned HTTP {exc.code}", status=exc.code) from exc
     except urllib.error.URLError as exc:
         raise AuthError(f"Could not reach Supabase: {exc.reason}") from exc
+    except (TimeoutError, OSError) as exc:  # a timeout while reading the reply
+        raise AuthError(f"Could not reach Supabase: {exc}") from exc
     return json.loads(raw.decode("utf-8")) if raw else {}
 
 
@@ -317,8 +330,9 @@ class DiscordAuth:
             try:
                 fresh = refresh_session(url, key, str(session["refresh_token"]))
             except AuthError as exc:
-                # A rejected refresh token means the session is gone; network trouble does not.
-                if "reach Supabase" not in str(exc):
+                # A rejected refresh token means the session is gone. Network
+                # trouble, a Supabase outage (5xx) or rate limiting (429) does not.
+                if not exc.temporary:
                     self._clear(f"Signed out: {exc}")
                 return None
             with self._lock:
@@ -358,7 +372,8 @@ class DiscordAuth:
                 self._status = "signed_in" if self._session else "signed_out"
                 self._message = "Sign-in cancelled."
 
-    def _finish_attempt(self, attempt: int, session: dict[str, Any] | None, message: str) -> None:
+    def _finish_attempt(self, attempt: int, session: dict[str, Any] | None, message: str) -> bool:
+        """Record the result of a sign-in attempt. False if it was cancelled or replaced."""
         try:
             from diagnostics import log
 
@@ -367,11 +382,12 @@ class DiscordAuth:
             pass
         with self._lock:
             if attempt != self._attempt:
-                return
+                return False
             if session is not None:
                 self._session = session
             self._status = "signed_in" if self._session else "signed_out"
             self._message = message
+        return True
 
     def _sign_in_worker(self, attempt: int, cancel: threading.Event) -> None:
         # A cancelled attempt can hold the port for up to one poll interval; wait for it.
@@ -421,9 +437,11 @@ class DiscordAuth:
         except AuthError as exc:
             self._finish_attempt(attempt, None, f"Sign-in failed: {exc}")
             return
-        self._persist(session)
         name = user_from_session(session)["display_name"]
-        self._finish_attempt(attempt, session, f"Signed in as {name}.")
+        # Save it only if this attempt still counts: a sign-in cancelled while the
+        # browser reply was in flight must not be signed in on the next launch.
+        if self._finish_attempt(attempt, session, f"Signed in as {name}."):
+            self._persist(session)
 
     def sign_out(self) -> None:
         with self._lock:

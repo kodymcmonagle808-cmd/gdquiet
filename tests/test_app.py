@@ -2270,7 +2270,17 @@ class GDQuietTests(unittest.TestCase):
         self.assertEqual(target.EndpointVolume.muted, 0)        # recording output unmuted
         # OBS wasn't running: it stays on the list until it shows up.
         self.assertEqual(_json.loads(marker.read_text())["exes"], ["obs64.exe"])
-        self.assertTrue(ctl.has_active_effect)
+        # ...but it doesn't count as audio still being muted (that made the app retry forever).
+        self.assertFalse(ctl.has_active_effect)
+        self.assertTrue(ctl.has_pending_unroute)
+
+        # Once OBS starts, the idle retry moves it back and clears the marker.
+        obs = SimpleNamespace(info={"name": "obs64.exe", "pid": 44})
+        with patch.object(window_audio.psutil, "process_iter", return_value=[obs]):
+            ctl.retry_pending_unroute()
+        self.assertIn((44, None), policy.calls)
+        self.assertFalse(ctl.has_pending_unroute)
+        self.assertFalse(marker.exists())
 
     def test_audio_controller_route_mode_and_web_settings(self) -> None:
         ctl = window_audio.AudioController()
@@ -2475,6 +2485,143 @@ class GDQuietTests(unittest.TestCase):
                 self.assertIn("4.3.2", st["footer_message"])
             finally:
                 app._cleanup_sync()
+
+
+class RobustnessTests(unittest.TestCase):
+    """Failures that used to leave GD Quiet stuck, muted, or without your levels."""
+
+    def test_watcher_restarts_after_an_error_and_unmutes(self) -> None:
+        readings = []
+        watcher = screen_reader.ScreenPercentWatcher(get_settings=lambda: {}, on_reading=readings.append)
+        runs = []
+
+        def loop() -> None:
+            runs.append(1)
+            if len(runs) == 1:
+                raise RuntimeError("config.json is locked")
+            watcher._stop.set()  # the restarted loop then exits normally
+
+        with patch.object(watcher._stop, "wait"):
+            watcher._run_guarded(loop, "screen watcher", unmute=True)
+        self.assertEqual(len(runs), 2)
+        self.assertEqual(len(readings), 1)
+        self.assertFalse(readings[0].should_mute)
+
+    def test_failed_settings_save_is_logged_not_raised(self) -> None:
+        import web_ui
+
+        with web_app() as (app, _api):
+            with patch.object(web_ui, "save_config", side_effect=PermissionError("in use")):
+                app._save_cfg()
+            self.assertIn("in use", app._footer_message)
+
+    def test_unreadable_config_is_backed_up_before_defaults_load(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            path.write_text('{"level_profiles": {"id:1": ', encoding="utf-8")  # cut off mid-write
+            with patch.object(config, "config_path", return_value=path):
+                loaded = config.load_config()
+            backups = list(Path(tmp).glob("config.unreadable-*.json"))
+            self.assertEqual(loaded["level_profiles"], {})
+            self.assertEqual(len(backups), 1)
+            self.assertEqual(backups[0].read_text(encoding="utf-8"), '{"level_profiles": {"id:1": ')
+
+    def test_reset_keeps_levels_and_stops_routing_to_the_old_output(self) -> None:
+        cfg = dict(
+            config.DEFAULT_CONFIG,
+            mute_at_percent=70.0,
+            level_profiles={"id:1": {"name": "Clubstep", "level_id": "1", "mute_at_percent": 60.0}},
+            recording_output_id="REC",
+            recording_output_renamed={"id": "REC", "name": "Speakers"},
+        )
+        with web_app(cfg) as (app, api):
+            self.assertTrue(app.audio_ctrl.route_mode)
+            st = api.reset_defaults()
+            self.assertEqual(st["cfg"]["mute_at_percent"], 50.0)
+            self.assertIn("id:1", st["cfg"]["level_profiles"])
+            self.assertEqual(st["cfg"]["recording_output_renamed"], {"id": "REC", "name": "Speakers"})
+            self.assertIsNone(st["cfg"]["recording_output_id"])
+            self.assertFalse(app.audio_ctrl.route_mode)
+            # Defaults are copied, not shared.
+            st["cfg"]["selected_apps"].append("x.exe")
+            self.assertEqual(config.DEFAULT_CONFIG["selected_apps"], [])
+
+    def test_game_memory_levels_are_auto_added_like_screen_reading(self) -> None:
+        cfg = dict(
+            config.DEFAULT_CONFIG,
+            level_auto_add=True,
+            level_label_enabled=True,
+            level_profiles={
+                "id:111": {"name": "Clubstep", "level_id": "111", "enabled": False, "mute_at_percent": None},
+            },
+        )
+        with web_app(cfg) as (app, _api):
+            levels = lambda: app._snapshot_cfg()["level_profiles"]  # noqa: E731
+
+            # Name and ID from memory: added by ID.
+            app._on_level_result("Bloodbath (10565740)", "memory: Bloodbath (10565740)", None, "memory")
+            self.assertEqual(levels()["id:10565740"]["name"], "Bloodbath")
+
+            # Name only (ID reading off): still added, even though other levels have IDs.
+            # OCR text without an ID would be ignored here.
+            app._on_level_result("Clubstep 2", "memory: Clubstep 2", None, "memory")
+            self.assertIn("clubstep2", levels())
+            self.assertEqual(app._active_level_key, "clubstep2")  # not fuzzy-matched to "Clubstep"
+
+            # The same name again matches the saved level instead of adding a copy.
+            app._on_level_result("Clubstep", "memory: Clubstep", None, "memory")
+            self.assertEqual(app._active_level_key, "id:111")
+            self.assertEqual(len(levels()), 3)
+
+            # A similar ID is a different level from memory (no "misread ID" guess).
+            app._on_level_result("Clubstep (112)", "memory: Clubstep (112)", None, "memory")
+            self.assertIn("id:112", levels())
+
+    def test_bad_setting_values_are_rejected_without_an_error(self) -> None:
+        with web_app() as (_app, api):
+            st = api.set_setting("mute_at_percent", "abc")
+            self.assertEqual(st["cfg"]["mute_at_percent"], 50.0)
+            st = api.set_setting("not_a_setting", 1)
+            self.assertNotIn("not_a_setting", st["cfg"])
+
+    def _update_info(self, sha256: str) -> "updater.UpdateInfo":
+        return updater.UpdateInfo(
+            current_version="4.9.3", latest_version="5.0.0", tag_name="v5.0.0", update_available=True,
+            download_url="https://github.com/x/GDQuiet-Setup.exe", release_url="https://github.com/x/releases/v5.0.0",
+            asset_name="GDQuiet-Setup.exe", size_bytes=10, sha256=sha256, release_notes="", is_installer=True,
+        )
+
+    def test_update_that_cannot_launch_leaves_the_app_running(self) -> None:
+        import web_ui
+
+        with web_app() as (app, _api):
+            with (
+                patch.object(web_ui, "download_update", return_value=Path("setup.exe")),
+                patch.object(web_ui, "current_executable_path", return_value=Path("GDQuiet.exe")),
+                patch.object(web_ui, "launch_update_swap_and_restart", side_effect=OSError("PowerShell is blocked")),
+            ):
+                app._updating = True
+                app._download_and_install(self._update_info("a" * 64), "Install v5.0.0 update", "Downloading")
+            self.assertFalse(app._closing)  # watching, hotkeys and sync were never stopped
+            self.assertFalse(app._updating)
+            self.assertIn("PowerShell is blocked", app._footer_message)
+
+    def test_update_without_a_checksum_opens_the_release_page_instead(self) -> None:
+        import web_ui
+
+        unverified = self._update_info("")
+        with web_app() as (app, _api):
+            with (
+                patch.object(web_ui, "check_for_update", return_value=unverified),
+                patch.object(web_ui, "download_update") as download,
+                patch("webbrowser.open") as browser,
+            ):
+                app._download_and_install(unverified, "Install v5.0.0 update", "Downloading")
+            download.assert_not_called()
+            browser.assert_called_once_with(unverified.release_url)
+            self.assertFalse(app._closing)
 
 
 if __name__ == "__main__":
