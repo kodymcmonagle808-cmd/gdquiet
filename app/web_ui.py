@@ -66,7 +66,9 @@ from window_audio import (
     MuteTarget,
     list_mute_targets,
     list_open_window_processes,
+    get_output_label,
     list_output_devices,
+    rename_output_device,
     run_route_self_test,
 )
 
@@ -81,10 +83,6 @@ from common import (
 _PRESET_MAP: dict[str, tuple[float, float, float, float]] = {
     label: (rx, ry, rw, rh) for label, rx, ry, rw, rh in PERCENT_PRESETS
 }
-
-BETA_UPDATES_BLOCKED_MESSAGE = (
-    "There are no beta updates that work right now. GD Quiet will keep installing stable updates."
-)
 
 _NUMERIC_BOUNDS: dict[str, tuple[float, float, bool]] = {
     "mute_at_percent": (0.0, 100.0, False),
@@ -245,10 +243,6 @@ class GDQuietWebApp:
         self.cfg_lock = threading.RLock()
         self.cfg = load_config()
         self._beta_notice = ""
-        if self.cfg.get("beta_updates", False):
-            # Beta updates are switched off for everyone until a working beta exists.
-            self.cfg["beta_updates"] = False
-            save_config(self.cfg)
         self._active_level_name = ""
         self._active_level_key = ""
         self._tray_audio_override: bool | None = None
@@ -399,7 +393,9 @@ class GDQuietWebApp:
 
     def _snapshot_cfg(self) -> dict[str, Any]:
         with self.cfg_lock:
-            return dict(self.cfg)
+            snap = dict(self.cfg)
+        snap["_beta_build"] = self._is_beta_build
+        return snap
 
     def _save_cfg(self) -> None:
         with self.cfg_lock:
@@ -724,6 +720,7 @@ class GDQuietWebApp:
             "level_sync": self.level_sync.to_state(),
             "levels": self._levels_state(cfg_copy),
             "beta_updates_notice": self._beta_notice,
+            "memory_reading": self._memory_reading_state(cfg_copy),
             "pending_update": pending_upd,
             "show_update_banner": show_banner,
             "update_btn_text": self._update_btn_text,
@@ -769,13 +766,12 @@ class GDQuietWebApp:
 
     def set_setting(self, key: str, value: Any) -> dict[str, Any]:
         if key == "beta_updates" and value:
-            # No working beta builds are published right now; keep everyone on stable.
-            with self.cfg_lock:
-                self.cfg["beta_updates"] = False
-            self._save_cfg()
-            self._beta_notice = BETA_UPDATES_BLOCKED_MESSAGE
-            self._footer_message = BETA_UPDATES_BLOCKED_MESSAGE
-            return self.get_state()
+            self._beta_notice = (
+                "Beta updates are on. Betas try new features early (like reading the % from game memory) "
+                "and may have bugs. You can downgrade to stable anytime."
+            )
+        elif key == "beta_updates":
+            self._beta_notice = ""
 
         if key in _NUMERIC_BOUNDS:
             min_v, max_v, is_int = _NUMERIC_BOUNDS[key]
@@ -1917,6 +1913,60 @@ class GDQuietWebApp:
             threading.Thread(target=refresh, daemon=True).start()
         return list(self._outputs)
 
+    def name_recording_output(self, device_id: str) -> dict[str, Any]:
+        """Rename the chosen output to "GD Quiet" and use it as the recording output."""
+        device_id = str(device_id or "")
+        if not device_id:
+            self._footer_message = "Choose an output first."
+            return self.get_state()
+        original = get_output_label(device_id)
+        if original is None or not rename_output_device(device_id, "GD Quiet"):
+            self._footer_message = "Couldn't rename that output."
+            return self.get_state()
+        with self.cfg_lock:
+            previous = self.cfg.get("recording_output_renamed")
+            # Keep the very first original name if it's renamed again.
+            if not (isinstance(previous, dict) and previous.get("id") == device_id):
+                self.cfg["recording_output_renamed"] = {"id": device_id, "name": original}
+            self.cfg["recording_output_id"] = device_id
+            self.cfg["keep_audio_in_recordings"] = True
+            self.cfg["keep_audio_in_recordings_chosen"] = True
+        self._save_cfg()
+        self._apply_recording_mode()
+        self._outputs_at = 0.0  # refresh the device list so the new name shows
+        log().info("Renamed output %s (was %r) to 'GD Quiet' and made it the recording output", device_id, original)
+        self._footer_message = "Your GD Quiet output is ready. In OBS, add an Audio Output Capture for it."
+        return self.get_state()
+
+    def restore_recording_output_name(self) -> dict[str, Any]:
+        with self.cfg_lock:
+            renamed = self.cfg.get("recording_output_renamed")
+        if not isinstance(renamed, dict) or not renamed.get("id"):
+            return self.get_state()
+        if rename_output_device(str(renamed["id"]), str(renamed.get("name") or "Speakers")):
+            with self.cfg_lock:
+                self.cfg["recording_output_renamed"] = None
+            self._save_cfg()
+            self._outputs_at = 0.0
+            log().info("Restored output name to %r", renamed.get("name"))
+            self._footer_message = f"Renamed it back to {renamed.get('name')}."
+        else:
+            self._footer_message = "Couldn't rename it back (is it unplugged?)."
+        return self.get_state()
+
+    def _memory_reading_state(self, cfg_copy: dict[str, Any]) -> dict[str, Any]:
+        status = None
+        watcher = getattr(self, "watcher", None)
+        if watcher is not None:
+            try:
+                status = watcher.memory_status
+            except Exception:
+                status = None
+        text = ""
+        if self._is_beta_build and cfg_copy.get("memory_reading_beta", False):
+            text = status[1] if status and status[1] else "Waiting for you to play a level..."
+        return {"available": self._is_beta_build, "status": (status or ("off", ""))[0], "text": text}
+
     def _recording_state(self) -> dict[str, Any]:
         with self.cfg_lock:
             keep = bool(self.cfg.get("keep_audio_in_recordings", True))
@@ -1934,10 +1984,13 @@ class GDQuietWebApp:
                 f"Muted apps move to {names[target]} (muted there). In OBS, add an Audio Output Capture "
                 f"for {names[target]} to record them. Geometry Dash stays in your headphones."
             )
+        with self.cfg_lock:
+            renamed = self.cfg.get("recording_output_renamed")
         return {
             "outputs": [{"id": i, "name": n, "default": d} for i, n, d in outputs],
             "status": status,
             "active": bool(self.audio_ctrl.route_mode and target in names),
+            "renamed": bool(isinstance(renamed, dict) and renamed.get("id")),
         }
 
     def run_recording_test(self) -> dict[str, Any]:
@@ -2364,6 +2417,12 @@ class WebApi:
 
     def run_recording_test(self) -> dict[str, Any]:
         return self._app.run_recording_test()
+
+    def name_recording_output(self, device_id: str) -> dict[str, Any]:
+        return self._app.name_recording_output(device_id)
+
+    def restore_recording_output_name(self) -> dict[str, Any]:
+        return self._app.restore_recording_output_name()
 
     def check_or_install_update(self) -> dict[str, Any]:
         return self._app.check_or_install_update()

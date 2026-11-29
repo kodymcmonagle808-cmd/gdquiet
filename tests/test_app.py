@@ -1314,10 +1314,11 @@ class GDQuietTests(unittest.TestCase):
                 st = api.add_level("   ")
                 self.assertEqual(st["footer_message"], "Type a level name first.")
 
-                # Beta updates can't be switched on.
-                st = api.set_setting("beta_updates", True)
-                self.assertFalse(st["cfg"]["beta_updates"])
-                self.assertIn("no beta updates", st["beta_updates_notice"])
+                # The beta channel is open again.
+                with patch.object(app, "_check_updates_sync"):
+                    st = api.set_setting("beta_updates", True)
+                self.assertTrue(st["cfg"]["beta_updates"])
+                self.assertIn("Beta updates are on", st["beta_updates_notice"])
             finally:
                 app._cleanup_sync()
 
@@ -2278,7 +2279,7 @@ class GDQuietTests(unittest.TestCase):
             api.set_setting("keep_audio_in_recordings", False)
             self.assertFalse(app.audio_ctrl.route_mode)
 
-    def test_web_ui_turns_off_saved_beta_updates_on_start(self) -> None:
+    def test_web_ui_keeps_beta_updates_and_memory_setting_is_beta_only(self) -> None:
         import web_ui
 
         cfg = dict(config.DEFAULT_CONFIG)
@@ -2293,8 +2294,15 @@ class GDQuietTests(unittest.TestCase):
         ):
             app = web_ui.GDQuietWebApp()
             try:
-                self.assertFalse(app.cfg["beta_updates"])
-                self.assertTrue(save.called)
+                self.assertTrue(app.cfg["beta_updates"])   # no longer forced off
+                self.assertFalse(save.called)
+                api = web_ui.WebApi(app)
+                app._is_beta_build = False
+                self.assertFalse(api.get_state()["memory_reading"]["available"])
+                self.assertFalse(app._snapshot_cfg()["_beta_build"])
+                app._is_beta_build = True
+                self.assertTrue(api.get_state()["memory_reading"]["available"])
+                self.assertTrue(app._snapshot_cfg()["_beta_build"])
             finally:
                 app._cleanup_sync()
 

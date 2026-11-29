@@ -44,6 +44,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "level_label_region": None,
     "level_auto_add": True,
     "level_only_mute": False,
+    # Beta builds only: read the % from Geometry Dash's memory (read-only).
+    "memory_reading_beta": False,
     "level_profiles": {},
     "audio_mode": "mute",
     "ducking_volume": 20.0,
@@ -54,6 +56,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # Output device that muted apps are moved to (and OBS records) when
     # "Keep audio in recordings" is on. Geometry Dash always stays put.
     "recording_output_id": None,
+    # Original name of the output GD Quiet renamed to "GD Quiet", to undo it.
+    "recording_output_renamed": None,
     "fade_in_mode": "off",
     "close_to_tray": False,
     "obs_overlay_enabled": False,

@@ -1378,6 +1378,7 @@ class ScreenPercentWatcher:
         self._thread: threading.Thread | None = None
         self._debouncer = PercentStateDebouncer()
         self._level_name_tracker = LevelNameTracker()
+        self._memory: Any = None
         self._level_lock = threading.Lock()
         self._level_pending_candidate: str | None = None
         self._level_pending_raw: str | None = None
@@ -1480,6 +1481,27 @@ class ScreenPercentWatcher:
             self._level_pending_error = None
         return result
 
+    def _memory_reader(self, cfg: dict[str, Any], target_process: str) -> Any:
+        """The beta memory reader when it's switched on (and only in beta builds)."""
+        if not cfg.get("memory_reading_beta", False) or not cfg.get("_beta_build", False):
+            if self._memory is not None:
+                self._memory.close()
+                self._memory = None
+            return None
+        if self._memory is None or self._memory.process_name != (target_process or "").lower():
+            try:
+                from memory_reader import MemoryPercentReader
+
+                self._memory = MemoryPercentReader(target_process)
+            except Exception:
+                self._memory = None
+        return self._memory
+
+    @property
+    def memory_status(self) -> tuple[str, str] | None:
+        memory = self._memory
+        return (memory.status, memory.message) if memory is not None else None
+
     def _level_scan_wait(self, last_label_at: float) -> float:
         """Scan every second while a label or a % has been seen recently; otherwise
         (no Eclipse label set up, or sitting in menus) back off to every 5 seconds."""
@@ -1541,6 +1563,7 @@ class ScreenPercentWatcher:
                 last_good_rect: dict[str, int] | None = None
                 last_good_rect_at = 0.0
                 font_checked_at = 0.0
+                memory_checked_at = 0.0
 
                 while not self._stop.is_set():
                     cfg = self._get_settings()
@@ -1659,13 +1682,31 @@ class ScreenPercentWatcher:
                         self._stop.wait(0.5)
                         continue
 
-                    pct, raw_text, last_x_frac, prefer_luma = self._scan_image(
-                        ocr,
-                        img,
-                        auto_roi=(watch_mode != "custom_region"),
-                        last_x_frac=last_x_frac,
-                        prefer_luma=prefer_luma,
-                    )
+                    # Beta: exact % from game memory when locked on; OCR otherwise
+                    # (and once a second as a cross-check that keeps the lock honest).
+                    memory = self._memory_reader(cfg, target_process)
+                    pct = None
+                    if memory is not None and memory.locked:
+                        pct = memory.read()
+                        if pct is not None:
+                            raw_text = f"memory: {pct:g}%"
+                            if time.monotonic() - memory_checked_at >= 1.0:
+                                memory_checked_at = time.monotonic()
+                                ocr_pct, _t, last_x_frac, prefer_luma = self._scan_image(
+                                    ocr, img, auto_roi=(watch_mode != "custom_region"),
+                                    last_x_frac=last_x_frac, prefer_luma=prefer_luma,
+                                )
+                                memory.feed_screen(ocr_pct)
+                    if pct is None:
+                        pct, raw_text, last_x_frac, prefer_luma = self._scan_image(
+                            ocr,
+                            img,
+                            auto_roi=(watch_mode != "custom_region"),
+                            last_x_frac=last_x_frac,
+                            prefer_luma=prefer_luma,
+                        )
+                        if memory is not None:
+                            memory.feed_screen(pct)
                     scan_ms = (time.perf_counter() - frame_t0) * 1000.0
                     should_mute, is_playing = self._debouncer.update(
                         pct,

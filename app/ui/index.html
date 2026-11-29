@@ -588,6 +588,7 @@
 
               <div class="togrow"><span>Keep audio in recordings<span class="sub-desc">Muted apps go quiet in your headphones but are moved to a second output that OBS can record. Geometry Dash always stays in your headphones.</span></span><button type="button" class="toggle" data-bool-key="keep_audio_in_recordings" aria-label="Keep audio in recordings"></button></div>
               <div class="setrow"><span class="l">Recording output<span class="sub-desc" id="recording-status">An output you don't listen to (it gets muted). In OBS, add an Audio Output Capture for it.</span></span><div class="val"><div class="select-sm"><select class="inp" id="set-recording-output" aria-label="Recording output"><option value="">Choose...</option></select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg></div></div><button type="button" class="apply" id="set-apply-recording-output">Apply</button></div>
+              <div class="setrow"><span class="l">Name it "GD Quiet"<span class="sub-desc">Renames the output above so it shows as GD Quiet in Windows and OBS.</span></span><div class="val"><button type="button" class="btn ghost sm" id="rec-restore-name-btn" hidden>Restore name</button></div><button type="button" class="apply" id="rec-name-btn">Rename</button></div>
               <div class="setrow"><span class="l">Check it works on this PC<span class="sub-desc" id="recording-test-msg">Play something in a muted app (like YouTube), then press Test.</span></span><div class="val"></div><button type="button" class="apply" id="recording-test-btn">Test</button></div>
               <div class="togrow"><span>Restore audio &amp; undeafen at 100%</span><button type="button" class="toggle" data-bool-key="unmute_at_100" aria-label="Restore audio and undeafen at 100%"></button></div>
               <div class="togrow"><span>Show background audio processes</span><button type="button" class="toggle" data-bool-key="show_background_audio" aria-label="Show background audio processes"></button></div>
@@ -633,6 +634,10 @@
               <div class="togrow"><span>Start minimized</span><button type="button" class="toggle" data-bool-key="start_minimized" aria-label="Start minimized"></button></div>
               <div class="togrow"><span>Close to system tray</span><button type="button" class="toggle" data-bool-key="close_to_tray" aria-label="Close to system tray"></button></div>
               <div class="togrow"><span>Automatically check for updates</span><button type="button" class="toggle" data-bool-key="auto_check_updates" aria-label="Automatically check for updates"></button></div>
+              <div class="togrow" id="set-memory-row" hidden>
+                <div><span>Read % from game memory <span class="beta-tag">Beta</span></span><span class="sub-desc" id="memory-status">Reads the exact % straight from Geometry Dash (read-only: it never changes the game). Check with your list's moderators before using it for record submissions.</span></div>
+                <button type="button" class="toggle" data-bool-key="memory_reading_beta" aria-label="Read percent from game memory"></button>
+              </div>
               <div class="togrow">
                 <div><span>Beta updates (opt in)</span><span class="sub-desc">Receive prerelease beta versions when checking for updates.</span></div>
                 <button type="button" class="toggle" data-bool-key="beta_updates" aria-label="Beta updates opt in"></button>

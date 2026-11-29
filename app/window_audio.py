@@ -682,6 +682,56 @@ def list_output_devices() -> list[tuple[str, str, bool]]:
     return out
 
 
+_DEVICE_DESC_KEY = ("{a45c254e-df1c-4efd-8020-67d146a850e0}", 2)  # PKEY_Device_DeviceDesc
+_VT_LPWSTR = 31
+
+
+def _device_desc_key() -> Any:
+    from pycaw.api.mmdeviceapi.depend import PROPERTYKEY
+
+    key = PROPERTYKEY()
+    key.fmtid = comtypes.GUID(_DEVICE_DESC_KEY[0])
+    key.pid = _DEVICE_DESC_KEY[1]
+    return key
+
+
+def get_output_label(device_id: str) -> str | None:
+    """The renamable part of an output's name ("Speakers" in "Speakers (Realtek(R) Audio)")."""
+    with com_scope():
+        dev = _output_device_by_id(device_id)
+        if dev is None:
+            return None
+        try:
+            return str(dev._dev.OpenPropertyStore(0).GetValue(ctypes.byref(_device_desc_key())).GetValue() or "")
+        except Exception:
+            return None
+
+
+def rename_output_device(device_id: str, label: str) -> bool:
+    """Rename an output the way Sound settings does (no admin needed). Windows keeps
+    the hardware name in brackets, e.g. "GD Quiet (Realtek(R) Audio)"."""
+    from pycaw.api.mmdeviceapi.depend import PROPVARIANT
+
+    label = (label or "").strip()[:64]
+    if not label:
+        return False
+    with com_scope():
+        dev = _output_device_by_id(device_id)
+        if dev is None:
+            return False
+        try:
+            store = dev._dev.OpenPropertyStore(2)  # STGM_READWRITE
+            value = PROPVARIANT()
+            value.vt = _VT_LPWSTR
+            text = ctypes.create_unicode_buffer(label)
+            value.union.pwszVal = ctypes.cast(text, ctypes.c_wchar_p)
+            store.SetValue(ctypes.byref(_device_desc_key()), ctypes.byref(value))
+            store.Commit()
+            return True
+        except Exception:
+            return False
+
+
 def _session_peak(session: Any) -> float:
     try:
         from pycaw.pycaw import IAudioMeterInformation

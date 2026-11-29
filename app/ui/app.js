@@ -938,7 +938,11 @@
         recSel.value = wanted;
       }
     }
+    const mem = state.memory_reading || {};
+    $("set-memory-row").hidden = !mem.available;
+    if (mem.available && mem.text) $("memory-status").textContent = mem.text;
     $("recording-status").textContent = rec.status || "";
+    $("rec-restore-name-btn").hidden = !rec.renamed;
     const recTest = state.recording_test;
     const recMsg = $("recording-test-msg");
     recMsg.textContent = recTest ? recTest.message : "Play something in a muted app (like YouTube), then press Test.";
@@ -1430,6 +1434,15 @@
         await mutate((a) => a.set_setting(key, next));
         flashSaved();
       });
+    });
+    $("rec-name-btn").addEventListener("click", async () => {
+      const id = $("set-recording-output").value;
+      await mutate((a) => a.name_recording_output(id));
+      flashSaved();
+    });
+    $("rec-restore-name-btn").addEventListener("click", async () => {
+      await mutate((a) => a.restore_recording_output_name());
+      flashSaved();
     });
     $("set-apply-recording-output").addEventListener("click", async () => {
       await mutate((a) => a.set_setting("recording_output_id", $("set-recording-output").value || null));
