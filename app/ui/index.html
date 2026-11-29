@@ -712,9 +712,12 @@
                   <div><span>Only use each level's %</span><span class="sub-desc">Never uses the overall %. Apps are only muted on levels that are switched on and have a % set, at that level's %.</span></div>
                   <button type="button" class="toggle" data-bool-key="level_only_mute" aria-label="Only use each level's %"></button>
                 </div>
-                <div class="lvl-search">
-                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
-                  <input class="inp" id="lvl-search" type="search" placeholder="Search levels by name or ID" aria-label="Search levels" autocomplete="off" />
+                <div class="lvl-filter">
+                  <div class="lvl-search">
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+                    <input class="inp" id="lvl-search" type="search" placeholder="Search levels by name or ID" aria-label="Search levels" autocomplete="off" />
+                  </div>
+                  <div class="select-sm lvl-sort"><select class="inp" id="lvl-sort" aria-label="Sort levels"><option value="name">Name (A-Z)</option><option value="recent">Recently played</option><option value="best">Best %</option><option value="attempts">Most attempts</option><option value="difficulty">Hardest first</option><option value="threshold">Mute % (lowest first)</option></select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg></div>
                 </div>
                 <div class="lvl-list" id="lvl-list"></div>
                 <div class="lvl-tools"><button type="button" class="btn ghost sm" id="lvl-dedupe-btn" title="Merge levels that are OCR misreads of the same level ID">Clean up duplicates</button></div>

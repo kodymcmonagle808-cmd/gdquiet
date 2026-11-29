@@ -3048,6 +3048,25 @@ class RobustnessTests(unittest.TestCase):
             api.set_setting("recording_output_id", "NEWER")
             self.assertIn("NEWER", app._snapshot_cfg()["recording_output_history"])
 
+    def test_favorite_levels_last_played_and_sort_setting(self) -> None:
+        import level_sync
+
+        cfg = dict(config.DEFAULT_CONFIG, level_label_enabled=True, level_profiles={
+            "id:14": {"name": "Clubstep", "level_id": "14", "enabled": True, "mute_at_percent": 55.0},
+        })
+        with web_app(cfg) as (app, api):
+            st = api.set_level_favorite("id:14", True)
+            row = next(r for r in st["levels"] if r["key"] == "id:14")
+            self.assertTrue(row["favorite"])
+            self.assertFalse(next(r for r in api.set_level_favorite("id:14", False)["levels"])["favorite"])
+            # Playing a level records when, for "Recently played".
+            app._on_level_result(screen_reader.memory_level_label("Clubstep", 14, True, True), "", None, "memory")
+            self.assertGreater(app._snapshot_cfg()["level_profiles"]["id:14"]["last_played"], 0)
+            self.assertEqual(api.set_setting("levels_sort", "recent")["cfg"]["levels_sort"], "recent")
+            self.assertEqual(api.set_setting("levels_sort", "random")["cfg"]["levels_sort"], "recent")
+        # last_played isn't an edit: playing on one PC doesn't override a change from another.
+        self.assertIn("last_played", level_sync.STAT_FIELDS)
+
     def test_game_memory_options(self) -> None:
         mem = screen_reader.memory_level_label
         cfg = dict(config.DEFAULT_CONFIG, level_auto_add=True, level_label_enabled=True,

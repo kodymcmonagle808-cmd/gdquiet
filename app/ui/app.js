@@ -762,21 +762,50 @@
     $("lvl-test-raw").textContent = "Raw OCR: " + (test.raw || "(no text)");
   }
 
+  // Levels tab order. Favorites always come first, then the chosen order, then the name.
+  const DIFFICULTY_ORDER = ["auto", "easy", "normal", "hard", "harder", "insane",
+    "easy_demon", "medium_demon", "hard_demon", "insane_demon", "extreme_demon"];
+  const LEVEL_SORTS = {
+    name: () => 0,
+    recent: (a, b) => (b.last_played || 0) - (a.last_played || 0),
+    best: (a, b) => (b.best || 0) - (a.best || 0),
+    attempts: (a, b) => (b.attempts || 0) - (a.attempts || 0),
+    difficulty: (a, b) => DIFFICULTY_ORDER.indexOf(b.difficulty) - DIFFICULTY_ORDER.indexOf(a.difficulty),
+    threshold: (a, b) => {
+      const av = a.threshold === null || a.threshold === undefined ? Infinity : Number(a.threshold);
+      const bv = b.threshold === null || b.threshold === undefined ? Infinity : Number(b.threshold);
+      return av === bv ? 0 : av < bv ? -1 : 1;
+    },
+  };
+  function sortLevels(levels, how) {
+    const by = LEVEL_SORTS[how] || LEVEL_SORTS.name;
+    return [...levels].sort(
+      (a, b) =>
+        (b.favorite ? 1 : 0) - (a.favorite ? 1 : 0) ||
+        by(a, b) ||
+        a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
+    );
+  }
+
   function renderLevels(allLevels) {
     const list = $("lvl-list");
     const query = ($("lvl-search").value || "").trim().toLowerCase();
-    const levels = query
+    const sortSel = $("lvl-sort");
+    const how = (latestState && latestState.cfg && latestState.cfg.levels_sort) || "name";
+    if (document.activeElement !== sortSel && sortSel.value !== how) sortSel.value = how;
+    const filtered = query
       ? allLevels.filter(
           (l) => l.name.toLowerCase().includes(query) || String(l.level_id || "").includes(query)
         )
       : allLevels;
+    const levels = sortLevels(filtered, sortSel.value || how);
     $("lvl-empty").hidden = allLevels.length > 0;
     $("lvl-nomatch").hidden = !(allLevels.length > 0 && levels.length === 0);
     // Only rebuild when something changed, and never while the user is typing in a row.
     const targets = (latestState && latestState.targets) || [];
     const sig =
       JSON.stringify(levels) +
-      "|" + armedDeleteKey + "|" + armedResetKey + "|" + query + "|" + editingAppsKey + "|" + [...appsDraft].sort().join(",") +
+      "|" + armedDeleteKey + "|" + armedResetKey + "|" + query + "|" + (sortSel.value || how) + "|" + editingAppsKey + "|" + [...appsDraft].sort().join(",") +
       "|" + targets.map((t) => t.process_name).join(",");
     const typing =
       document.activeElement && list.contains(document.activeElement) && document.activeElement.matches("input[data-level-threshold]");
@@ -808,8 +837,9 @@
               }</button></span>`
             : "";
         const face = l.difficulty ? faceImg(l.difficulty, "lvl-face", l.difficulty_name) : "";
-        return `<div class="lvl-row${l.enabled ? "" : " off"}${l.active ? " active" : ""}" data-key="${key}">
-          ${face}<div class="lvl-main">
+        const fav = `<button type="button" class="lvl-fav${l.favorite ? " on" : ""}" data-level-fav aria-pressed="${l.favorite ? "true" : "false"}" title="${l.favorite ? "Remove from favorites" : "Favorite: keep at the top"}" aria-label="${l.favorite ? "Remove" : "Add"} ${escapeHtml(l.name)} ${l.favorite ? "from" : "to"} favorites"><svg viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" fill="none"><path d="M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z"/></svg></button>`;
+        return `<div class="lvl-row${l.enabled ? "" : " off"}${l.active ? " active" : ""}${l.favorite ? " fav" : ""}" data-key="${key}">
+          ${fav}${face}<div class="lvl-main">
             <b title="${escapeHtml(l.name)}">${escapeHtml(l.name)}</b>
             <span>${l.active ? '<em>Playing now</em> · ' : ""}${diffTxt}${idTxt}<button type="button" class="lvl-apps-btn" data-level-apps title="Choose which apps this level mutes">${apps}</button></span>
             ${statsTxt}
@@ -1567,6 +1597,10 @@
     $("lvl-search").addEventListener("input", () => {
       if (latestState) renderLevels(latestState.levels || []);
     });
+    $("lvl-sort").addEventListener("change", async (e) => {
+      if (latestState) renderLevels(latestState.levels || []);
+      await mutate((a) => a.set_setting("levels_sort", e.target.value));
+    });
     const levelList = $("lvl-list");
     levelList.addEventListener("click", async (e) => {
       const picker = e.target.closest(".lvl-apps");
@@ -1600,6 +1634,14 @@
         }
         document.activeElement && document.activeElement.blur();
         if (latestState) renderLevels(latestState.levels || []);
+        return;
+      }
+      if (e.target.closest("[data-level-fav]")) {
+        const btn = e.target.closest("[data-level-fav]");
+        const next = !btn.classList.contains("on");
+        btn.classList.toggle("on", next);
+        await mutate((a) => a.set_level_favorite(key, next));
+        flashSaved();
         return;
       }
       if (e.target.closest("[data-level-toggle]")) {

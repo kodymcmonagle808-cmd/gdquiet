@@ -48,6 +48,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "level_label_region": None,
     "level_auto_add": True,
     "level_only_mute": False,
+    # Levels tab order: name, recent, best, attempts, difficulty or threshold
+    # (favorites are always first).
+    "levels_sort": "name",
     # Difficulty options (need level reading on the Game memory tab).
     # Only mute on demons: levels known not to be demons never mute.
     "level_demons_only": False,

@@ -15,10 +15,9 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "5.3.2"
-PATCH_NOTES = """\n- Fixed apps staying muted after GD Quiet closed, crashed or updated while muting (Windows remembers an app's mute). GD Quiet now remembers which apps it muted and unmutes them the next time it starts, without touching apps you muted yourself
-- Clubstep, Theory of Everything 2 and Deadlocked now all show as Easy Demons
-- Unmute & undeafen all now also unmutes apps on your mute list that an earlier run left muted, and moves back any stuck on the recording output
+APP_VERSION = "5.4.0"
+PATCH_NOTES = """\n- Favorite levels: click the star on a level to keep it at the top of the Levels tab (favorites sync between your PCs)
+- Sort your levels by name, recently played, best %, most attempts, hardest first or mute %, next to the search box
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

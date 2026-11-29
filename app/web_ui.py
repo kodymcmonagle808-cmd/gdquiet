@@ -891,6 +891,8 @@ class GDQuietWebApp:
             return self.get_state()
         if key in ("memory_read_speed", "memory_level_speed") and value not in ("fast", "normal", "saver"):
             return self.get_state()
+        if key == "levels_sort" and value not in ("name", "recent", "best", "attempts", "difficulty", "threshold"):
+            return self.get_state()
         if key == "memory_reading_accepted":
             if value:
                 # Only accept_memory_reading() turns this on (after the warning is read).
@@ -1484,6 +1486,12 @@ class GDQuietWebApp:
         else:
             self._active_level_name = format_level_label(*name_and_id)
         self._active_level_key = key
+        # For "Recently played" sorting on the Levels tab.
+        with self.cfg_lock:
+            saved = dict(self.cfg.get("level_profiles") or {})
+            if isinstance(saved.get(key), dict):
+                saved[key] = {**saved[key], "last_played": int(time.time())}
+                self.cfg["level_profiles"] = saved
         self._save_cfg()
         log().info(
             "Level detected: %s (%s)%s",
@@ -1539,6 +1547,9 @@ class GDQuietWebApp:
                     "stars": profile.get("stars") if isinstance(profile.get("stars"), int) else None,
                     "difficulty": str(profile.get("difficulty") or ""),
                     "difficulty_name": DIFFICULTY_NAMES.get(str(profile.get("difficulty") or ""), ""),
+                    "favorite": bool(profile.get("favorite", False)),
+                    "last_played": int(profile.get("last_played") or 0)
+                    if isinstance(profile.get("last_played"), (int, float)) else 0,
                 }
             )
         rows.sort(key=lambda r: r["name"].casefold())
@@ -1707,6 +1718,23 @@ class GDQuietWebApp:
         self._save_cfg()
         if apps is not None and key == self._active_level_key and self.current_want_mute:
             self._apply_mute_state(True, force_reapply=True)
+        return self.get_state()
+
+    def set_level_favorite(self, key: str, favorite: bool) -> dict[str, Any]:
+        """Star a level: favorites are listed first on the Levels tab (and sync)."""
+        with self.cfg_lock:
+            profiles = dict(self.cfg.get("level_profiles") or {})
+            profile = profiles.get(key)
+            if not isinstance(profile, dict):
+                return self.get_state()
+            updated = dict(profile)
+            if favorite:
+                updated["favorite"] = True
+            else:
+                updated.pop("favorite", None)
+            profiles[key] = updated
+            self.cfg["level_profiles"] = profiles
+        self._save_cfg()
         return self.get_state()
 
     STAT_KEYS = ("best_percent", "attempts", "gd_best", "gd_attempts", "gd_practice_best")
@@ -3448,6 +3476,9 @@ class WebApi:
 
     def reset_level_stats(self, key: str) -> dict[str, Any]:
         return self._app.reset_level_stats(key)
+
+    def set_level_favorite(self, key: str, favorite: bool) -> dict[str, Any]:
+        return self._app.set_level_favorite(key, favorite)
 
     def get_deaths(self, key: str = "") -> dict[str, Any]:
         return self._app.get_deaths(key)
