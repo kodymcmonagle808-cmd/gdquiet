@@ -440,6 +440,13 @@ def _default_output_device() -> Any:
     return AudioUtilities.GetSpeakers()
 
 
+def _is_default_output(device_id: str) -> bool:
+    try:
+        return str(_default_output_device().id) == device_id
+    except Exception:
+        return False
+
+
 def _output_device_by_id(device_id: str) -> Any | None:
     from pycaw.api.mmdeviceapi import IMMDeviceEnumerator
     from pycaw.constants import CLSID_MMDeviceEnumerator
@@ -880,8 +887,13 @@ class AppRouteController:
         selected = {p.lower().strip() for p in selected_processes if p and p.strip()} - EXCLUDED_PROCESSES
         with self._lock, com_scope():
             policy = self._get_policy()
-            if policy is None or not self.target_id or _output_device_by_id(self.target_id) is None:
-                # Can't route: plain per-app muting keeps the headphones quiet.
+            if (
+                policy is None or not self.target_id or _output_device_by_id(self.target_id) is None
+                or _is_default_output(self.target_id)
+            ):
+                # Can't route (or the recording output is what you listen on, where muting
+                # the device would silence Geometry Dash too): mute the apps themselves.
+                self._restore_target_device()
                 self.fallback.apply(selected, True)
                 return
             self._mute_target_device()

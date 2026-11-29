@@ -2207,6 +2207,7 @@ class GDQuietTests(unittest.TestCase):
         patches = [
             patch.object(window_audio.AppRouteController, "_get_policy", lambda self: policy),
             patch.object(window_audio, "_output_device_by_id", lambda _i: target),
+            patch.object(window_audio, "_default_output_device", lambda: SimpleNamespace(id="HEADPHONES")),
             patch.object(window_audio.AudioUtilities, "GetAllSessions", lambda: sessions),
             patch.object(window_audio, "_session_peak", lambda s: peaks[s.Process.pid]),
             patch.object(window_audio.psutil, "process_iter",
@@ -2246,6 +2247,18 @@ class GDQuietTests(unittest.TestCase):
         self.assertEqual(sessions[2].SimpleAudioVolume.muted, 0)
         self.assertFalse(marker.exists())
         self.assertFalse(ctl.has_active_effect)
+
+    def test_route_mode_never_mutes_the_output_you_listen_on(self) -> None:
+        marker, policy, target, sessions, _peaks, _json = self._route_fixture()
+        ctl = window_audio.AppRouteController(marker)
+        ctl.target_id = "HEADPHONES"   # recording output is also the Windows default
+        ctl.apply(["chrome.exe", "geometrydash.exe"])
+        self.assertEqual(policy.calls, [])                    # nothing moved
+        self.assertEqual(target.EndpointVolume.muted, 0)      # device not muted: GD stays audible
+        self.assertEqual(sessions[0].SimpleAudioVolume.muted, 1)   # chrome muted directly
+        self.assertEqual(sessions[1].SimpleAudioVolume.muted, 0)   # GD untouched
+        ctl.restore()
+        self.assertEqual(sessions[0].SimpleAudioVolume.muted, 0)
 
     def test_route_mode_recovers_after_a_crash(self) -> None:
         marker, policy, target, sessions, _peaks, _json = self._route_fixture()

@@ -960,10 +960,12 @@
       }
     }
     $("recording-status").textContent = rec.status || "";
+    $("recording-status").classList.toggle("warn", Boolean(rec.status) && !rec.status.startsWith("Ready"));
     $("rec-restore-name-btn").hidden = !rec.renamed;
     const recTest = state.recording_test;
     const recMsg = $("recording-test-msg");
-    recMsg.textContent = recTest ? recTest.message : "Play something in a muted app (like YouTube), then press Test.";
+    recMsg.textContent = recTest ? recTest.message : "";
+    $("rec-steps").hidden = !cfg.keep_audio_in_recordings;
     recMsg.style.color =
       recTest && recTest.result === "pass" ? "var(--green)" : recTest && recTest.result === "fail" ? "var(--red, #ef4444)" : "";
     $("recording-test-btn").disabled = Boolean(recTest && recTest.result === "running");

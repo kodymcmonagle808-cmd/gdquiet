@@ -457,3 +457,19 @@ h1 .beta-tag{font-size:10px;letter-spacing:.04em}
 .mem-reads.locked{opacity:.45}
 .mem-status{color:var(--accent)}
 .toggle:disabled{cursor:not-allowed}
+
+.setrow .sub-desc{display:block;font-size:11px;color:var(--faint);margin-top:3px;line-height:1.45}
+.setrow .sub-desc b{color:var(--muted);font-weight:600}
+.setrow.recrow{grid-template-columns:minmax(0,1fr) 74px;row-gap:8px;padding:10px 0}
+.setrow.recrow .l{grid-column:1/-1}
+.setrow.recrow .val{justify-content:flex-start;padding-left:26px}
+.setrow.recrow .val .select-sm{max-width:300px}
+.setrow.recrow .l{padding-left:26px;position:relative}
+.setrow.recrow > .apply{width:100%;white-space:nowrap}
+.setrow.recrow .val .apply{white-space:nowrap;padding:0 12px}
+.setrow .sub-desc.rec-live.warn{color:var(--amber)}
+.step-n{position:absolute;left:0;top:0;width:17px;height:17px;border-radius:50%;background:var(--sunken);border:1px solid var(--line2);color:var(--accent);font-size:10px;font-weight:600;display:inline-flex;align-items:center;justify-content:center}
+.opt-tag{margin-left:4px;font-size:10px;color:var(--faint);font-weight:400}
+.setrow .sub-desc.rec-live{color:var(--accent)}
+.setrow .sub-desc.rec-live:empty{display:none}
+#rec-steps .setrow:last-child{border-bottom:0}

@@ -2069,11 +2069,13 @@ class GDQuietWebApp:
             status = "Pick a recording output below. Until then, muted apps are silenced completely."
         elif target not in names:
             status = "Your recording output isn't connected, so muted apps are silenced completely."
-        else:
+        elif any(dev_id == target and default for dev_id, _n, default in outputs):
             status = (
-                f"Muted apps move to {names[target]} (muted there). In OBS, add an Audio Output Capture "
-                f"for {names[target]} to record them. Geometry Dash stays in your headphones."
+                "You're listening on your recording output. Pick a different listening output in step 1. "
+                "Until then, muted apps are silenced completely."
             )
+        else:
+            status = f"Ready: muted apps move to {names[target]}."
         with self.cfg_lock:
             renamed = self.cfg.get("recording_output_renamed")
         return {
