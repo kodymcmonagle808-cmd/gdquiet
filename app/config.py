@@ -44,8 +44,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "level_label_region": None,
     "level_auto_add": True,
     "level_only_mute": False,
-    # Beta builds only: read the % from Geometry Dash's memory (read-only).
-    "memory_reading_beta": False,
+    # Game memory tab (beta). Nothing is read until the warning is accepted.
+    "memory_reading_accepted": False,
+    "memory_read_percent": False,
+    "memory_read_level_id": False,
+    "memory_read_level_name": False,
     "level_profiles": {},
     "audio_mode": "mute",
     "ducking_volume": 20.0,

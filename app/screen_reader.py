@@ -720,6 +720,16 @@ def same_level_label(a: str, b: str) -> bool:
     return level_name_similarity(name_a, name_b) >= LevelNameTracker.SIMILAR
 
 
+def memory_level_label(name: str, level_id: int, use_name: bool, use_id: bool) -> str | None:
+    """The level label GD Quiet uses, built from what memory reading may read."""
+    name = (name or "").strip()
+    if use_id and level_id > 0:
+        return f"{name if use_name and name else f'Level {level_id}'} ({level_id})"
+    if use_name and name:
+        return name
+    return None
+
+
 class LevelNameTracker:
     """Turns noisy per-scan OCR reads into a stable level label.
 
@@ -1379,6 +1389,7 @@ class ScreenPercentWatcher:
         self._debouncer = PercentStateDebouncer()
         self._level_name_tracker = LevelNameTracker()
         self._memory: Any = None
+        self._level_memory: Any = None
         self._level_lock = threading.Lock()
         self._level_pending_candidate: str | None = None
         self._level_pending_raw: str | None = None
@@ -1482,8 +1493,8 @@ class ScreenPercentWatcher:
         return result
 
     def _memory_reader(self, cfg: dict[str, Any], target_process: str) -> Any:
-        """The beta memory reader when it's switched on (and only in beta builds)."""
-        if not cfg.get("memory_reading_beta", False) or not cfg.get("_beta_build", False):
+        """The % memory reader, when the warning was accepted and % reading is on."""
+        if not (cfg.get("memory_reading_accepted", False) and cfg.get("memory_read_percent", False)):
             if self._memory is not None:
                 self._memory.close()
                 self._memory = None
@@ -1501,6 +1512,47 @@ class ScreenPercentWatcher:
     def memory_status(self) -> tuple[str, str] | None:
         memory = self._memory
         return (memory.status, memory.message) if memory is not None else None
+
+    @property
+    def level_memory_status(self) -> tuple[str, str] | None:
+        memory = self._level_memory
+        return (memory.status, memory.message) if memory is not None else None
+
+    def _level_memory_reader(self, cfg: dict[str, Any], target_process: str) -> Any:
+        """The level memory reader, when the warning was accepted and level ID or name reading is on."""
+        wanted = cfg.get("memory_reading_accepted", False) and (
+            cfg.get("memory_read_level_id", False) or cfg.get("memory_read_level_name", False)
+        )
+        if not wanted:
+            if self._level_memory is not None:
+                self._level_memory.close()
+                self._level_memory = None
+            return None
+        if self._level_memory is None or self._level_memory.process_name != (target_process or "").lower():
+            try:
+                from memory_reader import GameLevelReader
+
+                self._level_memory = GameLevelReader(target_process)
+            except Exception:
+                self._level_memory = None
+        return self._level_memory
+
+    def _read_level_from_memory(self, cfg: dict[str, Any], target_process: str) -> tuple[bool, str | None]:
+        """(used, label). used=False means memory can't answer: read the Eclipse label instead.
+        label is "{name} ({id})", the name or ID alone, or None in menus."""
+        reader = self._level_memory_reader(cfg, target_process)
+        if reader is None:
+            return False, None
+        try:
+            info = reader.read()
+        except Exception:
+            return False, None
+        if info is None:
+            return reader.status == "menu", None
+        return True, memory_level_label(
+            info.name, info.level_id,
+            bool(cfg.get("memory_read_level_name", False)), bool(cfg.get("memory_read_level_id", False)),
+        )
 
     def _level_scan_wait(self, last_label_at: float) -> float:
         """Scan every second while a label or a % has been seen recently; otherwise
@@ -1520,15 +1572,33 @@ class ScreenPercentWatcher:
         """
         ocr = WinRtPercentOcr()
         last_label_at = 0.0
+        last_memory_label: str | None = None
         try:
             with mss.MSS() as sct:
                 while not self._stop.is_set():
                     cfg = self._get_settings()
-                    if not cfg.get("level_label_enabled", False) or not ocr.available():
+                    if not cfg.get("level_label_enabled", False):
                         self._level_name_tracker.reset()
+                        last_memory_label = None
+                        self._level_memory_reader({}, "")
                         self._stop.wait(0.5)
                         continue
                     target_process = str(cfg.get("target_process") or "geometrydash.exe")
+                    # Level ID / name from game memory overrule the Eclipse label when on.
+                    used, label = self._read_level_from_memory(cfg, target_process)
+                    if used:
+                        self._level_name_tracker.reset()
+                        fresh = label if label and label != last_memory_label else None
+                        if label:
+                            last_label_at = time.monotonic()
+                            last_memory_label = label
+                        self._post_level_result(fresh, f"memory: {label or '(not in a level)'}", None, "ok")
+                        self._stop.wait(0.5)
+                        continue
+                    last_memory_label = None
+                    if not ocr.available():
+                        self._stop.wait(0.5)
+                        continue
                     try:
                         title, raw, status = self._scan_level_label(
                             sct, ocr, cfg.get("level_label_region"), target_process

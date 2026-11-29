@@ -231,6 +231,18 @@ def _extract_exe_icon_png(exe_path: str) -> str | None:
         user32.DestroyIcon(hicon)
 
 
+MEMORY_READ_KEYS = ("memory_read_percent", "memory_read_level_id", "memory_read_level_name")
+
+
+def _memory_level_on(cfg: dict[str, Any]) -> bool:
+    """Level ID/name come from game memory (overruling the Eclipse label)."""
+    return bool(
+        cfg.get("memory_reading_accepted", False)
+        and cfg.get("level_label_enabled", False)
+        and (cfg.get("memory_read_level_id", False) or cfg.get("memory_read_level_name", False))
+    )
+
+
 class GDQuietWebApp:
     """Backend controller powering the WebView2 HTML/CSS/JS desktop UI."""
 
@@ -394,9 +406,7 @@ class GDQuietWebApp:
 
     def _snapshot_cfg(self) -> dict[str, Any]:
         with self.cfg_lock:
-            snap = dict(self.cfg)
-        snap["_beta_build"] = self._is_beta_build
-        return snap
+            return dict(self.cfg)
 
     def _save_cfg(self) -> None:
         with self.cfg_lock:
@@ -646,6 +656,8 @@ class GDQuietWebApp:
             level_det_status = "Level label reading is off"
         elif self._level_detection_error:
             level_det_status = f"Level label error: {self._level_detection_error[:80]}"
+        elif _memory_level_on(cfg_copy):
+            level_det_status = f"Reading the level from game memory · {profile_count} saved profiles"
         else:
             level_det_status = f"Reading Eclipse level label · {profile_count} saved profiles"
         active_profile = (
@@ -766,10 +778,21 @@ class GDQuietWebApp:
         return self.get_state()
 
     def set_setting(self, key: str, value: Any) -> dict[str, Any]:
+        if key == "memory_reading_accepted":
+            if value:
+                # Only accept_memory_reading() turns this on (after the warning is read).
+                return self.get_state()
+            return self.withdraw_memory_reading()
+        if key in MEMORY_READ_KEYS and value:
+            with self.cfg_lock:
+                accepted = bool(self.cfg.get("memory_reading_accepted", False))
+            if not accepted:
+                self._footer_message = "Read the warning on the Game memory page and accept it first."
+                return self.get_state()
         if key == "beta_updates" and value:
             self._beta_notice = (
-                "Beta updates are on. Betas try new features early (like reading the % from game memory) "
-                "and may have bugs. You can downgrade to stable anytime."
+                "Beta updates are on. Betas try new features early and may have bugs. "
+                "You can downgrade to stable anytime."
             )
         elif key == "beta_updates":
             self._beta_notice = ""
@@ -788,7 +811,16 @@ class GDQuietWebApp:
                 self.cfg["keep_audio_in_recordings_chosen"] = True
             if key == "mute_at_percent":
                 self._sync_active_level_threshold(float(value))
+            turn_on_levels = (
+                key in ("memory_read_level_id", "memory_read_level_name") and bool(value)
+                and not self.cfg.get("level_label_enabled", False)
+            )
+            if turn_on_levels:
+                # Reading the level needs level detection on; memory replaces the Eclipse label.
+                self.cfg["level_label_enabled"] = True
         self._save_cfg()
+        if turn_on_levels:
+            log().info("Setting changed: level_label_enabled = True (for memory level reading)")
 
         if key in ("audio_mode", "keep_audio_in_recordings", "recording_output_id"):
             self._apply_recording_mode()
@@ -1984,17 +2016,46 @@ class GDQuietWebApp:
         return self.get_state()
 
     def _memory_reading_state(self, cfg_copy: dict[str, Any]) -> dict[str, Any]:
-        status = None
         watcher = getattr(self, "watcher", None)
-        if watcher is not None:
+
+        def status_of(prop: str) -> tuple[str, str] | None:
             try:
-                status = watcher.memory_status
+                value = getattr(watcher, prop) if watcher is not None else None
             except Exception:
-                status = None
-        text = ""
-        if self._is_beta_build and cfg_copy.get("memory_reading_beta", False):
-            text = status[1] if status and status[1] else "Waiting for you to play a level..."
-        return {"available": self._is_beta_build, "status": (status or ("off", ""))[0], "text": text}
+                return None
+            ok = isinstance(value, tuple) and len(value) == 2 and all(isinstance(v, str) for v in value)
+            return value if ok else None
+
+        accepted = bool(cfg_copy.get("memory_reading_accepted", False))
+        pct_text = level_text = ""
+        if accepted and cfg_copy.get("memory_read_percent", False):
+            pct = status_of("memory_status")
+            pct_text = pct[1] if pct and pct[1] else "Waiting for you to play a level..."
+        if accepted and _memory_level_on(cfg_copy):
+            lvl = status_of("level_memory_status")
+            level_text = lvl[1] if lvl and lvl[1] else "Waiting for Geometry Dash..."
+        elif accepted and (cfg_copy.get("memory_read_level_id") or cfg_copy.get("memory_read_level_name")):
+            level_text = "Turn on level detection (Settings) to use this."
+        return {"accepted": accepted, "percent_text": pct_text, "level_text": level_text}
+
+    def accept_memory_reading(self) -> dict[str, Any]:
+        """The player read the warning (it may count as a hack; records may be rejected) and accepted it."""
+        with self.cfg_lock:
+            self.cfg["memory_reading_accepted"] = True
+        self._save_cfg()
+        log().info("Memory reading warning accepted")
+        self._footer_message = "Memory reading unlocked. Pick what to read."
+        return self.get_state()
+
+    def withdraw_memory_reading(self) -> dict[str, Any]:
+        with self.cfg_lock:
+            self.cfg["memory_reading_accepted"] = False
+            for key in MEMORY_READ_KEYS:
+                self.cfg[key] = False
+        self._save_cfg()
+        log().info("Memory reading turned off and warning withdrawn")
+        self._footer_message = "Memory reading is off. GD Quiet reads the screen only."
+        return self.get_state()
 
     def _recording_state(self) -> dict[str, Any]:
         with self.cfg_lock:
@@ -2452,6 +2513,12 @@ class WebApi:
 
     def set_listening_output(self, device_id: str) -> dict[str, Any]:
         return self._app.set_listening_output(device_id)
+
+    def accept_memory_reading(self) -> dict[str, Any]:
+        return self._app.accept_memory_reading()
+
+    def withdraw_memory_reading(self) -> dict[str, Any]:
+        return self._app.withdraw_memory_reading()
 
     def restore_recording_output_name(self) -> dict[str, Any]:
         return self._app.restore_recording_output_name()

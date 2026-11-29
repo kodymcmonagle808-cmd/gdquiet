@@ -2311,11 +2311,12 @@ class GDQuietTests(unittest.TestCase):
             rename.assert_called_with("REALTEK", "Speakers")
             self.assertIsNone(app.cfg["recording_output_renamed"])
 
-    def test_web_ui_keeps_beta_updates_and_memory_setting_is_beta_only(self) -> None:
+    def test_web_ui_keeps_beta_updates_and_memory_reading_needs_the_warning_accepted(self) -> None:
         import web_ui
 
         cfg = dict(config.DEFAULT_CONFIG)
         cfg["beta_updates"] = True
+        cfg["level_label_enabled"] = False
         with (
             patch.object(web_ui, "load_config", return_value=cfg),
             patch.object(web_ui, "save_config") as save,
@@ -2329,12 +2330,32 @@ class GDQuietTests(unittest.TestCase):
                 self.assertTrue(app.cfg["beta_updates"])   # no longer forced off
                 self.assertFalse(save.called)
                 api = web_ui.WebApi(app)
+                # Works in stable builds too, but only after the warning is accepted.
                 app._is_beta_build = False
-                self.assertFalse(api.get_state()["memory_reading"]["available"])
-                self.assertFalse(app._snapshot_cfg()["_beta_build"])
-                app._is_beta_build = True
-                self.assertTrue(api.get_state()["memory_reading"]["available"])
-                self.assertTrue(app._snapshot_cfg()["_beta_build"])
+                self.assertFalse(api.get_state()["memory_reading"]["accepted"])
+                st = api.set_setting("memory_read_percent", True)
+                self.assertFalse(app.cfg["memory_read_percent"])
+                self.assertIn("accept", st["footer_message"])
+                api.set_setting("memory_reading_accepted", True)   # can't skip the warning
+                self.assertFalse(app.cfg["memory_reading_accepted"])
+
+                st = api.accept_memory_reading()
+                self.assertTrue(st["memory_reading"]["accepted"])
+                api.set_setting("memory_read_percent", True)
+                self.assertTrue(app.cfg["memory_read_percent"])
+                self.assertEqual(st["memory_reading"]["level_text"], "")
+                # Turning on level reading also turns on level detection.
+                self.assertFalse(app.cfg["level_label_enabled"])
+                st = api.set_setting("memory_read_level_id", True)
+                self.assertTrue(app.cfg["level_label_enabled"])
+                self.assertIn("game memory", st["level_detection_status"])
+                self.assertTrue(web_ui._memory_level_on(app._snapshot_cfg()))
+
+                st = api.withdraw_memory_reading()
+                self.assertFalse(st["memory_reading"]["accepted"])
+                for key in web_ui.MEMORY_READ_KEYS:
+                    self.assertFalse(app.cfg[key])
+                self.assertFalse(web_ui._memory_level_on(app._snapshot_cfg()))
             finally:
                 app._cleanup_sync()
 

@@ -444,3 +444,16 @@ h1 .beta-tag{font-size:10px;letter-spacing:.04em}
 .lvl-main .lvl-stats{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
 
 .lvl-tools{display:flex;justify-content:flex-end;margin-top:8px}
+
+.mem-warn{border-color:rgba(217,164,65,.45)}
+.mem-warn-head{margin:0 0 8px;font-weight:600;color:var(--amber)}
+.mem-warn-list{margin:0 0 12px;padding-left:18px;font-size:12px;line-height:1.5;color:var(--muted)}
+.mem-warn-list li{margin-bottom:6px}
+.mem-warn-list b{color:var(--ink)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.mem-check{display:flex;gap:8px;align-items:flex-start;font-size:12px;line-height:1.4;cursor:pointer}
+.mem-check input{margin-top:2px}
+.mem-actions{margin-top:10px;display:flex;gap:8px}
+.mem-reads.locked{opacity:.45}
+.mem-status{color:var(--accent)}
+.toggle:disabled{cursor:not-allowed}

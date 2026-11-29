@@ -939,8 +939,12 @@
       }
     }
     const mem = state.memory_reading || {};
-    $("set-memory-row").hidden = !mem.available;
-    if (mem.available && mem.text) $("memory-status").textContent = mem.text;
+    $("mem-warn").hidden = Boolean(mem.accepted);
+    $("mem-accepted").hidden = !mem.accepted;
+    $("mem-reads").classList.toggle("locked", !mem.accepted);
+    document.querySelectorAll("#mem-reads button.toggle").forEach((tog) => { tog.disabled = !mem.accepted; });
+    $("mem-pct-status").textContent = mem.percent_text || "";
+    $("mem-level-status").textContent = mem.level_text || "";
     const listenSel = $("set-listening-output");
     if (document.activeElement !== listenSel) {
       const recId = cfg.recording_output_id || "";
@@ -1448,6 +1452,20 @@
         await mutate((a) => a.set_setting(key, next));
         flashSaved();
       });
+    });
+    $("mem-ack").addEventListener("change", () => {
+      $("mem-accept-btn").disabled = !$("mem-ack").checked;
+    });
+    $("mem-accept-btn").addEventListener("click", async () => {
+      if (!$("mem-ack").checked) return;
+      await mutate((a) => a.accept_memory_reading());
+      flashSaved();
+    });
+    $("mem-withdraw-btn").addEventListener("click", async () => {
+      $("mem-ack").checked = false;
+      $("mem-accept-btn").disabled = true;
+      await mutate((a) => a.withdraw_memory_reading());
+      flashSaved();
     });
     $("set-apply-listening-output").addEventListener("click", async () => {
       await mutate((a) => a.set_listening_output($("set-listening-output").value));

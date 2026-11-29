@@ -45,6 +45,11 @@
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><rect x="1.8" y="2.5" width="12.4" height="8.5" rx="1"/><path d="M5.5 13.5h5M8 11v2.5"/></svg>
         <span>Screen capture</span>
       </button>
+      <button type="button" data-page="memory">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><rect x="3.5" y="3.5" width="9" height="9" rx="1"/><path d="M6 1.5v2M10 1.5v2M6 12.5v2M10 12.5v2M1.5 6h2M1.5 10h2M12.5 6h2M12.5 10h2"/></svg>
+        <span>Game memory</span>
+        <span class="beta-tag">Beta</span>
+      </button>
       <button type="button" data-page="levels" id="nav-levels" hidden>
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 14V2.5"/><path d="M3.5 3h8.5l-1.8 2.8L12 8.5H3.5"/></svg>
         <span>Levels</span>
@@ -468,6 +473,57 @@
       </section>
 
       <!-- ==================== LEVELS (beta) ==================== -->
+      <section class="view" id="view-memory">
+        <div class="page-head">
+          <h1>Game memory <span class="beta-tag">Beta</span></h1>
+          <span class="saved"><span class="saved-txt">Saved</span></span>
+        </div>
+
+        <div class="cols-cap">
+          <div class="stack">
+            <div class="panel-group">
+              <div class="panel-title">Read this first</div>
+              <div class="panel pad mem-warn" id="mem-warn">
+                <p class="mem-warn-head">Reading game memory may count as hacking.</p>
+                <ul class="mem-warn-list">
+                  <li>GD Quiet looks inside Geometry Dash while it runs to read the %, level ID and level name. It only reads: it never changes the game, your progress, or how the level plays.</li>
+                  <li>Many lists and moderators (for example Pemonlist or the Demonlist) treat any tool that reads game memory as a hack. <b>Records made with this on may not be approved.</b> Ask your list's moderators before submitting one.</li>
+                  <li>This is a beta. It can stop working after a Geometry Dash update. When it can't read something, GD Quiet goes back to reading the screen.</li>
+                </ul>
+                <label class="mem-check"><input type="checkbox" id="mem-ack" /> I've read this and understand my records may be rejected.</label>
+                <div class="mem-actions">
+                  <button type="button" class="btn primary sm" id="mem-accept-btn" disabled>Unlock memory reading</button>
+                </div>
+              </div>
+              <div class="panel pad mem-accepted" id="mem-accepted" hidden>
+                <p class="cap-note">You accepted the warning: memory reading may count as hacking, and records made with it on may not be approved.</p>
+                <div class="mem-actions"><button type="button" class="btn ghost sm" id="mem-withdraw-btn">Turn off and lock again</button></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="stack">
+            <div class="panel-group">
+              <div class="panel-title">What to read</div>
+              <div class="panel pad-rows mem-reads" id="mem-reads">
+                <div class="togrow">
+                  <div><span>Percentage</span><span class="sub-desc">The exact % while you play. Overrules reading the % from the screen once it locks on (takes a few seconds of playing).</span><span class="sub-desc mem-status" id="mem-pct-status"></span></div>
+                  <button type="button" class="toggle" data-bool-key="memory_read_percent" aria-label="Read percentage from game memory"></button>
+                </div>
+                <div class="togrow">
+                  <div><span>Level ID</span><span class="sub-desc">Overrules the ID in the Eclipse level label. Levels are matched by ID.</span></div>
+                  <button type="button" class="toggle" data-bool-key="memory_read_level_id" aria-label="Read level ID from game memory"></button>
+                </div>
+                <div class="togrow">
+                  <div><span>Level name</span><span class="sub-desc">Overrules the name in the Eclipse level label. You don't need the Eclipse label for either.</span><span class="sub-desc mem-status" id="mem-level-status"></span></div>
+                  <button type="button" class="toggle" data-bool-key="memory_read_level_name" aria-label="Read level name from game memory"></button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section class="view" id="view-levels">
         <div class="page-head">
           <h1>Levels</h1>
@@ -635,10 +691,6 @@
               <div class="togrow"><span>Start minimized</span><button type="button" class="toggle" data-bool-key="start_minimized" aria-label="Start minimized"></button></div>
               <div class="togrow"><span>Close to system tray</span><button type="button" class="toggle" data-bool-key="close_to_tray" aria-label="Close to system tray"></button></div>
               <div class="togrow"><span>Automatically check for updates</span><button type="button" class="toggle" data-bool-key="auto_check_updates" aria-label="Automatically check for updates"></button></div>
-              <div class="togrow" id="set-memory-row" hidden>
-                <div><span>Read % from game memory <span class="beta-tag">Beta</span></span><span class="sub-desc" id="memory-status">Reads the exact % straight from Geometry Dash (read-only: it never changes the game). Check with your list's moderators before using it for record submissions.</span></div>
-                <button type="button" class="toggle" data-bool-key="memory_reading_beta" aria-label="Read percent from game memory"></button>
-              </div>
               <div class="togrow">
                 <div><span>Beta updates (opt in)</span><span class="sub-desc">Receive prerelease beta versions when checking for updates.</span></div>
                 <button type="button" class="toggle" data-bool-key="beta_updates" aria-label="Beta updates opt in"></button>

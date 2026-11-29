@@ -22,7 +22,8 @@ PATCH_NOTES = """\
 - New: Settings > Listening output picks where you hear Geometry Dash and un-muted apps (your mixer, headphones...)
 - New: one-click "Rename" makes your recording output show up as "GD Quiet" in Windows and OBS (Restore name undoes it)
 - New: the % is read by matching Geometry Dash's own font, and learns custom fonts from your screen. More accurate and about 5x faster than OCR alone
-- Beta updates are available again. Beta builds can read the exact % straight from Geometry Dash's memory (read-only; ask your list's moderators before using it for records)
+- New Game memory tab (beta): read the exact %, level ID and level name from Geometry Dash, overruling screen reading and the Eclipse label. Read-only, but lists may treat it as a hack and records made with it on may not be approved, so you have to accept a warning first
+- Beta updates are available again
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
