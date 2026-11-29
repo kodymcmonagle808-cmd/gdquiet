@@ -1906,6 +1906,9 @@
         flashSaved();
       });
     });
+    $("release-stuck-btn").addEventListener("click", async () => {
+      await mutate((a) => a.release_stuck_apps());
+    });
     $("mem-rescan-btn").addEventListener("click", async () => {
       await mutate((a) => a.rescan_memory());
     });

@@ -94,6 +94,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "recording_output_id": None,
     # Original name of the output GD Quiet renamed to "GD Quiet", to undo it.
     "recording_output_renamed": None,
+    # Every recording output used before, and every app GD Quiet moved to one,
+    # so apps left behind (after a crash, say) can still be moved back.
+    "recording_output_history": [],
+    "routed_apps_history": [],
     "fade_in_mode": "off",
     "close_to_tray": False,
     # Start GD Quiet (minimized) when you sign in to Windows.

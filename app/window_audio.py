@@ -609,6 +609,7 @@ _E_RENDER, _E_CONSOLE, _E_MULTIMEDIA = 0, 0, 1
 _RENDER_INTERFACE = "{e6327cad-dcec-4949-ae8a-991e976a79d2}"
 _POLICY_FACTORY_IIDS = ("{ab3d4648-e242-459f-b02f-541c70306324}", "{2a59116d-6c4f-45e0-a74f-707e3fef9258}")
 _SET_PERSISTED_SLOT = 25  # IInspectable (6) + 19 unused methods, then SetPersistedDefaultAudioEndpoint
+_GET_PERSISTED_SLOT = 26  # GetPersistedDefaultAudioEndpoint
 
 
 class _AudioPolicyConfig:
@@ -663,6 +664,32 @@ class _AudioPolicyConfig:
                 if handle.value:
                     self._combase.WindowsDeleteString(handle)
         return ok
+
+    def get_app_output(self, pid: int) -> str | None:
+        """The output Windows has `pid`'s app set to ("" = the default device), or
+        None if Windows has nothing for it (apps that never played sound)."""
+        if self._factory is None:
+            return None
+        vtbl = ctypes.cast(self._factory, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        proto = ctypes.WINFUNCTYPE(
+            ctypes.c_long, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p)
+        )
+        fn = proto(vtbl[_GET_PERSISTED_SLOT])
+        self._combase.WindowsGetStringRawBuffer.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+        self._combase.WindowsGetStringRawBuffer.restype = ctypes.c_wchar_p
+        found: str | None = None
+        for role in (_E_CONSOLE, _E_MULTIMEDIA):
+            handle = ctypes.c_void_p()
+            if fn(self._factory, int(pid), _E_RENDER, role, ctypes.byref(handle)) != 0:
+                continue
+            text = ""
+            if handle.value:
+                text = self._combase.WindowsGetStringRawBuffer(handle, None) or ""
+                self._combase.WindowsDeleteString(handle)
+            if text:
+                return text
+            found = ""
+        return found
 
 
 def list_output_devices() -> list[tuple[str, str, bool]]:
@@ -847,6 +874,42 @@ class AppRouteController:
             if name in exes and policy.set_app_output(int(proc.info["pid"]), None):
                 moved_back.add(name)
         return moved_back
+
+    def release_stuck_apps(self, targets: Iterable[str], only_exes: Iterable[str] | None = None) -> list[str]:
+        """Move apps that Windows still has set to a recording output back to the default.
+
+        An app can be left there if GD Quiet was closed, crashed or updated while
+        it was muting, or the recording output changed meanwhile: it then stays
+        silent for the player (while e.g. Discord screen share still hears it).
+        `only_exes` limits it to those apps (None = every running app). Does
+        nothing while GD Quiet is muting. Returns the apps moved back.
+        """
+        wanted = {t.lower() for t in targets if t}
+        allowed = {e.lower() for e in only_exes} if only_exes is not None else None
+        if not wanted:
+            return []
+        moved: set[str] = set()
+        with self._lock, com_scope():
+            if self._routed:
+                return []
+            policy = self._get_policy()
+            if policy is None:
+                return []
+            for proc in psutil.process_iter(["name", "pid"]):
+                name = (proc.info.get("name") or "").lower()
+                if not name or (allowed is not None and name not in allowed):
+                    continue
+                try:
+                    current = (policy.get_app_output(int(proc.info["pid"])) or "").lower()
+                except Exception:
+                    continue
+                if current and any(t in current for t in wanted):
+                    if policy.set_app_output(int(proc.info["pid"]), None):
+                        moved.add(name)
+            if moved:
+                self._pending_unroute -= moved
+                self._write_marker()
+        return sorted(moved)
 
     def retry_pending_unroute(self) -> None:
         """Move back apps left on the recording output that have started since."""

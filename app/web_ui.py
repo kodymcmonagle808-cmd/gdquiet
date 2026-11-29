@@ -291,6 +291,8 @@ class GDQuietWebApp:
 
     # How often an idle audio worker retries moving apps back from the recording output.
     PENDING_UNROUTE_RETRY_S = 5.0
+    # How often it checks for apps Windows still has on a recording output.
+    STUCK_CHECK_S = 30.0
 
     def __init__(self) -> None:
         self.window: webview.Window | None = None
@@ -332,6 +334,7 @@ class GDQuietWebApp:
             toggle_cooldown_s=float(self.cfg.get("discord_cooldown_ms", 180)) / 1000.0
         )
         self.apply_lock = threading.Lock()
+        self._stuck_checked_at = 0.0   # 0: checked on the first idle tick after starting
         self._apply_cond = threading.Condition()
         self._pending_mute: bool | None = None
         self._pending_fade_volume: float | None = None
@@ -909,6 +912,8 @@ class GDQuietWebApp:
             self.cfg[key] = value
             if key == "keep_audio_in_recordings":
                 self.cfg["keep_audio_in_recordings_chosen"] = True
+            if key == "recording_output_id" and value:
+                self._remember_recording_output(str(value))
             if key == "mute_at_percent":
                 self._sync_active_level_threshold(float(value))
             turn_on_levels = (
@@ -2404,6 +2409,9 @@ class GDQuietWebApp:
                             route.retry_pending_unroute()
                 except Exception:
                     pass
+                if time.monotonic() - self._stuck_checked_at >= self.STUCK_CHECK_S:
+                    self._stuck_checked_at = time.monotonic()
+                    self._release_stuck_apps(everything=False)
                 continue
             with self._apply_cond:
                 want_mute = self._pending_mute
@@ -2435,6 +2443,8 @@ class GDQuietWebApp:
                     self.audio_ctrl.restore()
                 if not force_reapply:
                     self.discord_ctrl.set_deafened(want_mute, hk, auto_deaf)
+            if want_mute and getattr(self.audio_ctrl, "route_mode", False):
+                self._remember_routed_apps(self.audio_ctrl.route.routed_apps)
 
             if want_mute or fade_volume is not None or not self.audio_ctrl.has_active_effect:
                 restore_retries = 0
@@ -2530,6 +2540,78 @@ class GDQuietWebApp:
             self._apply_mute_state(True, force_reapply=True)
         return self.get_state()
 
+    def _remember_recording_output(self, device_id: str) -> None:
+        """Keep every recording output ever used (cfg_lock held), so apps left on an
+        old one can still be found and moved back."""
+        history = [str(d) for d in (self.cfg.get("recording_output_history") or []) if d]
+        if device_id and device_id not in history:
+            self.cfg["recording_output_history"] = (history + [device_id])[-10:]
+
+    def _remember_routed_apps(self, apps: Any) -> None:
+        """Remember apps moved to a recording output (rarely changes, so saving is cheap)."""
+        try:
+            names = {str(a).lower() for a in apps if a}
+        except TypeError:
+            return
+        with self.cfg_lock:
+            history = [str(a).lower() for a in (self.cfg.get("routed_apps_history") or [])]
+            new = sorted(names - set(history))
+            if not new:
+                return
+            self.cfg["routed_apps_history"] = (history + new)[-50:]
+        self._save_cfg()
+
+    def _recording_targets(self) -> set[str]:
+        with self.cfg_lock:
+            targets = {str(d) for d in (self.cfg.get("recording_output_history") or []) if d}
+            current = self.cfg.get("recording_output_id")
+            renamed = self.cfg.get("recording_output_renamed")
+        if current:
+            targets.add(str(current))
+        if isinstance(renamed, dict) and renamed.get("id"):
+            targets.add(str(renamed["id"]))
+        return targets
+
+    def _release_stuck_apps(self, everything: bool) -> list[str]:
+        """Move apps stuck on a recording output back to the normal output.
+
+        Automatic checks only look at the apps on the mute list and apps GD Quiet
+        has moved before; the button (`everything`) checks every running app.
+        """
+        targets = self._recording_targets()
+        if not targets or self.current_want_mute or self._current_fade_volume is not None:
+            return []
+        with self.cfg_lock:
+            apps = {str(a).lower() for a in (self.cfg.get("selected_apps") or [])}
+            apps |= {str(a).lower() for a in (self.cfg.get("routed_apps_history") or [])}
+        if not everything and not apps:
+            return []
+        if not self.apply_lock.acquire(timeout=2.0):
+            return []
+        try:
+            moved = self.audio_ctrl.route.release_stuck_apps(targets, None if everything else apps)
+        except Exception as exc:
+            log().warning("Couldn't check for apps stuck on the recording output: %s", exc)
+            moved = []
+        finally:
+            self.apply_lock.release()
+        if moved:
+            log().info("Moved apps stuck on the recording output back: %s", ", ".join(moved))
+            self._footer_message = (
+                f"Moved {', '.join(moved)} back to your normal output (they were stuck on the recording output)."
+            )
+        return moved
+
+    def release_stuck_apps(self) -> dict[str, Any]:
+        """The "Move stuck apps back" button."""
+        moved = self._release_stuck_apps(everything=True)
+        if not moved:
+            self._footer_message = (
+                "Unmute first, then try again." if self.current_want_mute
+                else "No apps were stuck on the recording output."
+            )
+        return self.get_state()
+
     def name_recording_output(self, device_id: str) -> dict[str, Any]:
         """Rename the chosen output to "GD Quiet" and use it as the recording output."""
         device_id = str(device_id or "")
@@ -2546,6 +2628,7 @@ class GDQuietWebApp:
             if not (isinstance(previous, dict) and previous.get("id") == device_id):
                 self.cfg["recording_output_renamed"] = {"id": device_id, "name": original}
             self.cfg["recording_output_id"] = device_id
+            self._remember_recording_output(device_id)
             self.cfg["keep_audio_in_recordings"] = True
             self.cfg["keep_audio_in_recordings_chosen"] = True
         self._save_cfg()
@@ -3347,6 +3430,9 @@ class WebApi:
 
     def rescan_memory(self) -> dict[str, Any]:
         return self._app.rescan_memory()
+
+    def release_stuck_apps(self) -> dict[str, Any]:
+        return self._app.release_stuck_apps()
 
     def get_memory_report(self) -> str:
         return self._app.get_memory_report()

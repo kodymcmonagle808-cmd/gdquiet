@@ -15,10 +15,9 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "5.3.0"
-PATCH_NOTES = """\n- More Game memory options: % read speed and level check speed (Fast, Normal or Battery saver), auto-adding your own and editor levels, tracking FPS and lag, and showing level info on the OBS overlay
-- New Search again button finds everything in Geometry Dash's memory from scratch (useful after a game update), and Copy memory report copies what it found for bug reports
-- New "How memory reading works" section on the Game memory tab explains what GD Quiet reads and how, in plain words
+APP_VERSION = "5.3.1"
+PATCH_NOTES = """\n- Fixed music and other apps staying silent all the time (while a Discord screen share still heard them): Windows could keep them on your recording output if GD Quiet closed, crashed or updated while muting. GD Quiet now checks for this every 30 seconds and moves them back
+- New Move stuck apps back button under Audio in recordings fixes it right away
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

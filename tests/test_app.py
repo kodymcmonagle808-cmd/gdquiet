@@ -2260,6 +2260,25 @@ class GDQuietTests(unittest.TestCase):
         ctl.restore()
         self.assertEqual(sessions[0].SimpleAudioVolume.muted, 0)
 
+    def test_apps_stuck_on_the_recording_output_are_moved_back(self) -> None:
+        marker, policy, _target, _sessions, _peaks, _json = self._route_fixture()
+        # Windows still has Spotify (and an unrelated app the user set themselves) on other outputs.
+        assigned = {
+            11: "",                                                   # chrome: default
+            33: r"\\?\SWD#MMDEVAPI#REC#{e6327cad-dcec-4949-ae8a-991e976a79d2}",   # spotify: stuck
+        }
+        policy.get_app_output = lambda pid: assigned.get(pid)
+        procs = [SimpleNamespace(info={"name": n, "pid": p}) for n, p in
+                 (("chrome.exe", 11), ("spotify.exe", 33), ("vlc.exe", 44))]
+        assigned[44] = r"\\?\SWD#MMDEVAPI#OTHER#{e6327cad}"          # vlc: the user's own choice
+        ctl = window_audio.AppRouteController(marker)
+        with patch.object(window_audio.psutil, "process_iter", return_value=procs):
+            self.assertEqual(ctl.release_stuck_apps({"REC"}, only_exes={"chrome.exe"}), [])   # not on the list
+            self.assertEqual(ctl.release_stuck_apps({"REC"}), ["spotify.exe"])
+        self.assertIn((33, None), policy.calls)
+        self.assertNotIn((44, None), policy.calls)                    # left alone
+        self.assertEqual(ctl.release_stuck_apps(set()), [])
+
     def test_route_mode_recovers_after_a_crash(self) -> None:
         marker, policy, target, sessions, _peaks, _json = self._route_fixture()
         target.EndpointVolume.muted = 1
@@ -2959,6 +2978,25 @@ class RobustnessTests(unittest.TestCase):
                     patch.object(web_ui.autostart, "set_autostart", return_value=True) as set_auto:
                 api.set_setting("start_with_windows", True)
             set_auto.assert_called_once_with(True, Path("C:/GD Quiet/GDQuiet.exe"))
+
+    def test_stuck_apps_check_uses_every_recording_output_and_the_mute_list(self) -> None:
+        cfg = dict(config.DEFAULT_CONFIG, selected_apps=["spotify.exe"], recording_output_id="NEW",
+                   recording_output_history=["OLD"], routed_apps_history=["chrome.exe"])
+        with web_app(cfg) as (app, api):
+            with patch.object(app.audio_ctrl.route, "release_stuck_apps", return_value=["spotify.exe"]) as rel:
+                self.assertEqual(app._release_stuck_apps(everything=False), ["spotify.exe"])
+                targets, only = rel.call_args[0]
+                self.assertEqual(targets, {"OLD", "NEW"})
+                self.assertEqual(only, {"spotify.exe", "chrome.exe"})
+                st = api.release_stuck_apps()                     # the button checks every app
+                self.assertIsNone(rel.call_args[0][1])
+                self.assertIn("Moved spotify.exe back", st["footer_message"])
+                app.current_want_mute = True                      # never while muting
+                self.assertEqual(app._release_stuck_apps(everything=True), [])
+            app._remember_routed_apps(["Discord.exe"])
+            self.assertIn("discord.exe", app._snapshot_cfg()["routed_apps_history"])
+            api.set_setting("recording_output_id", "NEWER")
+            self.assertIn("NEWER", app._snapshot_cfg()["recording_output_history"])
 
     def test_game_memory_options(self) -> None:
         mem = screen_reader.memory_level_label
