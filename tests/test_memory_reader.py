@@ -174,7 +174,6 @@ class DifficultyTests(unittest.TestCase):
         self.assertEqual(d(10565740, 10, True, 6, False), "extreme_demon")
         self.assertEqual(d(1, 10, True, 3, False), "easy_demon")
         self.assertEqual(d(1, 10, True, 0, False), "hard_demon")        # GD's default demon face
-        self.assertEqual(d(14, 14, True, 4, False), "medium_demon")     # Clubstep, as GD stores it
         self.assertEqual(d(999, 1, False, 0, True), "auto")
         self.assertEqual(d(999, 2, False, 0, False), "easy")
         self.assertEqual(d(999, 3, False, 0, False), "normal")
@@ -202,7 +201,7 @@ class DifficultyTests(unittest.TestCase):
             reader = mr.GameLevelReader()
         reader._name_off = 0x158
         info = reader._with_difficulty(mr.LevelInfo("Clubstep", 14), bytes(raw))
-        self.assertEqual(info, mr.LevelInfo("Clubstep", 14, stars=14, difficulty="medium_demon"))
+        self.assertEqual(info, mr.LevelInfo("Clubstep", 14, stars=14, difficulty="easy_demon"))
         # Not found: the level is still read, just without a difficulty.
         reader._meta_off = None
         self.assertEqual(reader._with_difficulty(mr.LevelInfo("X", 1), bytes(0x600)), mr.LevelInfo("X", 1))
@@ -210,7 +209,13 @@ class DifficultyTests(unittest.TestCase):
     def test_difficulty_follows_how_geometry_dash_picks_the_face(self) -> None:
         d = mr.level_difficulty
         # GD's own levels: the face is stored directly; 6 is the plain Demon (Hard Demon) face.
-        self.assertEqual(d(14, 14, True, 4, False, gd_difficulty=6), "hard_demon")       # Clubstep
+        # GD's own demons share one face in the game, so they use their usual tier.
+        self.assertEqual(d(14, 14, True, 4, False, gd_difficulty=6), "easy_demon")       # Clubstep
+        self.assertEqual(d(18, 14, True, 0, False, gd_difficulty=6), "medium_demon")     # Theory of Everything 2
+        self.assertEqual(d(20, 15, True, 0, False, gd_difficulty=6), "hard_demon")       # Deadlocked
+        self.assertEqual(d(20, 15, True, 0, False), "hard_demon")                        # older versions too
+        self.assertEqual(d(14, 14, True, 4, False), "easy_demon")
+        self.assertEqual(d(21, 12, False, 0, False, gd_difficulty=5), "insane")          # Fingerdash: unchanged
         self.assertEqual(d(4, 4, False, 0, False, gd_difficulty=2), "normal")            # Dry Out
         # Online levels: demons by tier, others by their average rating.
         self.assertEqual(d(10565740, 10, True, 6, False, 0, 10, 50), "extreme_demon")
@@ -251,7 +256,7 @@ class DifficultyTests(unittest.TestCase):
         info = reader._with_details(mr.LevelInfo("Clubstep", 14), bytes(raw))
         self.assertEqual(
             info,
-            mr.LevelInfo("Clubstep", 14, stars=14, difficulty="hard_demon", attempts=740, best=62, practice_best=100),
+            mr.LevelInfo("Clubstep", 14, stars=14, difficulty="easy_demon", attempts=740, best=62, practice_best=100),
         )
 
     def test_memory_label_carries_stars_and_difficulty(self) -> None:

@@ -264,6 +264,10 @@ _MAIN_LEVELS = {
 }
 
 
+# GD's own demons all show the same plain Demon face in the game, so that face
+# says nothing about how hard they are. Use their usual community tier instead.
+_MAIN_DEMONS = {14: "easy_demon", 18: "medium_demon", 20: "hard_demon"}  # Clubstep, ToE 2, Deadlocked
+
 # GD's difficulty faces 1-5 (its GJDifficulty value, and ratingsSum / ratings).
 _FACES = {1: "easy", 2: "normal", 3: "hard", 4: "harder", 5: "insane"}
 
@@ -278,11 +282,14 @@ def level_difficulty(
       average rating (ratingsSum / ratings, 0 = no rating yet).
     - GD's own levels (main levels, The Tower) have no ratings; their face is
       stored directly (`gd_difficulty`), where 6 is the plain Demon face that
-      GD shows for them, the Hard Demon face.
+      GD shows for them, the Hard Demon face. Its three demons (Clubstep,
+      Theory of Everything 2, Deadlocked) use their usual tier instead.
     Without those fields (older versions), stars and a list of main levels are used.
     """
     if auto:
         return "auto"
+    if ratings <= 0 and level_id in _MAIN_DEMONS and (demon or gd_difficulty == 6):
+        return _MAIN_DEMONS[level_id]
     if ratings > 0:
         if demon:
             return _DEMON_TIERS.get(demon_tier, "hard_demon")

@@ -15,15 +15,9 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "5.0.0"
-PATCH_NOTES = """\
-- Levels now show their difficulty face, the same one Geometry Dash shows, next to their stars. The faces come from your own Geometry Dash, so they appear once GD Quiet has seen the game running
-- Difficulty is now worked out the way Geometry Dash does it. Main levels like Clubstep show the Demon face they have in the game, and online levels use their real rating
-- Best % and attempts come straight from Geometry Dash when game memory reads the level: your real normal-mode best, practice best and total attempts (including everything before you installed GD Quiet)
-- Without game memory, a run from a start position or a practice checkpoint no longer counts as your best, and deaths in the first 1% now count as attempts
-- New Game memory options: stars and difficulty, best % and attempts from the game, unmute the moment you leave a level, and whether to read the screen when memory can't be read
-- New "Live from game memory" panel on the Game memory tab shows what GD Quiet is reading right now
-- The update banner only lists earlier versions' notes when you skipped some updates
+APP_VERSION = "5.0.1"
+PATCH_NOTES = """\n- Geometry Dash's own demons now show their usual difficulty: Clubstep is an Easy Demon, Theory of Everything 2 a Medium Demon and Deadlocked a Hard Demon (the game shows the same face for all three)
+- The Game memory tab is laid out in two even columns, with the live readout at the top right
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

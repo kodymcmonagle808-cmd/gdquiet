@@ -476,7 +476,9 @@ h1 .beta-tag{font-size:10px;letter-spacing:.04em}
 .mem-reads.locked{opacity:.45}
 .mem-status{color:var(--accent)}
 .mem-status:empty{display:none}
-.mem-version .select-sm{width:200px;flex:none}
+.mem-version{padding:10px 0 12px;border-bottom:1px solid var(--line);font-size:12.5px;color:var(--ink);line-height:1.35}
+.mem-version .sub-desc{display:block;font-size:11px;color:var(--faint);margin-top:2px}
+.mem-version .select-sm{width:100%;max-width:260px;margin-top:8px}
 .toggle:disabled{cursor:not-allowed}
 
 .setrow .sub-desc{display:block;font-size:11px;color:var(--faint);margin-top:3px;line-height:1.45}
