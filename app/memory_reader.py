@@ -8,6 +8,14 @@ after GD updates. GD is built with MSVC, which stores each class's name
 GD's static GameManager pointer -> its PlayLayer (null in menus)
   -> the GJGameLevel being played -> its name and level ID
   -> the % label the PlayLayer shows (text like "58.55%")
+
+Two builds of the game exist on Windows, and both are supported:
+  - 64-bit: GD 2.206 and newer (8-byte pointers, 32-byte std::string,
+    RTTI addresses stored as image offsets)
+  - 32-bit: GD 2.200-2.205 and 2.113 (4-byte pointers, 24-byte std::string,
+    or 28 bytes in older MSVC builds; RTTI addresses stored in full)
+Which one is running is detected from the process; the user can also pick
+their version in Settings.
 """
 
 from __future__ import annotations
@@ -27,6 +35,14 @@ PROCESS_VM_READ = 0x0010
 
 _VALUE_RE = re.compile(rb"(\d{1,3}(?:\.\d{1,3})?)%\x00")
 
+# GD versions the user can pick in Settings ("auto" detects 32/64-bit).
+GD_VERSIONS: dict[str, tuple[str, int | None]] = {
+    "auto": ("Auto-detect", None),
+    "2.206+": ("2.206 or newer (64-bit)", 64),
+    "2.200-2.205": ("2.200 to 2.205 (32-bit)", 32),
+    "2.113": ("2.113 (32-bit)", 32),
+}
+
 
 def _kernel32():
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -37,6 +53,8 @@ def _kernel32():
         wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)
     ]
     k32.ReadProcessMemory.restype = wintypes.BOOL
+    k32.IsWow64Process.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.BOOL)]
+    k32.IsWow64Process.restype = wintypes.BOOL
     return k32
 
 
@@ -48,32 +66,93 @@ def parse_label_bytes(raw: bytes) -> float | None:
     return value if 0.0 <= value <= 100.0 else None
 
 
+# ---- memory layouts ----
+
+
+@dataclass(frozen=True)
+class Layout:
+    """How pointers and MSVC std::string look in one build of the game."""
+
+    bits: int          # 64 or 32
+    string_pad: int    # bytes before the string's buffer (4 in old 32-bit MSVC builds)
+
+    @property
+    def ptr(self) -> int:
+        return 8 if self.bits == 64 else 4
+
+    @property
+    def ptr_fmt(self) -> str:
+        return "<Q" if self.bits == 64 else "<I"
+
+    @property
+    def string_size(self) -> int:
+        # buffer/pointer (16) + size + capacity, plus any leading pad
+        return self.string_pad + 16 + 2 * self.ptr
+
+    @property
+    def user_max(self) -> int:
+        return 0x7FFFFFFFFFFF if self.bits == 64 else 0xFFFEFFFF
+
+    def is_user_ptr(self, value: int) -> bool:
+        return _USER_MIN <= value <= self.user_max
+
+    def unpack_ptr(self, raw: bytes, offset: int = 0) -> int:
+        return struct.unpack_from(self.ptr_fmt, raw, offset)[0]
+
+    def string_header(self, raw: bytes, offset: int = 0) -> tuple[int, int]:
+        """(size, capacity) of the std::string at `offset`."""
+        fmt = "<QQ" if self.bits == 64 else "<II"
+        return struct.unpack_from(fmt, raw, offset + self.string_pad + 16)
+
+
+X64 = Layout(64, 0)
+X86 = Layout(32, 0)
+X86_OLD = Layout(32, 4)   # MSVC 2010's std::string keeps its allocator first
+
+# Layouts to try for each build, most likely first.
+_LAYOUTS = {64: (X64,), 32: (X86, X86_OLD)}
+
+
 # ---- level ID and name ----
 
 IMAGE_SCN_MEM_WRITE = 0x80000000
 _USER_MIN, _USER_MAX = 0x10000, 0x7FFFFFFFFFFF
 
 
-def rtti_vtable(image: bytes, image_base: int, class_name: str) -> int | None:
-    """Address of `class_name`'s primary vtable in an MSVC x64 image, from its RTTI."""
+def rtti_vtable(image: bytes, image_base: int, class_name: str, bits: int = 64) -> int | None:
+    """Address of `class_name`'s primary vtable in an MSVC image, from its RTTI."""
     tag = f".?AV{class_name}@@".encode() + b"\x00"
+    ptr = 8 if bits == 64 else 4
     at = image.find(tag)
-    if at < 0x10:
+    if at < 2 * ptr:
         return None
-    type_rva = at - 0x10  # TypeDescriptor: vftable ptr, spare ptr, then the name
-    pattern = struct.pack("<I", type_rva)
+    type_rva = at - 2 * ptr  # TypeDescriptor: vftable ptr, spare ptr, then the name
+    if bits == 64:
+        # CompleteObjectLocator: signature 1, offset, cdOffset, typeRVA, hierRVA, selfRVA
+        pattern = struct.pack("<I", type_rva)
+    else:
+        # CompleteObjectLocator: signature 0, offset, cdOffset, pTypeDescriptor, pClassHierarchy
+        pattern = struct.pack("<I", image_base + type_rva)
     pos = image.find(pattern)
     while pos >= 0:
-        col = pos - 12  # CompleteObjectLocator: signature, offset, cdOffset, typeRVA, hierRVA, selfRVA
-        if (
-            col >= 0 and col + 24 <= len(image)
-            and struct.unpack_from("<I", image, col)[0] == 1
-            and struct.unpack_from("<I", image, col + 4)[0] == 0      # the object itself, not a base part
-            and struct.unpack_from("<I", image, col + 20)[0] == col   # selfRVA points back at itself
-        ):
-            meta = image.find(struct.pack("<Q", image_base + col))
-            if meta >= 0:
-                return image_base + meta + 8
+        col = pos - 12
+        if col >= 0 and col + 20 <= len(image):
+            signature, offset = struct.unpack_from("<II", image, col)
+            if bits == 64:
+                ok = (
+                    signature == 1 and offset == 0  # the object itself, not a base part
+                    and col + 24 <= len(image)
+                    and struct.unpack_from("<I", image, col + 20)[0] == col   # selfRVA points back
+                )
+            else:
+                ok = signature == 0 and offset == 0
+            if ok:
+                fmt = "<Q" if bits == 64 else "<I"
+                meta = image.find(struct.pack(fmt, image_base + col))
+                while meta >= 0 and meta % ptr:
+                    meta = image.find(struct.pack(fmt, image_base + col), meta + 1)
+                if meta >= 0:
+                    return image_base + meta + ptr
         pos = image.find(pattern, pos + 1)
     return None
 
@@ -98,20 +177,21 @@ def writable_sections(image: bytes) -> list[tuple[int, int]]:
         return []
 
 
-def parse_gd_string(raw: bytes, read_heap: Any = None) -> str | None:
+def parse_gd_string(raw: bytes, read_heap: Any = None, layout: Layout = X64) -> str | None:
     """Decode an MSVC std::string (inline buffer or heap pointer, then size, capacity)."""
-    if len(raw) < 32:
+    if len(raw) < layout.string_size:
         return None
-    size, cap = struct.unpack_from("<QQ", raw, 16)
+    size, cap = layout.string_header(raw)
     if cap < 15 or size > cap or size > 1 << 22:
         return None
+    start = layout.string_pad
     if cap == 15:
-        data = raw[:size]
+        data = raw[start:start + size]
     else:
         if read_heap is None:
             return None
-        ptr = struct.unpack_from("<Q", raw, 0)[0]
-        if not _USER_MIN <= ptr <= _USER_MAX:
+        ptr = layout.unpack_ptr(raw, start)
+        if not layout.is_user_ptr(ptr):
             return None
         want = min(size, 256)
         data = read_heap(ptr, want) or b""
@@ -121,17 +201,36 @@ def parse_gd_string(raw: bytes, read_heap: Any = None) -> str | None:
     return text if text.isprintable() else None
 
 
-def find_level_fields(raw: bytes, read_heap: Any = None) -> int | None:
-    """Offset of the level name in a GJGameLevel. GD stores the level ID just
-    before it as an anti-cheat triple (a, b, id) with a - b == id."""
-    for off in range(0x40, len(raw) - 31, 8):
-        a, b, level_id = struct.unpack_from("<iii", raw, off - 16)
-        if level_id <= 0 or a - b != level_id:
-            continue
-        name = parse_gd_string(raw[off:off + 32], read_heap)
-        if name and name.strip():
-            return off
+def _level_id_at(raw: bytes, offset: int) -> int | None:
+    """The level ID from GD's anti-cheat triple (a, b, id) with a - b == id, or None."""
+    if offset < 0 or offset + 12 > len(raw):
+        return None
+    a, b, level_id = struct.unpack_from("<iii", raw, offset)
+    return level_id if level_id >= 0 and a - b == level_id else None
+
+
+def find_level_layout(raw: bytes, read_heap: Any = None, layout: Layout = X64) -> tuple[int, int] | None:
+    """(name offset, ID offset) in a GJGameLevel. GD stores the level ID just
+    before the name as an anti-cheat triple (a, b, id) with a - b == id; there
+    may be 4 bytes of padding between them."""
+    size = layout.string_size
+    # GJGameLevel is a CCNode, so its own fields start well past 0x40.
+    for off in range(0x40, len(raw) - size + 1, layout.ptr):
+        for gap in (4, 0):
+            id_off = off - 12 - gap
+            level_id = _level_id_at(raw, id_off)
+            if not level_id:
+                continue
+            name = parse_gd_string(raw[off:off + size], read_heap, layout)
+            if name and name.strip():
+                return off, id_off
     return None
+
+
+def find_level_fields(raw: bytes, read_heap: Any = None, layout: Layout = X64) -> int | None:
+    """Offset of the level name in a GJGameLevel (see find_level_layout)."""
+    found = find_level_layout(raw, read_heap, layout)
+    return found[0] if found else None
 
 
 @dataclass(frozen=True)
@@ -140,13 +239,16 @@ class LevelInfo:
     level_id: int  # 0 for levels that aren't uploaded (editor levels)
 
 
-def level_from_raw(raw: bytes, name_offset: int, read_heap: Any = None) -> LevelInfo | None:
-    if name_offset < 16 or name_offset + 32 > len(raw):
+def level_from_raw(
+    raw: bytes, name_offset: int, read_heap: Any = None, layout: Layout = X64, id_offset: int | None = None
+) -> LevelInfo | None:
+    id_offset = name_offset - 16 if id_offset is None else id_offset
+    if name_offset + layout.string_size > len(raw):
         return None
-    a, b, level_id = struct.unpack_from("<iii", raw, name_offset - 16)
-    if a - b != level_id or level_id < 0:
+    level_id = _level_id_at(raw, id_offset)
+    if level_id is None:
         return None
-    name = parse_gd_string(raw[name_offset:name_offset + 32], read_heap)
+    name = parse_gd_string(raw[name_offset:name_offset + layout.string_size], read_heap, layout)
     if name is None:
         return None
     name = re.sub(r"\s+", " ", name).strip()[:80]
@@ -165,13 +267,17 @@ class GameLevelReader:
     LEVEL_SCAN = 0x600     # bytes of GJGameLevel searched for the name and ID
     RETRY_S = 5.0
 
-    def __init__(self, process_name: str = "geometrydash.exe") -> None:
+    def __init__(self, process_name: str = "geometrydash.exe", version: str = "auto") -> None:
         self.process_name = process_name.lower()
+        self.version = version if version in GD_VERSIONS else "auto"
         self._k32 = _kernel32()
         self._pid: int | None = None
         self._handle = None
         self._proc_checked_at = 0.0
         self._failed_at = 0.0
+        self.layout = X64
+        self._layouts: tuple[Layout, ...] = (X64,)
+        self.bits: int | None = None   # 32 or 64 once the game is open
         self._forget_layout()
         self.status = "idle"   # idle | unavailable | menu | ok
         self.message = ""
@@ -186,6 +292,7 @@ class GameLevelReader:
         self._play_off: int | None = None
         self._level_off: int | None = None
         self._name_off: int | None = None
+        self._id_off: int | None = None
         self._label: tuple[int, int] | None = None   # (PlayLayer offset, string offset) of the % label
         self._label_search_at = 0.0
 
@@ -199,11 +306,13 @@ class GameLevelReader:
         return buf.raw[: got.value]
 
     def _qword(self, address: int) -> int | None:
-        raw = self._read(address, 8)
-        return struct.unpack("<Q", raw)[0] if raw and len(raw) == 8 else None
+        """A pointer-sized value (8 bytes in 64-bit GD, 4 in 32-bit GD)."""
+        size = self.layout.ptr
+        raw = self._read(address, size)
+        return self.layout.unpack_ptr(raw) if raw and len(raw) == size else None
 
     def _is(self, address: int | None, cls: str) -> bool:
-        return bool(address) and _USER_MIN <= address <= _USER_MAX and self._qword(address) == self._vt.get(cls)
+        return bool(address) and self.layout.is_user_ptr(address) and self._qword(address) == self._vt.get(cls)
 
     def _close(self) -> None:
         if self._handle:
@@ -212,14 +321,25 @@ class GameLevelReader:
             except Exception:
                 pass
         self._pid = self._handle = None
+        self.bits = None
         self._forget_layout()
 
     def close(self) -> None:
         self._close()
 
+    def _process_bits(self) -> int:
+        """32 for a 32-bit Geometry Dash (2.205 and older), else 64."""
+        wow64 = wintypes.BOOL(False)
+        try:
+            if self._k32.IsWow64Process(self._handle, ctypes.byref(wow64)) and wow64.value:
+                return 32
+        except Exception:
+            pass
+        return 64
+
     def _ensure_process(self) -> bool:
         if self._handle and time.monotonic() - self._proc_checked_at < 5.0:
-            return True
+            return self.bits is not None
         self._proc_checked_at = time.monotonic()
         pid = None
         for proc in psutil.process_iter(["name"]):
@@ -237,7 +357,19 @@ class GameLevelReader:
                 self.status, self.message = "unavailable", "Couldn't open Geometry Dash for reading."
                 return False
             self._pid, self._handle = pid, handle
-        return True
+            bits = self._process_bits()
+            wanted = GD_VERSIONS[self.version][1]
+            if wanted is not None and wanted != bits:
+                picked = GD_VERSIONS[self.version][0]
+                self.status, self.message = "unavailable", (
+                    f"You picked GD {picked}, but the Geometry Dash running is {bits}-bit. "
+                    "Pick your version (or Auto-detect) in Settings."
+                )
+                return False
+            self.bits = bits
+            self._layouts = _LAYOUTS[bits]
+            self.layout = self._layouts[0]
+        return self.bits is not None
 
     def _module(self) -> tuple[int, int] | None:
         psapi = ctypes.WinDLL("psapi")
@@ -251,7 +383,8 @@ class GameLevelReader:
             psapi.GetModuleBaseNameW(self._handle, ctypes.c_void_p(module), name, 260)
             if name.value.lower() == self.process_name:
                 if psapi.GetModuleInformation(self._handle, ctypes.c_void_p(module), info, ctypes.sizeof(info)):
-                    return int(info[0] or 0), int(info[1] or 0)
+                    # MODULEINFO: base pointer, then a 32-bit SizeOfImage.
+                    return int(info[0] or 0), int(info[1] or 0) & 0xFFFFFFFF
         return None
 
     # ---- finding things ----
@@ -265,26 +398,29 @@ class GameLevelReader:
         image = self._read(base, size) or b""
         if len(image) < size:
             return False
-        vt = {cls: rtti_vtable(image, base, cls) for cls in ("GameManager", "PlayLayer", "GJGameLevel")}
+        bits = self.bits or 64
+        vt = {cls: rtti_vtable(image, base, cls, bits) for cls in ("GameManager", "PlayLayer", "GJGameLevel")}
         if not all(vt.values()):
             return False
         self._vt = {k: int(v) for k, v in vt.items() if v}
+        ptr, fmt = self.layout.ptr, self.layout.ptr_fmt
         seen: set[int] = set()
         for rva, length in writable_sections(image):
             chunk = image[rva:rva + length]
-            for index, (ptr,) in enumerate(struct.iter_unpack("<Q", chunk[: len(chunk) // 8 * 8])):
-                if ptr in seen or ptr % 8 or not _USER_MIN <= ptr <= _USER_MAX or base <= ptr < base + size:
+            for index, (value,) in enumerate(struct.iter_unpack(fmt, chunk[: len(chunk) // ptr * ptr])):
+                if value in seen or value % ptr or not self.layout.is_user_ptr(value) or base <= value < base + size:
                     continue
-                seen.add(ptr)
-                if self._qword(ptr) == self._vt["GameManager"]:
-                    self._gm_static = base + rva + index * 8
+                seen.add(value)
+                if self._qword(value) == self._vt["GameManager"]:
+                    self._gm_static = base + rva + index * ptr
                     return True
         return False
 
     def _find_pointer(self, owner: int, scan: int, cls: str) -> int | None:
         raw = self._read(owner, scan) or b""
-        for off in range(0, len(raw) - 7, 8):
-            if self._is(struct.unpack_from("<Q", raw, off)[0], cls):
+        ptr = self.layout.ptr
+        for off in range(0, len(raw) - ptr + 1, ptr):
+            if self._is(self.layout.unpack_ptr(raw, off), cls):
                 return off
         return None
 
@@ -324,6 +460,15 @@ class GameLevelReader:
         self.in_level = True
         return play
 
+    def _find_level_fields(self, raw: bytes) -> tuple[int, int] | None:
+        """Find the name and ID, trying each string layout this build might use."""
+        for layout in self._layouts:
+            found = find_level_layout(raw, self._read, layout)
+            if found is not None:
+                self.layout = layout
+                return found
+        return None
+
     def read(self) -> LevelInfo | None:
         """The level being played, or None (in menus, or unreadable: see .status)."""
         play = self._play_layer()
@@ -337,16 +482,21 @@ class GameLevelReader:
         level = self._qword(play + self._level_off) or 0
         raw = self._read(level, self.LEVEL_SCAN) or b""
         if self._name_off is None:
-            self._name_off = find_level_fields(raw, self._read)
-        info = level_from_raw(raw, self._name_off, self._read) if self._name_off is not None else None
+            found = self._find_level_fields(raw)
+            if found is not None:
+                self._name_off, self._id_off = found
+        info = (
+            level_from_raw(raw, self._name_off, self._read, self.layout, self._id_off)
+            if self._name_off is not None
+            else None
+        )
         if info is None:
-            self._name_off = None
+            self._name_off = self._id_off = None
             self.status, self.message = "unavailable", "Couldn't read this level's name and ID."
             return None
         self.status = "ok"
         self.message = f"Reading {info.name}" + (f" ({info.level_id})" if info.level_id else "") + " from memory."
         return info
-
 
     # ---- percentage ----
 
@@ -355,26 +505,30 @@ class GameLevelReader:
 
     def _label_text(self, play: int, label: tuple[int, int]) -> float | None:
         obj = self._qword(play + label[0])
-        if not obj or not _USER_MIN <= obj <= _USER_MAX:
+        if not obj or not self.layout.is_user_ptr(obj):
             return None
-        text = parse_gd_string(self._read(obj + label[1], 32) or b"", self._read)
+        raw = self._read(obj + label[1], self.layout.string_size) or b""
+        text = parse_gd_string(raw, self._read, self.layout)
         return parse_label_bytes(text.encode() + b"\x00") if text else None
 
     def _find_label(self, play: int) -> tuple[int, int] | None:
         """The PlayLayer's % label: a child object holding text like "58.55%"."""
         raw = self._read(play, self.PLAY_SCAN) or b""
-        for off in range(0, len(raw) - 7, 8):
-            obj = struct.unpack_from("<Q", raw, off)[0]
-            if not _USER_MIN <= obj <= _USER_MAX or obj % 8:
-                continue
-            data = self._read(obj, self.LABEL_OBJ_SCAN) or b""
-            for soff in range(0, len(data) - 31, 8):
-                size, cap = struct.unpack_from("<QQ", data, soff + 16)
-                if not (2 <= size <= 8 and cap >= 15 and size <= cap):
+        for layout in self._layouts:
+            ptr, size = layout.ptr, layout.string_size
+            for off in range(0, len(raw) - ptr + 1, ptr):
+                obj = layout.unpack_ptr(raw, off)
+                if not layout.is_user_ptr(obj) or obj % ptr:
                     continue
-                text = parse_gd_string(data[soff:soff + 32], self._read)
-                if text and parse_label_bytes(text.encode() + b"\x00") is not None:
-                    return off, soff
+                data = self._read(obj, self.LABEL_OBJ_SCAN) or b""
+                for soff in range(0, len(data) - size + 1, ptr):
+                    length, cap = layout.string_header(data, soff)
+                    if not (2 <= length <= 8 and cap >= 15 and length <= cap):
+                        continue
+                    text = parse_gd_string(data[soff:soff + size], self._read, layout)
+                    if text and parse_label_bytes(text.encode() + b"\x00") is not None:
+                        self.layout = layout
+                        return off, soff
         return None
 
     def read_percent(self) -> float | None:

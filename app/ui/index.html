@@ -506,6 +506,10 @@
             <div class="panel-group">
               <div class="panel-title">What to read</div>
               <div class="panel pad-rows mem-reads" id="mem-reads">
+                <div class="togrow mem-version">
+                  <div><span>Geometry Dash version</span><span class="sub-desc">Auto-detect works for 2.113, 2.200 to 2.205 (32-bit) and 2.206 or newer (64-bit). Pick yours if reading doesn't work.</span><span class="sub-desc mem-status" id="mem-detected"></span></div>
+                  <div class="select-sm"><select class="inp" id="mem-gd-version" aria-label="Geometry Dash version"></select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg></div>
+                </div>
                 <div class="togrow">
                   <div><span>Percentage</span><span class="sub-desc">The exact % straight from the game. The screen isn't read for the % while this works.</span><span class="sub-desc mem-status" id="mem-pct-status"></span></div>
                   <button type="button" class="toggle" data-bool-key="memory_read_percent" aria-label="Read percentage from game memory"></button>

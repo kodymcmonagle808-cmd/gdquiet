@@ -456,6 +456,8 @@ h1 .beta-tag{font-size:10px;letter-spacing:.04em}
 .mem-actions{margin-top:10px;display:flex;gap:8px}
 .mem-reads.locked{opacity:.45}
 .mem-status{color:var(--accent)}
+.mem-status:empty{display:none}
+.mem-version .select-sm{width:200px;flex:none}
 .toggle:disabled{cursor:not-allowed}
 
 .setrow .sub-desc{display:block;font-size:11px;color:var(--faint);margin-top:3px;line-height:1.45}

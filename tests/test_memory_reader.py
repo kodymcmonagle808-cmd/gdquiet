@@ -168,5 +168,107 @@ class MemoryReaderTests(unittest.TestCase):
         self.assertIsNone(mr.rtti_vtable(bytes(image), base, "GJGameLevel"))
 
 
+class OlderVersionTests(unittest.TestCase):
+    """32-bit Geometry Dash (2.113 and 2.200-2.205) next to the 64-bit 2.206+."""
+
+    @staticmethod
+    def inline32(text: bytes, pad: int = 0) -> bytes:
+        import struct
+
+        return b"\x00" * pad + text.ljust(16, b"\x00") + struct.pack("<II", len(text), 15)
+
+    def test_finds_vtables_from_32_bit_rtti(self) -> None:
+        import struct
+
+        base = 0x400000
+        image = bytearray(0x400)
+        image[0x108:0x108 + 16] = b".?AVPlayLayer@@\x00"           # TypeDescriptor name at +8
+        col = 0x200
+        struct.pack_into("<IIIII", image, col, 0, 0, 0, base + 0x100, 0)  # COL with full addresses
+        struct.pack_into("<I", image, 0x300, base + col)                 # vtable[-1] -> COL
+        self.assertEqual(mr.rtti_vtable(bytes(image), base, "PlayLayer", bits=32), base + 0x304)
+        self.assertIsNone(mr.rtti_vtable(bytes(image), base, "PlayLayer", bits=64))
+
+    def test_reads_32_bit_strings_including_old_msvc(self) -> None:
+        import struct
+
+        self.assertEqual(mr.parse_gd_string(self.inline32(b"Clubstep"), layout=mr.X86), "Clubstep")
+        self.assertEqual(mr.parse_gd_string(self.inline32(b"Clubstep", pad=4), layout=mr.X86_OLD), "Clubstep")
+        heap = {0x20000: b"A very long level name here"}
+        long_str = struct.pack("<I", 0x20000).ljust(16, b"\x00") + struct.pack("<II", 27, 31)
+        self.assertEqual(
+            mr.parse_gd_string(long_str, lambda addr, size: heap[addr][:size], mr.X86), "A very long level name here"
+        )
+        self.assertEqual(mr.X86.string_size, 24)
+        self.assertEqual(mr.X86_OLD.string_size, 28)
+        self.assertEqual(mr.X64.string_size, 32)
+
+    def test_finds_32_bit_level_fields_with_or_without_padding(self) -> None:
+        import struct
+
+        for pad, gap in ((0, 0), (4, 0), (0, 4)):
+            layout = mr.X86_OLD if pad else mr.X86
+            raw = bytearray(0x200)
+            name_off = 0x100
+            struct.pack_into("<iii", raw, name_off - 12 - gap, 1000, 986, 14)
+            raw[name_off:name_off + layout.string_size] = self.inline32(b"Clubstep", pad)
+            found = mr.find_level_layout(bytes(raw), layout=layout)
+            self.assertEqual(found, (name_off, name_off - 12 - gap), (pad, gap))
+            self.assertEqual(
+                mr.level_from_raw(bytes(raw), found[0], layout=layout, id_offset=found[1]), mr.LevelInfo("Clubstep", 14)
+            )
+
+    def test_reads_the_percent_from_a_32_bit_game(self) -> None:
+        import struct
+
+        with patch.object(mr, "_kernel32"):
+            reader = mr.GameLevelReader()
+        reader.layout, reader._layouts = mr.X86, mr._LAYOUTS[32]
+        play, label = 0x100000, 0x200000
+        memory = {play: bytearray(0x4000), label: bytearray(0x800)}
+        struct.pack_into("<I", memory[play], 0x2A4, label)
+        memory[label][0x120:0x138] = self.inline32(b"58%")   # 2.113 shows whole numbers
+
+        def fake_read(addr, size):
+            for base, buf in memory.items():
+                if base <= addr < base + len(buf):
+                    return bytes(buf[addr - base: addr - base + size])
+            return None
+
+        with patch.object(reader, "_read", side_effect=fake_read), patch.object(reader, "_play_layer", return_value=play):
+            self.assertEqual(reader.read_percent(), 58.0)
+            self.assertEqual(reader._label, (0x2A4, 0x120))
+
+    def test_picked_version_must_match_the_running_game(self) -> None:
+        with patch.object(mr, "_kernel32") as k32:
+            reader = mr.GameLevelReader(version="2.113")
+        k32.return_value.OpenProcess.return_value = 1234
+        gd = type("P", (), {"info": {"name": "geometrydash.exe"}, "pid": 42})()
+        with patch.object(mr.psutil, "process_iter", return_value=[gd]), patch.object(reader, "_process_bits", return_value=64):
+            self.assertFalse(reader._ensure_process())
+        self.assertEqual(reader.status, "unavailable")
+        self.assertIn("64-bit", reader.message)
+
+        with patch.object(mr, "_kernel32") as k32:
+            reader = mr.GameLevelReader(version="auto")
+        k32.return_value.OpenProcess.return_value = 1234
+        with patch.object(mr.psutil, "process_iter", return_value=[gd]), patch.object(reader, "_process_bits", return_value=32):
+            self.assertTrue(reader._ensure_process())
+        self.assertEqual(reader.bits, 32)
+        self.assertIs(reader.layout, mr.X86)
+        self.assertEqual(mr.GameLevelReader(version="nonsense").version, "auto")
+
+    def test_watcher_rebuilds_the_reader_when_the_version_changes(self) -> None:
+        watcher = sr.ScreenPercentWatcher(get_settings=dict, on_reading=lambda _r: None)
+        on = {"memory_reading_accepted": True, "memory_read_percent": True}
+        with patch("memory_reader._kernel32"):
+            first = watcher._memory_reader(on, "gd.exe")
+            self.assertEqual(first.version, "auto")
+            self.assertIs(watcher._memory_reader({**on, "memory_gd_version": "bogus"}, "gd.exe"), first)
+            second = watcher._memory_reader({**on, "memory_gd_version": "2.113"}, "gd.exe")
+            self.assertIsNot(second, first)
+            self.assertEqual(second.version, "2.113")
+
+
 if __name__ == "__main__":
     unittest.main()

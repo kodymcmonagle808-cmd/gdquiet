@@ -24,6 +24,7 @@ from diagnostics import build_report, install_crash_logging, log, setup_logging
 from level_sync import LevelSync
 from config import DEFAULT_CONFIG, app_data_dir, config_path, load_config, save_config
 from discord_hotkey import DiscordDeafenController, GlobalHotkeyWatcher, send_hotkey
+from memory_reader import GD_VERSIONS
 from obs_overlay import OverlayServer
 from profiles import (
     apply_level_profile,
@@ -804,6 +805,8 @@ class GDQuietWebApp:
             if parsed != parsed or parsed in (float("inf"), float("-inf")):
                 self._footer_message = "That needs to be a number."
                 return self.get_state()
+        if key == "memory_gd_version" and value not in GD_VERSIONS:
+            return self.get_state()
         if key == "memory_reading_accepted":
             if value:
                 # Only accept_memory_reading() turns this on (after the warning is read).
@@ -2125,7 +2128,28 @@ class GDQuietWebApp:
             level_text = lvl[1] if lvl and lvl[1] else "Waiting for Geometry Dash..."
         elif accepted and (cfg_copy.get("memory_read_level_id") or cfg_copy.get("memory_read_level_name")):
             level_text = "Turn on level detection (Settings) to use this."
-        return {"accepted": accepted, "percent_text": pct_text, "level_text": level_text}
+        bits = None
+        try:
+            bits = watcher.memory_bits if watcher is not None else None
+        except Exception:
+            bits = None
+        if not isinstance(bits, int):
+            bits = None
+        version = str(cfg_copy.get("memory_gd_version") or "auto")
+        detected = ""
+        if accepted and bits:
+            detected = (
+                "Detected: 64-bit Geometry Dash (2.206 or newer)" if bits == 64
+                else "Detected: 32-bit Geometry Dash (2.205 or older)"
+            )
+        return {
+            "accepted": accepted,
+            "percent_text": pct_text,
+            "level_text": level_text,
+            "gd_version": version if version in GD_VERSIONS else "auto",
+            "gd_versions": [{"id": k, "label": v[0]} for k, v in GD_VERSIONS.items()],
+            "detected": detected,
+        }
 
     def accept_memory_reading(self) -> dict[str, Any]:
         """The player read the warning (it may count as a hack; records may be rejected) and accepted it."""

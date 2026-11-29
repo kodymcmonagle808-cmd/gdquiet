@@ -53,6 +53,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "memory_read_percent": False,
     "memory_read_level_id": False,
     "memory_read_level_name": False,
+    # Which Geometry Dash build to read: "auto", "2.206+" (64-bit),
+    # "2.200-2.205" or "2.113" (both 32-bit). See memory_reader.GD_VERSIONS.
+    "memory_gd_version": "auto",
     "level_profiles": {},
     "audio_mode": "mute",
     "ducking_volume": 20.0,

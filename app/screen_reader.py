@@ -1412,6 +1412,14 @@ def probe_level_label(region: dict[str, Any] | None, target_process: str, scans:
         ocr.close()
 
 
+def _gd_version(cfg: dict[str, Any]) -> str:
+    """The Geometry Dash version picked for memory reading ("auto" if unknown)."""
+    from memory_reader import GD_VERSIONS
+
+    version = str(cfg.get("memory_gd_version") or "auto")
+    return version if version in GD_VERSIONS else "auto"
+
+
 class ScreenPercentWatcher:
     """Background loop capturing the GD window or screen region and running Windows OCR."""
 
@@ -1542,11 +1550,16 @@ class ScreenPercentWatcher:
                 self._memory.close()
                 self._memory = None
             return None
-        if self._memory is None or self._memory.process_name != (target_process or "").lower():
+        version = _gd_version(cfg)
+        if self._memory is None or self._memory.process_name != (target_process or "").lower() or getattr(
+            self._memory, "version", "auto"
+        ) != version:
+            if self._memory is not None:
+                self._memory.close()
             try:
                 from memory_reader import GameLevelReader
 
-                self._memory = GameLevelReader(target_process)
+                self._memory = GameLevelReader(target_process, version=version)
             except Exception:
                 self._memory = None
         return self._memory
@@ -1555,6 +1568,15 @@ class ScreenPercentWatcher:
     def memory_status(self) -> tuple[str, str] | None:
         memory = self._memory
         return (memory.status, memory.message) if memory is not None else None
+
+    @property
+    def memory_bits(self) -> int | None:
+        """32 or 64 for the Geometry Dash being read from memory, if known."""
+        for reader in (self._memory, self._level_memory):
+            bits = getattr(reader, "bits", None)
+            if bits:
+                return int(bits)
+        return None
 
     @property
     def level_memory_status(self) -> tuple[str, str] | None:
@@ -1571,11 +1593,16 @@ class ScreenPercentWatcher:
                 self._level_memory.close()
                 self._level_memory = None
             return None
-        if self._level_memory is None or self._level_memory.process_name != (target_process or "").lower():
+        version = _gd_version(cfg)
+        if self._level_memory is None or self._level_memory.process_name != (target_process or "").lower() or getattr(
+            self._level_memory, "version", "auto"
+        ) != version:
+            if self._level_memory is not None:
+                self._level_memory.close()
             try:
                 from memory_reader import GameLevelReader
 
-                self._level_memory = GameLevelReader(target_process)
+                self._level_memory = GameLevelReader(target_process, version=version)
             except Exception:
                 self._level_memory = None
         return self._level_memory

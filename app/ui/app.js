@@ -941,6 +941,20 @@
     $("mem-accepted").hidden = !mem.accepted;
     $("mem-reads").classList.toggle("locked", !mem.accepted);
     document.querySelectorAll("#mem-reads button.toggle").forEach((tog) => { tog.disabled = !mem.accepted; });
+    const verSel = $("mem-gd-version");
+    const versions = mem.gd_versions || [];
+    const verSig = versions.map((v) => v.id).join("|");
+    if (verSel.dataset.sig !== verSig) {
+      verSel.dataset.sig = verSig;
+      verSel.innerHTML = versions
+        .map((v) => `<option value="${escapeHtml(v.id)}">${escapeHtml(v.label)}</option>`)
+        .join("");
+    }
+    if (document.activeElement !== verSel && mem.gd_version && verSel.value !== mem.gd_version) {
+      verSel.value = mem.gd_version;
+    }
+    verSel.disabled = !mem.accepted;
+    $("mem-detected").textContent = mem.detected || "";
     $("mem-pct-status").textContent = mem.percent_text || "";
     $("mem-level-status").textContent = mem.level_text || "";
     const listenSel = $("set-listening-output");
@@ -1452,6 +1466,10 @@
         await mutate((a) => a.set_setting(key, next));
         flashSaved();
       });
+    });
+    $("mem-gd-version").addEventListener("change", async (e) => {
+      await mutate((a) => a.set_setting("memory_gd_version", e.target.value));
+      flashSaved();
     });
     $("mem-ack").addEventListener("change", () => {
       $("mem-accept-btn").disabled = !$("mem-ack").checked;

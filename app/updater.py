@@ -15,9 +15,9 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.9.6"
-PATCH_NOTES = """\n- Dying past your mute % now brings your audio back as soon as you die (about 0.3 s after the % stops), instead of waiting for the respawn. Turn it off with "Restore audio & undeafen as soon as you die" in Settings
-- Respawning at a practice checkpoint above your % mutes again right away, and pausing above your % unmutes until you resume
+APP_VERSION = "4.9.7"
+PATCH_NOTES = """\n- Game memory now works on older Geometry Dash versions too: 2.113 and 2.200 to 2.205 (32-bit), as well as 2.206 and newer (64-bit). Support for the older versions is new, so tell us if it doesn't work on yours
+- New Geometry Dash version picker on the Game memory tab. Auto-detect (the default) works it out for you and shows which one it found
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
