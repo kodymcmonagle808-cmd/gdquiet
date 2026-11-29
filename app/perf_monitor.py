@@ -337,7 +337,24 @@ class PerformanceMonitor:
         except Exception:
             return {}
         levels = data.get("levels") if isinstance(data, dict) else None
-        return {k: v for k, v in (levels or {}).items() if isinstance(v, dict)}
+        if not isinstance(levels, dict):
+            return {}
+        out: dict[str, dict[str, Any]] = {}
+        for key, value in levels.items():
+            if not isinstance(value, dict):
+                continue
+            try:
+                # Totals are added to every sample: a missing or broken one is skipped
+                # here instead of failing on every frame.
+                entry = dict(value)
+                for field in ("seconds", "fps_time", "lag_seconds"):
+                    entry[field] = max(0.0, float(value.get(field) or 0.0))
+                low = value.get("low")
+                entry["low"] = float(low) if isinstance(low, (int, float)) else None
+            except (TypeError, ValueError):
+                continue
+            out[str(key)] = entry
+        return out
 
     def save(self) -> None:
         with self._lock:

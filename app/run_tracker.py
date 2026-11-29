@@ -105,7 +105,11 @@ class DeathStats:
         for key, value in (data.get("levels") or {}).items() if isinstance(data, dict) else []:
             bins = value.get("bins") if isinstance(value, dict) else None
             if isinstance(bins, list) and len(bins) == self.BINS:
-                out[key] = {"name": str(value.get("name") or key), "bins": [int(b) for b in bins]}
+                try:
+                    counts = [max(0, int(b)) for b in bins]
+                except (TypeError, ValueError):
+                    continue  # a damaged entry is skipped, not a crash at startup
+                out[str(key)] = {"name": str(value.get("name") or key), "bins": counts}
         return out
 
     def save(self) -> None:

@@ -1097,8 +1097,16 @@ class AppRouteController:
                         still_loud.add(exe)
                 elif now - self._routed[pid][1] >= self.FALLBACK_AFTER_S and _session_peak(session) > 0.01:
                     still_loud.add(exe)  # moved, but this app kept playing on the headphones
-            self._fallback_exes |= still_loud
-            if self._fallback_exes:
+            # Apps taken off the list mid-mute (unchecked, or a level with other
+            # apps loaded) go back to the headphones now, not when the mute ends.
+            dropped = {exe for exe, _t in self._routed.values() if exe not in selected}
+            if dropped:
+                moved = self._move_back(policy, dropped)
+                self._routed = {pid: v for pid, v in self._routed.items() if v[0] not in moved}
+                self._exes -= moved
+                self._pending_unroute |= dropped - moved
+            self._fallback_exes = (self._fallback_exes | still_loud) & selected
+            if self._fallback_exes or self.fallback.has_active_effect:
                 self.fallback.apply(self._fallback_exes, True)
             self._write_marker()
 

@@ -15,10 +15,14 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "5.5.0"
-PATCH_NOTES = """\n- Mute zones: mute only between two percents, like 55% to 85%. Each level has an "unmute at" box next to its %, and Settings has an overall "Unmute again at"
-- Filter your levels: Favorites, Demons, Switched on, Switched off or Mute zone, with counts, above the list
-- Copy diagnostics (Settings) now includes your audio setup: each app's mute, volume and output, your outputs, leftover crash files and the game memory report, so audio problems are quicker to sort out. Your Windows user folder is hidden in the report
+APP_VERSION = "5.5.1"
+PATCH_NOTES = """\n- Only one GD Quiet runs at a time. Opening it again (for example when it already started with Windows) now brings up the one that's running instead of starting a second copy that fought over muting and your settings
+- With Keep audio in recordings on, an app you take off the list while muted (or that a level doesn't mute) now comes back right away instead of staying silent until the mute ended
+- Reset to defaults now also removes GD Quiet from Windows startup
+- A damaged deaths or performance file no longer stops GD Quiet from starting or breaks the Processing tab
+- Levels synced from another PC with broken settings are now ignored safely
+- Settings tells you when Unmute again at is at or below the mute % (it only works above it)
+- The Levels filter now follows Reset to defaults
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

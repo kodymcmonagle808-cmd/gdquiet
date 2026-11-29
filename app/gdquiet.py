@@ -9,6 +9,7 @@ from __future__ import annotations
 import ctypes
 import sys
 
+import single_instance
 from screen_reader import WinRtPercentOcr
 from window_audio import list_mute_targets
 
@@ -26,6 +27,10 @@ def main() -> None:
         finally:
             ocr.close()
         _ = list_mute_targets(include_background_audio=False)
+        return
+
+    if not single_instance.claim():
+        single_instance.show_running_copy()
         return
 
     try:

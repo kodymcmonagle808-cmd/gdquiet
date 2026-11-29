@@ -211,11 +211,22 @@ def apply_level_profile(config: dict[str, Any], profile: dict[str, Any]) -> dict
     for key in PROFILE_FIELDS:
         if key not in profile or profile[key] is None:
             continue
+        value = profile[key]
         if key == "mute_at_percent":
             threshold = profile_threshold(profile)
             if threshold is None:
                 continue
-            updated[key] = threshold
+            updated[key] = max(0.0, min(100.0, threshold))
+        elif key == "selected_apps":
+            # Levels can arrive from sync: only a list of app names is used.
+            if isinstance(value, list):
+                updated[key] = sorted({a.strip().lower() for a in value if isinstance(a, str) and a.strip()})
+        elif key in ("watch_mode", "target_process"):
+            if isinstance(value, str) and value.strip():
+                updated[key] = value
+        elif key == "custom_region":
+            if isinstance(value, dict):
+                updated[key] = deepcopy(value)
         else:
-            updated[key] = deepcopy(profile[key])
+            updated[key] = deepcopy(value)
     return updated

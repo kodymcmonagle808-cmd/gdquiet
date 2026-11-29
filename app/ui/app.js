@@ -787,6 +787,7 @@
     ["zone", "Mute zone", (l) => l.until !== null && l.until !== undefined],
   ];
   let levelFilter = null; // set from settings on first render
+  let savedLevelFilter = null; // the saved setting last seen (follows Reset to defaults)
   function renderLevelChips(allLevels) {
     const box = $("lvl-chips");
     const sig = levelFilter + "|" + LEVEL_FILTERS.map(([id, , fn]) => allLevels.filter(fn).length).join(",");
@@ -816,7 +817,9 @@
     const sortSel = $("lvl-sort");
     const how = (latestState && latestState.cfg && latestState.cfg.levels_sort) || "name";
     if (document.activeElement !== sortSel && sortSel.value !== how) sortSel.value = how;
-    if (levelFilter === null) levelFilter = (latestState && latestState.cfg && latestState.cfg.levels_filter) || "all";
+    const savedFilter = (latestState && latestState.cfg && latestState.cfg.levels_filter) || "all";
+    if (levelFilter === null || savedFilter !== savedLevelFilter) levelFilter = savedFilter;
+    savedLevelFilter = savedFilter;
     const chip = (LEVEL_FILTERS.find(([id]) => id === levelFilter) || LEVEL_FILTERS[0])[2];
     renderLevelChips(allLevels);
     const filtered = allLevels.filter(
@@ -1735,7 +1738,7 @@
     $("lvl-chips").addEventListener("click", async (e) => {
       const btn = e.target.closest("[data-level-filter]");
       if (!btn) return;
-      levelFilter = btn.dataset.levelFilter;
+      levelFilter = savedLevelFilter = btn.dataset.levelFilter;
       if (latestState) renderLevels(latestState.levels || []);
       await mutate((a) => a.set_setting("levels_filter", levelFilter));
     });

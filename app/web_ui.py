@@ -1001,6 +1001,13 @@ class GDQuietWebApp:
             self._apply_window_preferences()
         elif key == "start_with_windows":
             self._apply_start_with_windows(bool(value))
+        elif key == "mute_until_percent" and value:
+            with self.cfg_lock:
+                threshold = float(self.cfg.get("mute_at_percent", 50.0))
+            if float(value) <= threshold or float(value) >= 100:
+                self._footer_message = (
+                    f"Unmute again at only works above the mute % ({threshold:g}%) and below 100%."
+                )
         elif key == "beta_updates":
             self._dismissed_update_version = ""
             if not value:
@@ -1143,6 +1150,11 @@ class GDQuietWebApp:
         if unchecked:
             if self.audio_ctrl.has_active_effect:
                 self.audio_ctrl.restore_process(target)
+            if self.current_want_mute:
+                # Routing (Keep audio in recordings) lets go of it on the next apply.
+                with self._apply_cond:
+                    self._force_reapply = True
+                    self._apply_cond.notify_all()
         elif self.current_want_mute or self._current_fade_volume is not None:
             with self._apply_cond:
                 self._force_reapply = True
@@ -3117,6 +3129,12 @@ class GDQuietWebApp:
         self._watch_auto_on = False
         self._save_cfg()
         self._apply_recording_mode()
+        if is_packaged_executable():
+            # "Start with Windows" is off again: remove the startup entry too.
+            try:
+                self._sync_autostart()
+            except Exception:
+                log().exception("Couldn't update the Windows startup entry after reset")
 
         self.discord_ctrl.set_cooldown_ms(float(DEFAULT_CONFIG["discord_cooldown_ms"]))
         with self.test_lock:

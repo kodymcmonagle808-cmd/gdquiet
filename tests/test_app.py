@@ -2298,6 +2298,24 @@ class GDQuietTests(unittest.TestCase):
         self.assertFalse(marker.exists())
         self.assertFalse(ctl.has_active_effect)
 
+    def test_route_mode_lets_go_of_apps_taken_off_the_list_mid_mute(self) -> None:
+        marker, policy, _target, sessions, peaks, _json = self._route_fixture()
+        ctl = window_audio.AppRouteController(marker)
+        ctl.target_id = "REC"
+        ctl.apply(["chrome.exe", "spotify.exe"])
+        # Spotify kept playing on the headphones, so it was muted directly too.
+        peaks[33] = 0.4
+        for pid in list(ctl._routed):
+            ctl._routed[pid] = (ctl._routed[pid][0], 0.0)
+        ctl.apply(["chrome.exe", "spotify.exe"])
+        self.assertEqual(sessions[2].SimpleAudioVolume.muted, 1)
+        # Unchecked (or a level with other apps loaded) while still muted:
+        ctl.apply(["chrome.exe"])
+        self.assertIn((33, None), policy.calls)                    # back on the headphones now
+        self.assertEqual(ctl.routed_apps, ["chrome.exe"])
+        self.assertEqual(sessions[2].SimpleAudioVolume.muted, 0)   # and unmuted
+        self.assertEqual(_json.loads(marker.read_text())["exes"], ["chrome.exe"])
+
     def test_route_mode_never_mutes_the_output_you_listen_on(self) -> None:
         marker, policy, target, sessions, _peaks, _json = self._route_fixture()
         ctl = window_audio.AppRouteController(marker)
