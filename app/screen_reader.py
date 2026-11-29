@@ -1493,7 +1493,8 @@ class ScreenPercentWatcher:
         return result
 
     def _memory_reader(self, cfg: dict[str, Any], target_process: str) -> Any:
-        """The % memory reader, when the warning was accepted and % reading is on."""
+        """The % memory reader, when the warning was accepted and % reading is on.
+        (Its own GameLevelReader: the level thread uses another one.)"""
         if not (cfg.get("memory_reading_accepted", False) and cfg.get("memory_read_percent", False)):
             if self._memory is not None:
                 self._memory.close()
@@ -1501,9 +1502,9 @@ class ScreenPercentWatcher:
             return None
         if self._memory is None or self._memory.process_name != (target_process or "").lower():
             try:
-                from memory_reader import MemoryPercentReader
+                from memory_reader import GameLevelReader
 
-                self._memory = MemoryPercentReader(target_process)
+                self._memory = GameLevelReader(target_process)
             except Exception:
                 self._memory = None
         return self._memory
@@ -1633,7 +1634,6 @@ class ScreenPercentWatcher:
                 last_good_rect: dict[str, int] | None = None
                 last_good_rect_at = 0.0
                 font_checked_at = 0.0
-                memory_checked_at = 0.0
 
                 while not self._stop.is_set():
                     cfg = self._get_settings()
@@ -1684,6 +1684,46 @@ class ScreenPercentWatcher:
                         )
                         self._stop.wait(0.25)
                         continue
+
+                    # % from game memory: no screen capture or OCR at all while it works.
+                    memory = self._memory_reader(cfg, target_process)
+                    if memory is not None:
+                        frame_t0 = time.perf_counter()
+                        try:
+                            pct = memory.read_percent()
+                        except Exception:
+                            pct = None
+                        if memory.status in ("ok", "menu"):
+                            scan_ms = (time.perf_counter() - frame_t0) * 1000.0
+                            should_mute, is_playing = self._debouncer.update(
+                                pct, threshold=threshold, unmute_at_100=unmute_100
+                            )
+                            consecutive_missed_reads = 0
+                            level_name_candidate, level_label_raw, level_detection_error = self._take_level_result()
+                            active_word = "DUCKED" if cfg.get("audio_mode") == "duck" else "MUTED"
+                            state = active_word if should_mute else "UNMUTED"
+                            if pct is not None:
+                                status = f"Reading game memory • {pct:.2f}% (threshold {threshold:.0f}%) • {state}"
+                            else:
+                                status = f"Reading game memory • not in a level • {state}"
+                            self._on_reading(
+                                ScreenReading(
+                                    percent=pct,
+                                    raw_text=f"memory: {pct:g}%" if pct is not None else "memory: (not in a level)",
+                                    should_mute=should_mute,
+                                    is_playing=is_playing,
+                                    status_text=status,
+                                    preview_image=None,
+                                    scan_ms=scan_ms,
+                                    level_name_candidate=level_name_candidate,
+                                    level_detection_error=level_detection_error,
+                                    consecutive_missed_reads=consecutive_missed_reads,
+                                    level_label_raw=level_label_raw,
+                                )
+                            )
+                            self._stop.wait(play_wait_s if is_playing else idle_wait_s)
+                            continue
+                        # Memory can't be read (GD closed or changed): read the screen meanwhile.
 
                     if not ocr.available():
                         last_good_rect = None
@@ -1752,31 +1792,13 @@ class ScreenPercentWatcher:
                         self._stop.wait(0.5)
                         continue
 
-                    # Beta: exact % from game memory when locked on; OCR otherwise
-                    # (and once a second as a cross-check that keeps the lock honest).
-                    memory = self._memory_reader(cfg, target_process)
-                    pct = None
-                    if memory is not None and memory.locked:
-                        pct = memory.read()
-                        if pct is not None:
-                            raw_text = f"memory: {pct:g}%"
-                            if time.monotonic() - memory_checked_at >= 1.0:
-                                memory_checked_at = time.monotonic()
-                                ocr_pct, _t, last_x_frac, prefer_luma = self._scan_image(
-                                    ocr, img, auto_roi=(watch_mode != "custom_region"),
-                                    last_x_frac=last_x_frac, prefer_luma=prefer_luma,
-                                )
-                                memory.feed_screen(ocr_pct)
-                    if pct is None:
-                        pct, raw_text, last_x_frac, prefer_luma = self._scan_image(
-                            ocr,
-                            img,
-                            auto_roi=(watch_mode != "custom_region"),
-                            last_x_frac=last_x_frac,
-                            prefer_luma=prefer_luma,
-                        )
-                        if memory is not None:
-                            memory.feed_screen(pct)
+                    pct, raw_text, last_x_frac, prefer_luma = self._scan_image(
+                        ocr,
+                        img,
+                        auto_roi=(watch_mode != "custom_region"),
+                        last_x_frac=last_x_frac,
+                        prefer_luma=prefer_luma,
+                    )
                     scan_ms = (time.perf_counter() - frame_t0) * 1000.0
                     should_mute, is_playing = self._debouncer.update(
                         pct,

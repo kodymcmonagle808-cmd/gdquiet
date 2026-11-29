@@ -15,10 +15,10 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.9.1"
+APP_VERSION = "4.9.2"
 PATCH_NOTES = """\
-- Settings has a new "Audio in recordings" section with numbered setup steps (listening output, recording output, rename, OBS, test) and cleaner formatting
-- Fixed: if your recording output was also the output you listen on, muting silenced Geometry Dash too. GD Quiet now mutes just the apps and tells you to pick a different listening output
+- Game memory: Percentage now reads the game's own % label directly. With it on, the screen isn't read for the % at all (no more misreads like muting at 40% because the screen looked like 87%)
+- It works the moment a level starts, with no waiting to "lock on". The screen is only used if Geometry Dash can't be read at all
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

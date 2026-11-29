@@ -488,7 +488,7 @@
                 <ul class="mem-warn-list">
                   <li>GD Quiet looks inside Geometry Dash while it runs to read the %, level ID and level name. It only reads: it never changes the game, your progress, or how the level plays.</li>
                   <li>Many lists and moderators (for example Pemonlist or the Demonlist) treat any tool that reads game memory as a hack. <b>Records made with this on may not be approved.</b> Ask your list's moderators before submitting one.</li>
-                  <li>This is a beta. It can stop working after a Geometry Dash update. When it can't read something, GD Quiet goes back to reading the screen.</li>
+                  <li>This is a beta. It can stop working after a Geometry Dash update. Only if it can't read the game at all does GD Quiet go back to reading the screen.</li>
                 </ul>
                 <label class="mem-check"><input type="checkbox" id="mem-ack" /> I've read this and understand my records may be rejected.</label>
                 <div class="mem-actions">
@@ -507,7 +507,7 @@
               <div class="panel-title">What to read</div>
               <div class="panel pad-rows mem-reads" id="mem-reads">
                 <div class="togrow">
-                  <div><span>Percentage</span><span class="sub-desc">The exact % while you play. Overrules reading the % from the screen once it locks on (takes a few seconds of playing).</span><span class="sub-desc mem-status" id="mem-pct-status"></span></div>
+                  <div><span>Percentage</span><span class="sub-desc">The exact % straight from the game. The screen isn't read for the % while this works.</span><span class="sub-desc mem-status" id="mem-pct-status"></span></div>
                   <button type="button" class="toggle" data-bool-key="memory_read_percent" aria-label="Read percentage from game memory"></button>
                 </div>
                 <div class="togrow">

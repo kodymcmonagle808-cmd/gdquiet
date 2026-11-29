@@ -23,31 +23,34 @@ class MemoryReaderTests(unittest.TestCase):
         self.assertIsNone(mr.parse_label_bytes(b"250.00%\x00"))  # impossible %
         self.assertIsNone(mr.parse_label_bytes(b""))
 
-    def test_picks_the_spot_that_tracks_the_screen(self) -> None:
-        with patch.object(mr, "_kernel32"):
-            reader = mr.MemoryPercentReader()
-        screen = [3.0 + 0.27 * i for i in range(20)]
-        screen[7] = 71.6  # an OCR misread doesn't spoil the match
-        reader._screen = list(screen)
-        reader._history = {
-            0x1000: [round(s + 0.08, 2) for s in screen],    # live label, slightly ahead
-            0x2000: [81.58] * 20,                              # stale copy from an old run
-            0x3000: [round(s * 2, 2) for s in screen],         # changes, but doesn't match
-        }
-        reader._history[0x1000][7] = 4.97
-        with patch.object(reader, "_regions", return_value=[(0x0, 0x10000)]):
-            reader._pick()
-        self.assertEqual(reader._address, 0x1000)
-        self.assertEqual(reader.status, "locked")
-        self.assertEqual(reader._hint, (0x0, 0x10000))
+    def test_reads_the_percent_label_from_the_play_layer(self) -> None:
+        import struct
 
-        # Nothing tracks the screen: no lock, search again.
-        reader._address = None
-        reader._screen = [10.0] * 20
-        reader._history = {0x2000: [81.58] * 20}
-        reader._pick()
-        self.assertIsNone(reader._address)
-        self.assertEqual(reader.status, "searching")
+        def inline(text: bytes) -> bytes:
+            return text.ljust(16, b"\x00") + struct.pack("<QQ", len(text), 15)
+
+        with patch.object(mr, "_kernel32"):
+            reader = mr.GameLevelReader()
+        play, label = 0x100000, 0x200000
+        memory = {play: bytearray(0x4000), label: bytearray(0x800)}
+        struct.pack_into("<Q", memory[play], 0x38E0, label)
+        memory[label][0x1A8:0x1C8] = inline(b"41.34%")
+
+        def fake_read(addr, size):
+            for base, buf in memory.items():
+                if base <= addr < base + len(buf):
+                    return bytes(buf[addr - base: addr - base + size])
+            return None
+
+        with patch.object(reader, "_read", side_effect=fake_read), patch.object(reader, "_play_layer", return_value=play):
+            self.assertEqual(reader.read_percent(), 41.34)
+            self.assertEqual(reader._label, (0x38E0, 0x1A8))
+            self.assertEqual(reader.status, "ok")
+            memory[label][0x1A8:0x1C8] = inline(b"87.33%")
+            self.assertEqual(reader.read_percent(), 87.33)          # reads the cached spot directly
+            memory[label][0x1A8:0x1C8] = inline(b"")
+            self.assertIsNone(reader.read_percent())                # label empty while loading
+            self.assertEqual(reader.status, "menu")
 
     def test_only_used_after_the_warning_is_accepted_and_switched_on(self) -> None:
         watcher = sr.ScreenPercentWatcher(get_settings=dict, on_reading=lambda _r: None)
@@ -56,7 +59,7 @@ class MemoryReaderTests(unittest.TestCase):
             self.assertIsNone(watcher._memory_reader({**on, "memory_reading_accepted": False}, "gd.exe"))
             self.assertIsNone(watcher._memory_reader({**on, "memory_read_percent": False}, "gd.exe"))
             reader = watcher._memory_reader(on, "GD.exe")
-            self.assertIsInstance(reader, mr.MemoryPercentReader)
+            self.assertIsInstance(reader, mr.GameLevelReader)
             self.assertEqual(reader.process_name, "gd.exe")
             self.assertIs(watcher._memory_reader(on, "gd.exe"), reader)
             self.assertIsNone(watcher._memory_reader({**on, "memory_read_percent": False}, "gd.exe"))
