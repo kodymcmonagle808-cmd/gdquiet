@@ -1280,7 +1280,9 @@ class GDQuietWebApp:
         )
         return self.get_state()
 
-    def _activate_level_profile(self, level_label: str, key: str, exact: bool = False) -> None:
+    def _activate_level_profile(
+        self, level_label: str, key: str, exact: bool = False, parts: tuple[str, str | None] | None = None
+    ) -> None:
         """Handle a newly detected level. `level_label` may be "name" or "name (levelID)".
 
         - Saved and switched on: apply its threshold/settings and turn watching on.
@@ -1290,7 +1292,9 @@ class GDQuietWebApp:
 
         `exact` is True for levels read from game memory: those are added even
         without a level ID (name-only reading, or local levels with ID 0).
+        `parts` is the exact (name, level ID) when known, instead of parsing the label.
         """
+        name_and_id = parts if parts is not None else split_level_id(level_label)
         watch_turned_on = False
         added = False
         level_is_on = False
@@ -1301,10 +1305,10 @@ class GDQuietWebApp:
                 if profile_enabled(profile):
                     level_is_on = True
                     watch_turned_on = self._apply_enabled_level(profile)
-            elif self.cfg.get("level_auto_add", False) and (exact or split_level_id(level_label)[1]):
+            elif self.cfg.get("level_auto_add", False) and (exact or name_and_id[1]):
                 # OCR labels are only added with a level ID: plain text (menu words,
                 # usernames) is too easy to misread as a level. Memory reads are exact.
-                name, level_id = split_level_id(level_label)
+                name, level_id = name_and_id
                 profile = new_auto_added_profile(name or f"Level {level_id}", level_id)
                 profiles[key] = profile
                 self.cfg["level_profiles"] = profiles
@@ -1312,7 +1316,7 @@ class GDQuietWebApp:
         if isinstance(profile, dict):
             self._active_level_name = format_level_label(str(profile.get("name") or ""), profile.get("level_id"))
         else:
-            self._active_level_name = format_level_label(*split_level_id(level_label))
+            self._active_level_name = format_level_label(*name_and_id)
         self._active_level_key = key
         self._save_cfg()
         log().info(
@@ -1606,7 +1610,7 @@ class GDQuietWebApp:
             self._last_level_scan_at = time.time()
         level_name = (candidate or "").strip()
         if level_name and status == "memory":
-            self._on_memory_level(level_name)
+            self._on_memory_level(candidate or level_name)
         elif level_name:
             with self.cfg_lock:
                 profiles = dict(self.cfg.get("level_profiles") or {})
@@ -1642,12 +1646,22 @@ class GDQuietWebApp:
         matches that ID (no "misread ID" look-alikes) and a name only matches the
         same name (no fuzzy spelling, so "Clubstep 2" never becomes "Clubstep").
         """
-        name, level_id = split_level_id(label)
+        name = getattr(label, "level_name", None)
+        level_id = getattr(label, "level_id", None)
+        if name is None:
+            name, level_id = split_level_id(str(label))
+        level_id = clean_level_id(level_id)
         with self.cfg_lock:
             profiles = dict(self.cfg.get("level_profiles") or {})
         key: str | None = None
         if level_id:
-            key = find_matching_profile(profiles, label) or level_key(name, level_id)
+            key = next(
+                (
+                    k for k, p in profiles.items()
+                    if isinstance(p, dict) and (k == f"id:{level_id}" or clean_level_id(p.get("level_id")) == level_id)
+                ),
+                level_key(name, level_id),
+            )
         else:
             wanted = profile_key(name)
             if not wanted:
@@ -1663,7 +1677,7 @@ class GDQuietWebApp:
                     wanted,
                 )
         if key != self._active_level_key:
-            self._activate_level_profile(label, key, exact=True)
+            self._activate_level_profile(str(label), key, exact=True, parts=(name, level_id))
 
     def _level_mute_gate_text(self, cfg_copy: dict[str, Any]) -> str:
         if not (cfg_copy.get("level_only_mute", False) and cfg_copy.get("level_label_enabled", False)):

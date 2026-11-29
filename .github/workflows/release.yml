@@ -108,6 +108,48 @@ jobs:
         with:
           merge-multiple: true
           path: out
+      # Older GD Quiet versions only show the newest release's notes in their
+      # update banner, so list the last few releases' notes here too. Newer
+      # versions combine the notes themselves and skip this section.
+      - name: Collect earlier patch notes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh api "repos/${{ github.repository }}/releases?per_page=30" > out/releases.json || echo "[]" > out/releases.json
+          python3 - <<'PY'
+          import json, os, re
+          tag = os.environ["TAG"]
+          beta = "-" in tag
+          def key(t):
+              return tuple(int(x) for x in re.findall(r"\d+", t.split("-")[0]))
+          def whats_new(body):
+              text = (body or "").replace("\r\n", "\n")
+              start = text.find("### What's New")
+              if start >= 0:
+                  text = text[start + len("### What's New"):]
+              for marker in ("\n---", "### Earlier updates", "### Install GD Quiet"):
+                  end = text.find(marker)
+                  if end >= 0:
+                      text = text[:end]
+              return text.strip()
+          earlier = []
+          for r in json.load(open("out/releases.json")):
+              t = str(r.get("tag_name") or "")
+              if r.get("draft") or t == tag or not t.startswith("v") or (r.get("prerelease") and not beta):
+                  continue
+              if key(t) <= key(tag):
+                  notes = whats_new(r.get("body"))
+                  if notes:
+                      earlier.append((key(t), t, notes))
+          earlier.sort(reverse=True)
+          with open("out/earlier_notes.md", "w", encoding="utf-8") as fh:
+              if earlier:
+                  fh.write("### Earlier updates\n\n")
+                  for _k, t, notes in earlier[:8]:
+                      fh.write(f"#### {t}\n{notes}\n\n")
+          PY
       - name: Build release body
         shell: bash
         env:
@@ -123,6 +165,9 @@ jobs:
               echo ""
               echo "$NOTES"
               echo ""
+            fi
+            if [ -s out/earlier_notes.md ]; then
+              cat out/earlier_notes.md
             fi
             echo "---"
             echo ""

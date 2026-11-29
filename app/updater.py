@@ -15,9 +15,12 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.9.7"
-PATCH_NOTES = """\n- Game memory now works on older Geometry Dash versions too: 2.113 and 2.200 to 2.205 (32-bit), as well as 2.206 and newer (64-bit). Support for the older versions is new, so tell us if it doesn't work on yours
-- New Geometry Dash version picker on the Game memory tab. Auto-detect (the default) works it out for you and shows which one it found
+APP_VERSION = "4.9.8"
+PATCH_NOTES = """\
+- If you skipped some updates, the update banner now shows what changed in every version since yours, not just the newest one
+- Game memory: levels with brackets in their name, like "Bloodbath (2019)", are no longer mistaken for a level ID
+- Game memory: local and editor levels (no level ID) now get their name from memory too
+- Game memory uses less CPU while you're in the menus
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
@@ -166,6 +169,83 @@ def _fallback_latest_from_web(current_version: str, timeout_s: float) -> UpdateI
     )
 
 
+# Headings the release workflow writes around each release's own notes.
+_WHATS_NEW = "### What's New"
+_NOTES_END_MARKERS = ("\n---", "### Earlier updates", "### Install GD Quiet")
+_combined_notes_cache: dict[tuple[str, str, bool], str] = {}
+
+
+def release_whats_new(body: str) -> str:
+    """Just this release's own patch notes from its GitHub release body."""
+    text = (body or "").replace("\r\n", "\n")
+    start = text.find(_WHATS_NEW)
+    if start >= 0:
+        text = text[start + len(_WHATS_NEW):]
+    for marker in _NOTES_END_MARKERS:
+        end = text.find(marker)
+        if end >= 0:
+            text = text[:end]
+    return text.strip()
+
+
+def combined_release_notes(
+    releases: list, current_version: str, latest_version: str, include_prereleases: bool
+) -> str:
+    """Patch notes of every release after `current_version` up to `latest_version`,
+    newest first, each under its own version heading. "" when there's only one
+    (then the latest release's own notes are shown as before)."""
+    newer = []
+    for release in releases:
+        if not isinstance(release, dict) or release.get("draft"):
+            continue
+        if release.get("prerelease") and not include_prereleases:
+            continue
+        tag = str(release.get("tag_name") or "").strip()
+        if not _VERSION_RE.fullmatch(tag):
+            continue
+        version = tag.lstrip("vV")
+        if is_newer_version(version, current_version) and _compare_versions(version, latest_version) <= 0:
+            newer.append((version, release))
+    if len(newer) <= 1:
+        return ""
+    newer.sort(key=cmp_to_key(lambda a, b: _compare_versions(b[0], a[0])))
+    parts = []
+    for version, release in newer:
+        notes = release_whats_new(str(release.get("body") or "")) or "- No notes for this version."
+        parts.append(f"### v{version}\n{notes}")
+    return "\n\n".join(parts)
+
+
+def _fetch_release_list(current_version: str, timeout_s: float) -> list | None:
+    req = urllib.request.Request(
+        RELEASES_LIST_API_URL,
+        headers={"Accept": "application/vnd.github+json", "User-Agent": f"GDQuiet/{current_version}"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return None
+    return data if isinstance(data, list) else None
+
+
+def _notes_since(
+    current_version: str, latest_version: str, include_prereleases: bool, timeout_s: float,
+    releases: list | None = None,
+) -> str:
+    """Combined notes for someone more than one version behind (cached per version pair)."""
+    key = (current_version, latest_version, include_prereleases)
+    if key in _combined_notes_cache:
+        return _combined_notes_cache[key]
+    if releases is None:
+        releases = _fetch_release_list(current_version, timeout_s)
+        if releases is None:
+            return ""  # try again next check; the latest release's notes are shown meanwhile
+    notes = combined_release_notes(releases, current_version, latest_version, include_prereleases)
+    _combined_notes_cache[key] = notes
+    return notes
+
+
 def check_for_update(
     current_version: str = APP_VERSION,
     timeout_s: float = 10.0,
@@ -195,6 +275,7 @@ def check_for_update(
                 return fallback
         raise UpdateError(f"Update check failed: {exc}") from exc
 
+    release_list = data if isinstance(data, list) else None
     if include_prereleases and isinstance(data, list):
         releases = [
             release
@@ -246,6 +327,11 @@ def check_for_update(
     sha256 = digest[7:].strip().lower() if digest.lower().startswith("sha256:") else ""
 
     available = bool(download_url) and is_newer_version(latest_version, current_version)
+    if available:
+        # Several versions behind: show every version's notes, not just the newest.
+        combined = _notes_since(current_version, latest_version, include_prereleases, timeout_s, release_list)
+        if combined:
+            release_notes = combined
     return UpdateInfo(
         current_version=current_version,
         latest_version=latest_version,

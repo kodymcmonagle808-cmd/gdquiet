@@ -209,6 +209,15 @@ def _level_id_at(raw: bytes, offset: int) -> int | None:
     return level_id if level_id >= 0 and a - b == level_id else None
 
 
+def _plausible_level_id(raw: bytes, offset: int) -> bool:
+    """A level-ID triple worth checking: a real ID, or ID 0 (a local or editor
+    level) whose random part isn't zero, so plain zeroed memory doesn't count."""
+    level_id = _level_id_at(raw, offset)
+    if level_id is None:
+        return False
+    return level_id > 0 or struct.unpack_from("<i", raw, offset)[0] != 0
+
+
 def find_level_layout(raw: bytes, read_heap: Any = None, layout: Layout = X64) -> tuple[int, int] | None:
     """(name offset, ID offset) in a GJGameLevel. GD stores the level ID just
     before the name as an anti-cheat triple (a, b, id) with a - b == id; there
@@ -218,8 +227,7 @@ def find_level_layout(raw: bytes, read_heap: Any = None, layout: Layout = X64) -
     for off in range(0x40, len(raw) - size + 1, layout.ptr):
         for gap in (4, 0):
             id_off = off - 12 - gap
-            level_id = _level_id_at(raw, id_off)
-            if not level_id:
+            if not _plausible_level_id(raw, id_off):
                 continue
             name = parse_gd_string(raw[off:off + size], read_heap, layout)
             if name and name.strip():
@@ -266,6 +274,7 @@ class GameLevelReader:
     PLAY_SCAN = 0x4000     # bytes of PlayLayer searched for the level pointer
     LEVEL_SCAN = 0x600     # bytes of GJGameLevel searched for the name and ID
     RETRY_S = 5.0
+    PLAY_SEARCH_S = 0.2    # in the menus, look for a PlayLayer this often (not every frame)
 
     def __init__(self, process_name: str = "geometrydash.exe", version: str = "auto") -> None:
         self.process_name = process_name.lower()
@@ -295,6 +304,7 @@ class GameLevelReader:
         self._id_off: int | None = None
         self._label: tuple[int, int] | None = None   # (PlayLayer offset, string offset) of the % label
         self._label_search_at = 0.0
+        self._play_search_at = 0.0
 
     # ---- process access ----
 
@@ -442,7 +452,12 @@ class GameLevelReader:
             self.status, self.message = "unavailable", "Geometry Dash's memory changed; looking again."
             return None
         if self._play_off is None:
-            self._play_off = self._find_pointer(gm, self.GM_SCAN, "PlayLayer")
+            # Until a level has been opened this means searching GameManager
+            # (hundreds of reads), so in the menus only do it a few times a second.
+            now = time.monotonic()
+            if now - self._play_search_at >= self.PLAY_SEARCH_S:
+                self._play_search_at = now
+                self._play_off = self._find_pointer(gm, self.GM_SCAN, "PlayLayer")
             if self._play_off is None:
                 self.in_level = False
                 self.status, self.message = "menu", "Not in a level."

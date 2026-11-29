@@ -720,13 +720,29 @@ def same_level_label(a: str, b: str) -> bool:
     return level_name_similarity(name_a, name_b) >= LevelNameTracker.SIMILAR
 
 
-def memory_level_label(name: str, level_id: int, use_name: bool, use_id: bool) -> str | None:
+class MemoryLevelLabel(str):
+    """A level label read from game memory. It compares like the plain label
+    ("Clubstep (14)") but also carries the exact name and ID, so a name such as
+    "Bloodbath (2019)" is never taken apart as if it ended in a level ID."""
+
+    level_name: str
+    level_id: str | None
+
+    def __new__(cls, text: str, level_name: str, level_id: str | None) -> "MemoryLevelLabel":
+        obj = super().__new__(cls, text)
+        obj.level_name = level_name
+        obj.level_id = level_id
+        return obj
+
+
+def memory_level_label(name: str, level_id: int, use_name: bool, use_id: bool) -> MemoryLevelLabel | None:
     """The level label GD Quiet uses, built from what memory reading may read."""
     name = (name or "").strip()
     if use_id and level_id > 0:
-        return f"{name if use_name and name else f'Level {level_id}'} ({level_id})"
+        shown = name if use_name and name else f"Level {level_id}"
+        return MemoryLevelLabel(f"{shown} ({level_id})", shown, str(level_id))
     if use_name and name:
-        return name
+        return MemoryLevelLabel(name, name, None)
     return None
 
 

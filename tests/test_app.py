@@ -2487,6 +2487,69 @@ class GDQuietTests(unittest.TestCase):
                 app._cleanup_sync()
 
 
+class CombinedPatchNotesTests(unittest.TestCase):
+    """Several versions behind: the update banner lists every version's notes."""
+
+    @staticmethod
+    def release(tag: str, notes: str, prerelease: bool = False) -> dict:
+        body = f"### What's New\r\n\r\n{notes}\r\n\r\n### Earlier updates\n\n#### v0.0.1\n- old\n\n---\n\n### Install GD Quiet\nDownload..."
+        return {"tag_name": tag, "body": body, "prerelease": prerelease, "draft": False}
+
+    def test_only_this_releases_own_notes_are_taken(self) -> None:
+        self.assertEqual(updater.release_whats_new(self.release("v1.0.1", "- Fix A")["body"]), "- Fix A")
+        self.assertEqual(updater.release_whats_new("### What's New\n\n- B\n\n---\n\n### Install GD Quiet\nx"), "- B")
+
+    def test_combines_every_version_since_yours_newest_first(self) -> None:
+        releases = [
+            self.release("v4.9.7", "- Seven"),
+            self.release("v4.9.6", "- Six"),
+            self.release("v4.9.6-beta.1", "- Beta", prerelease=True),
+            self.release("v4.9.5", "- Five"),
+            self.release("v4.9.3", "- Three (already installed)"),
+        ]
+        notes = updater.combined_release_notes(releases, "4.9.4", "4.9.7", include_prereleases=False)
+        self.assertEqual(notes, "### v4.9.7\n- Seven\n\n### v4.9.6\n- Six\n\n### v4.9.5\n- Five")
+        self.assertNotIn("old", notes)          # no duplicated "Earlier updates" sections
+        # One version behind: nothing to combine, the latest release's notes are used as before.
+        self.assertEqual(updater.combined_release_notes(releases, "4.9.6", "4.9.7", False), "")
+        # Beta channel includes betas.
+        self.assertIn("v4.9.6-beta.1", updater.combined_release_notes(releases, "4.9.5", "4.9.7", True))
+
+    def test_update_check_uses_the_combined_notes(self) -> None:
+        import io
+        import json
+
+        latest = {
+            **self.release("v4.9.7", "- Seven"),
+            "html_url": "https://github.com/x/releases/v4.9.7",
+            "assets": [{"name": "GDQuiet-Setup.exe", "browser_download_url": "https://github.com/x/GDQuiet-Setup.exe",
+                        "size": 10, "digest": "sha256:" + "a" * 64}],
+        }
+        listing = [latest, self.release("v4.9.6", "- Six"), self.release("v4.9.5", "- Five")]
+
+        class Resp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                self.close()
+
+        responses = [Resp(json.dumps(latest).encode()), Resp(json.dumps(listing).encode())]
+        updater._combined_notes_cache.clear()
+        with patch("urllib.request.urlopen", side_effect=responses):
+            info = updater.check_for_update(current_version="4.9.4")
+        self.assertTrue(info.update_available)
+        self.assertTrue(info.release_notes.startswith("### v4.9.7\n- Seven"))
+        self.assertIn("### v4.9.5\n- Five", info.release_notes)
+        # If the list can't be fetched, the latest release's notes are shown as before.
+        updater._combined_notes_cache.clear()
+        with patch("urllib.request.urlopen", side_effect=[Resp(json.dumps(latest).encode()), OSError("offline")]):
+            info = updater.check_for_update(current_version="4.9.4")
+        self.assertIn("- Seven", info.release_notes)
+        self.assertNotIn("v4.9.5", info.release_notes)
+        updater._combined_notes_cache.clear()
+
+
 class UnmuteOnDeathTests(unittest.TestCase):
     """Dying past the mute % restores audio when the % freezes, not at the respawn."""
 
@@ -2642,6 +2705,15 @@ class RobustnessTests(unittest.TestCase):
             # A similar ID is a different level from memory (no "misread ID" guess).
             app._on_level_result("Clubstep (112)", "memory: Clubstep (112)", None, "memory")
             self.assertIn("id:112", levels())
+
+            # Brackets in a name read from memory stay part of the name.
+            label = screen_reader.memory_level_label("Bloodbath (2019)", 0, True, True)
+            app._on_level_result(label, f"memory: {label}", None, "memory")
+            self.assertNotIn("id:2019", levels())
+            self.assertEqual(levels()["bloodbath2019"]["name"], "Bloodbath (2019)")
+            label = screen_reader.memory_level_label("Bloodbath (2019)", 10565740, True, True)
+            app._on_level_result(label, f"memory: {label}", None, "memory")
+            self.assertEqual(app._active_level_key, "id:10565740")   # the saved Bloodbath, by ID
 
     def test_bad_setting_values_are_rejected_without_an_error(self) -> None:
         with web_app() as (_app, api):

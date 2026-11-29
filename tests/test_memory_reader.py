@@ -258,6 +258,40 @@ class OlderVersionTests(unittest.TestCase):
         self.assertIs(reader.layout, mr.X86)
         self.assertEqual(mr.GameLevelReader(version="nonsense").version, "auto")
 
+    def test_local_levels_with_id_0_are_found(self) -> None:
+        import struct
+
+        raw = bytearray(0x200)
+        struct.pack_into("<iii", raw, 0x148, 5821, 5821, 0)   # ID 0: random part equal to the seed
+        raw[0x158:0x178] = b"My level".ljust(16, b"\x00") + struct.pack("<QQ", 8, 15)
+        self.assertEqual(mr.find_level_fields(bytes(raw)), 0x158)
+        self.assertEqual(mr.level_from_raw(bytes(raw), 0x158), mr.LevelInfo("My level", 0))
+        # Zeroed memory before a string isn't mistaken for an ID-0 level.
+        struct.pack_into("<iii", raw, 0x148, 0, 0, 0)
+        self.assertIsNone(mr.find_level_fields(bytes(raw)))
+
+    def test_menus_do_not_search_for_the_play_layer_every_frame(self) -> None:
+        with patch.object(mr, "_kernel32"):
+            reader = mr.GameLevelReader()
+        gm = 0x300000
+        reader._gm_static, reader._vt = 0x1000, {"GameManager": 0xAAA, "PlayLayer": 0xBBB}
+        memory = {0x1000: gm, gm: 0xAAA}
+        with patch.object(reader, "_ensure_process", return_value=True), patch.object(
+            reader, "_qword", side_effect=lambda a: memory.get(a)
+        ), patch.object(reader, "_find_pointer", return_value=None) as search:
+            for _ in range(20):
+                self.assertIsNone(reader._play_layer())
+                self.assertIs(reader.in_level, False)
+        self.assertEqual(search.call_count, 1)   # once, not 20 times
+
+    def test_memory_labels_keep_exact_names_with_brackets(self) -> None:
+        label = sr.memory_level_label("Bloodbath (2019)", 0, use_name=True, use_id=True)
+        self.assertEqual(label, "Bloodbath (2019)")
+        self.assertEqual((label.level_name, label.level_id), ("Bloodbath (2019)", None))
+        label = sr.memory_level_label("Bloodbath (2019)", 10565740, use_name=True, use_id=True)
+        self.assertEqual(label, "Bloodbath (2019) (10565740)")
+        self.assertEqual((label.level_name, label.level_id), ("Bloodbath (2019)", "10565740"))
+
     def test_watcher_rebuilds_the_reader_when_the_version_changes(self) -> None:
         watcher = sr.ScreenPercentWatcher(get_settings=dict, on_reading=lambda _r: None)
         on = {"memory_reading_accepted": True, "memory_read_percent": True}
