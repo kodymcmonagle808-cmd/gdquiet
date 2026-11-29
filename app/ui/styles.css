@@ -307,6 +307,9 @@ h1{font-size:16.5px;font-weight:600;margin:0;letter-spacing:-.01em}
 /* ---------- settings page ---------- */
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
 .span2{grid-column:span 2}
+/* Two columns that each stack on their own, so a tall panel never leaves a gap beside a short one. */
+.cols-even{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+.settings-wide{margin-top:14px}
 .setrow{display:grid;grid-template-columns:minmax(0,1fr) 108px 48px;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
 .setrow .l{font-size:12.5px;color:var(--ink);line-height:1.35}
 .val{display:flex;align-items:center;gap:4px;justify-content:flex-end}
@@ -333,7 +336,7 @@ h1{font-size:16.5px;font-weight:600;margin:0;letter-spacing:-.01em}
   .app{grid-template-columns:1fr;height:auto}
   .sidebar{height:auto}
   main{padding:14px 16px 28px}
-  .cols,.test,.cols-deafen,.cols-cap,.grid{grid-template-columns:1fr}
+  .cols,.test,.cols-deafen,.cols-cap,.grid,.cols-even{grid-template-columns:1fr}
   .span2{grid-column:auto}
   .seen{border-left:0;border-top:1px solid var(--line);padding:10px 0 0}
   .stats{grid-template-columns:repeat(3,1fr)}

@@ -15,10 +15,8 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "5.1.0"
-PATCH_NOTES = """\n- New Processing tab: your FPS right now and on average, a graph of the last 3 minutes, and which levels lag the most (time spent well below your usual FPS), with a table of every level
-- FPS comes from Geometry Dash's own frame counter, so it needs game memory reading (the same warning applies). These stats stay on your PC
-- Optional server ping: times a connection to Geometry Dash's server every 30 seconds and graphs it. It's off until you turn it on, and it doesn't affect playing a level
+APP_VERSION = "5.1.1"
+PATCH_NOTES = """\n- Settings is laid out in two columns that stack on their own, so there are no more big empty gaps between sections
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

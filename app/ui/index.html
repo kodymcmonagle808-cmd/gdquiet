@@ -743,98 +743,104 @@
           <span class="saved"><span class="saved-txt">Saved</span></span>
         </div>
 
-        <div class="grid">
-          <div class="panel-group">
-            <div class="panel-title">Trigger &amp; muting</div>
-            <div class="panel pad-rows">
-              <div class="setrow"><span class="l">Audio action threshold</span><div class="val"><input class="inp" data-num-key="mute_at_percent" /><span class="unit">%</span></div><button type="button" class="apply" data-apply-key="mute_at_percent">Apply</button></div>
-              <div class="setrow"><span class="l">Audio action</span><div class="val"><div class="select-sm"><select class="inp" id="set-audio-mode"><option value="mute">Mute</option><option value="duck">Duck</option></select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg></div></div><button type="button" class="apply" id="set-apply-audio-mode">Apply</button></div>
-              <div class="setrow"><span class="l">Fade before threshold</span><div class="val"><div class="select-sm"><select class="inp" id="set-fade-mode"><option value="off">Off</option><option value="slow">Slow (15%)</option><option value="fast">Fast (5%)</option></select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg></div></div><button type="button" class="apply" id="set-apply-fade-mode">Apply</button></div>
-              <div class="setrow"><span class="l">Ducked app volume</span><div class="val"><input class="inp" data-num-key="ducking_volume" /><span class="unit">%</span></div><button type="button" class="apply" data-apply-key="ducking_volume">Apply</button></div>
-              <div class="setrow"><span class="l">Restore delay after death / exit</span><div class="val"><input class="inp" data-num-key="missing_timeout_s" /><span class="unit">sec</span></div><button type="button" class="apply" data-apply-key="missing_timeout_s">Apply</button></div>
-              <div class="setrow"><span class="l">Re-enforce interval (new streams)</span><div class="val"><input class="inp" data-num-key="remute_interval_s" /><span class="unit">sec</span></div><button type="button" class="apply" data-apply-key="remute_interval_s">Apply</button></div>
+        <div class="cols-even">
+          <div class="stack">
+            <div class="panel-group">
+              <div class="panel-title">Trigger &amp; muting</div>
+              <div class="panel pad-rows">
+                <div class="setrow"><span class="l">Audio action threshold</span><div class="val"><input class="inp" data-num-key="mute_at_percent" /><span class="unit">%</span></div><button type="button" class="apply" data-apply-key="mute_at_percent">Apply</button></div>
+                <div class="setrow"><span class="l">Audio action</span><div class="val"><div class="select-sm"><select class="inp" id="set-audio-mode"><option value="mute">Mute</option><option value="duck">Duck</option></select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg></div></div><button type="button" class="apply" id="set-apply-audio-mode">Apply</button></div>
+                <div class="setrow"><span class="l">Fade before threshold</span><div class="val"><div class="select-sm"><select class="inp" id="set-fade-mode"><option value="off">Off</option><option value="slow">Slow (15%)</option><option value="fast">Fast (5%)</option></select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg></div></div><button type="button" class="apply" id="set-apply-fade-mode">Apply</button></div>
+                <div class="setrow"><span class="l">Ducked app volume</span><div class="val"><input class="inp" data-num-key="ducking_volume" /><span class="unit">%</span></div><button type="button" class="apply" data-apply-key="ducking_volume">Apply</button></div>
+                <div class="setrow"><span class="l">Restore delay after death / exit</span><div class="val"><input class="inp" data-num-key="missing_timeout_s" /><span class="unit">sec</span></div><button type="button" class="apply" data-apply-key="missing_timeout_s">Apply</button></div>
+                <div class="setrow"><span class="l">Re-enforce interval (new streams)</span><div class="val"><input class="inp" data-num-key="remute_interval_s" /><span class="unit">sec</span></div><button type="button" class="apply" data-apply-key="remute_interval_s">Apply</button></div>
 
-              <div class="togrow"><span>Restore audio &amp; undeafen as soon as you die</span><button type="button" class="toggle" data-bool-key="unmute_on_death" aria-label="Restore audio and undeafen as soon as you die"></button></div>
-              <div class="togrow"><span>Restore audio &amp; undeafen at 100%</span><button type="button" class="toggle" data-bool-key="unmute_at_100" aria-label="Restore audio and undeafen at 100%"></button></div>
-              <div class="togrow"><span>Show background audio processes</span><button type="button" class="toggle" data-bool-key="show_background_audio" aria-label="Show background audio processes"></button></div>
-              <div class="togrow"><span>Play sound chime on audio change</span><button type="button" class="toggle" data-bool-key="sound_feedback" aria-label="Play sound chime on audio change"></button></div>
+                <div class="togrow"><span>Restore audio &amp; undeafen as soon as you die</span><button type="button" class="toggle" data-bool-key="unmute_on_death" aria-label="Restore audio and undeafen as soon as you die"></button></div>
+                <div class="togrow"><span>Restore audio &amp; undeafen at 100%</span><button type="button" class="toggle" data-bool-key="unmute_at_100" aria-label="Restore audio and undeafen at 100%"></button></div>
+                <div class="togrow"><span>Show background audio processes</span><button type="button" class="toggle" data-bool-key="show_background_audio" aria-label="Show background audio processes"></button></div>
+                <div class="togrow"><span>Play sound chime on audio change</span><button type="button" class="toggle" data-bool-key="sound_feedback" aria-label="Play sound chime on audio change"></button></div>
+              </div>
+            </div>
+
+            <div class="panel-group">
+              <div class="panel-title">Discord &amp; levels</div>
+              <div class="panel pad-rows">
+                <div class="togrow"><span>Enable Discord auto-deafen</span><button type="button" class="toggle" data-bool-key="auto_deafen" aria-label="Enable Discord auto-deafen"></button></div>
+                <div class="setrow"><span class="l">Discord hotkey toggle cooldown</span><div class="val"><input class="inp" data-num-key="discord_cooldown_ms" /><span class="unit">ms</span></div><button type="button" class="apply" data-apply-key="discord_cooldown_ms">Apply</button></div>
+                <div class="togrow">
+                  <div><span>Per-level profiles from Eclipse label</span><span class="sub-desc">Reads the Eclipse {levelName} ({levelID}) label to load each level's settings. Adds a Levels tab to the sidebar.</span></div>
+                  <button type="button" class="toggle" data-bool-key="level_label_enabled" aria-label="Read level name from Eclipse label"></button>
+                </div>
+                <div class="togrow" id="set-level-only-row" hidden>
+                  <div><span>Only use each level's %</span><span class="sub-desc">Never uses the overall %: apps are only muted on levels switched on in the Levels tab, at that level's %.</span></div>
+                  <button type="button" class="toggle" data-bool-key="level_only_mute" aria-label="Only use each level's %"></button>
+                </div>
+                <div class="togrow" id="set-auto-add-row" hidden>
+                  <div><span>Auto-add levels</span><span class="sub-desc">Adds levels you play to the Levels tab with their name and ID (needs the {levelName} ({levelID}) label, or level reading on the Game memory tab), switched off with no % until you set one.</span></div>
+                  <button type="button" class="toggle" data-bool-key="level_auto_add" aria-label="Auto-add levels"></button>
+                </div>
+                <div class="togrow" id="set-demons-only-row" hidden>
+                  <div><span>Only mute on demons</span><span class="sub-desc">Levels that aren't demons never mute. Needs level reading on the Game memory tab to know a level's difficulty; until it's known, levels mute as usual.</span></div>
+                  <button type="button" class="toggle" data-bool-key="level_demons_only" aria-label="Only mute on demons"></button>
+                </div>
+                <div class="togrow" id="set-diff-start-row" hidden>
+                  <div><span>Starting % by difficulty</span><span class="sub-desc">Auto-added levels get the % below for their difficulty and start switched on. Leave a box empty for no %. Needs level reading on the Game memory tab.</span></div>
+                  <button type="button" class="toggle" data-bool-key="level_difficulty_start" aria-label="Starting percent by difficulty"></button>
+                </div>
+                <div class="diff-pcts" id="set-diff-pcts" hidden></div>
+              </div>
             </div>
           </div>
 
-          <div class="panel-group">
-            <div class="panel-title">Audio in recordings</div>
-            <div class="panel pad-rows">
-              <div class="togrow"><div><span>Keep audio in recordings</span><span class="sub-desc">When GD Quiet mutes, apps go quiet for you but OBS still records them. Geometry Dash is never muted. Follow the steps below to set it up.</span></div><button type="button" class="toggle" data-bool-key="keep_audio_in_recordings" aria-label="Keep audio in recordings"></button></div>
-              <div id="rec-steps">
-                <div class="setrow recrow"><span class="l"><span class="step-n">1</span>Listening output<span class="sub-desc">Where you hear things: your mixer or headphones. Geometry Dash always plays here and is never muted. Pick one and press Apply.</span></span><div class="val"><div class="select-sm"><select class="inp" id="set-listening-output" aria-label="Listening output"></select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg></div></div><button type="button" class="apply" id="set-apply-listening-output">Apply</button></div>
-                <div class="setrow recrow"><span class="l"><span class="step-n">2</span>Recording output<span class="sub-desc">Pick an output you don't listen to, like Speakers (Realtek(R) Audio). When GD Quiet mutes, muted apps like YouTube move here instead of going silent. It's muted so you don't hear it, but OBS can still record it. Press Apply. Don't pick it as your speakers in Windows, Discord or games, or you'll hear nothing.</span><span class="sub-desc rec-live" id="recording-status"></span></span><div class="val"><div class="select-sm"><select class="inp" id="set-recording-output" aria-label="Recording output"><option value="">Choose...</option></select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg></div></div><button type="button" class="apply" id="set-apply-recording-output">Apply</button></div>
-                <div class="setrow recrow"><span class="l"><span class="step-n">3</span>Name it "GD Quiet" <span class="opt-tag">optional</span><span class="sub-desc">Shows your recording output as "GD Quiet (Realtek(R) Audio)" in Windows and OBS, so it's easy to find. Restore name undoes it.</span></span><div class="val"><button type="button" class="apply" id="rec-restore-name-btn" hidden>Restore name</button></div><button type="button" class="apply" id="rec-name-btn">Rename</button></div>
-                <div class="setrow recrow"><span class="l"><span class="step-n">4</span>Add it in OBS<span class="sub-desc">In OBS, add an <b>Audio Output Capture</b> source and set its device to your recording output (or "GD Quiet" if you renamed it). That's what puts muted apps in your recordings.</span></span><div class="val"></div><span></span></div>
-                <div class="setrow recrow"><span class="l"><span class="step-n">5</span>Test it<span class="sub-desc">Play a YouTube video, then press Test. It checks that muted apps move and that OBS would still hear them.</span><span class="sub-desc rec-live" id="recording-test-msg"></span></span><div class="val"></div><button type="button" class="apply" id="recording-test-btn">Test</button></div>
+          <div class="stack">
+            <div class="panel-group">
+              <div class="panel-title">Audio in recordings</div>
+              <div class="panel pad-rows">
+                <div class="togrow"><div><span>Keep audio in recordings</span><span class="sub-desc">When GD Quiet mutes, apps go quiet for you but OBS still records them. Geometry Dash is never muted. Follow the steps below to set it up.</span></div><button type="button" class="toggle" data-bool-key="keep_audio_in_recordings" aria-label="Keep audio in recordings"></button></div>
+                <div id="rec-steps">
+                  <div class="setrow recrow"><span class="l"><span class="step-n">1</span>Listening output<span class="sub-desc">Where you hear things: your mixer or headphones. Geometry Dash always plays here and is never muted. Pick one and press Apply.</span></span><div class="val"><div class="select-sm"><select class="inp" id="set-listening-output" aria-label="Listening output"></select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg></div></div><button type="button" class="apply" id="set-apply-listening-output">Apply</button></div>
+                  <div class="setrow recrow"><span class="l"><span class="step-n">2</span>Recording output<span class="sub-desc">Pick an output you don't listen to, like Speakers (Realtek(R) Audio). When GD Quiet mutes, muted apps like YouTube move here instead of going silent. It's muted so you don't hear it, but OBS can still record it. Press Apply. Don't pick it as your speakers in Windows, Discord or games, or you'll hear nothing.</span><span class="sub-desc rec-live" id="recording-status"></span></span><div class="val"><div class="select-sm"><select class="inp" id="set-recording-output" aria-label="Recording output"><option value="">Choose...</option></select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg></div></div><button type="button" class="apply" id="set-apply-recording-output">Apply</button></div>
+                  <div class="setrow recrow"><span class="l"><span class="step-n">3</span>Name it "GD Quiet" <span class="opt-tag">optional</span><span class="sub-desc">Shows your recording output as "GD Quiet (Realtek(R) Audio)" in Windows and OBS, so it's easy to find. Restore name undoes it.</span></span><div class="val"><button type="button" class="apply" id="rec-restore-name-btn" hidden>Restore name</button></div><button type="button" class="apply" id="rec-name-btn">Rename</button></div>
+                  <div class="setrow recrow"><span class="l"><span class="step-n">4</span>Add it in OBS<span class="sub-desc">In OBS, add an <b>Audio Output Capture</b> source and set its device to your recording output (or "GD Quiet" if you renamed it). That's what puts muted apps in your recordings.</span></span><div class="val"></div><span></span></div>
+                  <div class="setrow recrow"><span class="l"><span class="step-n">5</span>Test it<span class="sub-desc">Play a YouTube video, then press Test. It checks that muted apps move and that OBS would still hear them.</span><span class="sub-desc rec-live" id="recording-test-msg"></span></span><div class="val"></div><button type="button" class="apply" id="recording-test-btn">Test</button></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel-group">
+              <div class="panel-title">OCR &amp; screen capture</div>
+              <div class="panel pad-rows">
+                <div class="togrow"><span>Enable screen percentage watching</span><button type="button" class="toggle" data-bool-key="watch_enabled" aria-label="Enable screen percentage watching"></button></div>
+                <div class="setrow"><span class="l">Scan interval while playing</span><div class="val"><input class="inp" data-num-key="scan_interval_playing_ms" /><span class="unit">ms</span></div><button type="button" class="apply" data-apply-key="scan_interval_playing_ms">Apply</button></div>
+                <div class="setrow"><span class="l">Scan interval in menus / idle</span><div class="val"><input class="inp" data-num-key="scan_interval_idle_ms" /><span class="unit">ms</span></div><button type="button" class="apply" data-apply-key="scan_interval_idle_ms">Apply</button></div>
+                <div class="setrow"><span class="l">Live preview refresh interval</span><div class="val"><input class="inp" data-num-key="preview_interval_ms" /><span class="unit">ms</span></div><button type="button" class="apply" data-apply-key="preview_interval_ms">Apply</button></div>
+                <div class="setrow"><span class="l">Screen test duration</span><div class="val"><input class="inp" data-num-key="test_duration_s" /><span class="unit">sec</span></div><button type="button" class="apply" data-apply-key="test_duration_s">Apply</button></div>
+              </div>
+            </div>
+
+            <div class="panel-group">
+              <div class="panel-title">Window &amp; updates</div>
+              <div class="panel pad-rows">
+                <div class="togrow"><span>Always on top</span><button type="button" class="toggle" data-bool-key="always_on_top" aria-label="Always on top"></button></div>
+                <div class="togrow"><span>Start minimized</span><button type="button" class="toggle" data-bool-key="start_minimized" aria-label="Start minimized"></button></div>
+                <div class="togrow"><span>Close to system tray</span><button type="button" class="toggle" data-bool-key="close_to_tray" aria-label="Close to system tray"></button></div>
+                <div class="togrow"><span>Automatically check for updates</span><button type="button" class="toggle" data-bool-key="auto_check_updates" aria-label="Automatically check for updates"></button></div>
+                <div class="togrow">
+                  <div><span>Beta updates (opt in)</span><span class="sub-desc">Receive prerelease beta versions when checking for updates.</span></div>
+                  <button type="button" class="toggle" data-bool-key="beta_updates" aria-label="Beta updates opt in"></button>
+                </div>
+                <div class="panel-foot-inner">
+                  <button type="button" class="btn ghost sm" id="settings-check-updates-btn">Check for updates now</button>
+                  <button type="button" class="btn ghost sm" id="settings-downgrade-btn" style="display:none">Downgrade to latest stable</button>
+                </div>
+                <p class="set-note" id="settings-beta-note" style="display:none"></p>
               </div>
             </div>
           </div>
+        </div>
 
+        <div class="stack settings-wide">
           <div class="panel-group">
-            <div class="panel-title">OCR &amp; screen capture</div>
-            <div class="panel pad-rows">
-              <div class="togrow"><span>Enable screen percentage watching</span><button type="button" class="toggle" data-bool-key="watch_enabled" aria-label="Enable screen percentage watching"></button></div>
-              <div class="setrow"><span class="l">Scan interval while playing</span><div class="val"><input class="inp" data-num-key="scan_interval_playing_ms" /><span class="unit">ms</span></div><button type="button" class="apply" data-apply-key="scan_interval_playing_ms">Apply</button></div>
-              <div class="setrow"><span class="l">Scan interval in menus / idle</span><div class="val"><input class="inp" data-num-key="scan_interval_idle_ms" /><span class="unit">ms</span></div><button type="button" class="apply" data-apply-key="scan_interval_idle_ms">Apply</button></div>
-              <div class="setrow"><span class="l">Live preview refresh interval</span><div class="val"><input class="inp" data-num-key="preview_interval_ms" /><span class="unit">ms</span></div><button type="button" class="apply" data-apply-key="preview_interval_ms">Apply</button></div>
-              <div class="setrow"><span class="l">Screen test duration</span><div class="val"><input class="inp" data-num-key="test_duration_s" /><span class="unit">sec</span></div><button type="button" class="apply" data-apply-key="test_duration_s">Apply</button></div>
-            </div>
-          </div>
-
-          <div class="panel-group">
-            <div class="panel-title">Discord &amp; levels</div>
-            <div class="panel pad-rows">
-              <div class="togrow"><span>Enable Discord auto-deafen</span><button type="button" class="toggle" data-bool-key="auto_deafen" aria-label="Enable Discord auto-deafen"></button></div>
-              <div class="setrow"><span class="l">Discord hotkey toggle cooldown</span><div class="val"><input class="inp" data-num-key="discord_cooldown_ms" /><span class="unit">ms</span></div><button type="button" class="apply" data-apply-key="discord_cooldown_ms">Apply</button></div>
-              <div class="togrow">
-                <div><span>Per-level profiles from Eclipse label</span><span class="sub-desc">Reads the Eclipse {levelName} ({levelID}) label to load each level's settings. Adds a Levels tab to the sidebar.</span></div>
-                <button type="button" class="toggle" data-bool-key="level_label_enabled" aria-label="Read level name from Eclipse label"></button>
-              </div>
-              <div class="togrow" id="set-level-only-row" hidden>
-                <div><span>Only use each level's %</span><span class="sub-desc">Never uses the overall %: apps are only muted on levels switched on in the Levels tab, at that level's %.</span></div>
-                <button type="button" class="toggle" data-bool-key="level_only_mute" aria-label="Only use each level's %"></button>
-              </div>
-              <div class="togrow" id="set-auto-add-row" hidden>
-                <div><span>Auto-add levels</span><span class="sub-desc">Adds levels you play to the Levels tab with their name and ID (needs the {levelName} ({levelID}) label, or level reading on the Game memory tab), switched off with no % until you set one.</span></div>
-                <button type="button" class="toggle" data-bool-key="level_auto_add" aria-label="Auto-add levels"></button>
-              </div>
-              <div class="togrow" id="set-demons-only-row" hidden>
-                <div><span>Only mute on demons</span><span class="sub-desc">Levels that aren't demons never mute. Needs level reading on the Game memory tab to know a level's difficulty; until it's known, levels mute as usual.</span></div>
-                <button type="button" class="toggle" data-bool-key="level_demons_only" aria-label="Only mute on demons"></button>
-              </div>
-              <div class="togrow" id="set-diff-start-row" hidden>
-                <div><span>Starting % by difficulty</span><span class="sub-desc">Auto-added levels get the % below for their difficulty and start switched on. Leave a box empty for no %. Needs level reading on the Game memory tab.</span></div>
-                <button type="button" class="toggle" data-bool-key="level_difficulty_start" aria-label="Starting percent by difficulty"></button>
-              </div>
-              <div class="diff-pcts" id="set-diff-pcts" hidden></div>
-            </div>
-          </div>
-
-          <div class="panel-group">
-            <div class="panel-title">Window &amp; updates</div>
-            <div class="panel pad-rows">
-              <div class="togrow"><span>Always on top</span><button type="button" class="toggle" data-bool-key="always_on_top" aria-label="Always on top"></button></div>
-              <div class="togrow"><span>Start minimized</span><button type="button" class="toggle" data-bool-key="start_minimized" aria-label="Start minimized"></button></div>
-              <div class="togrow"><span>Close to system tray</span><button type="button" class="toggle" data-bool-key="close_to_tray" aria-label="Close to system tray"></button></div>
-              <div class="togrow"><span>Automatically check for updates</span><button type="button" class="toggle" data-bool-key="auto_check_updates" aria-label="Automatically check for updates"></button></div>
-              <div class="togrow">
-                <div><span>Beta updates (opt in)</span><span class="sub-desc">Receive prerelease beta versions when checking for updates.</span></div>
-                <button type="button" class="toggle" data-bool-key="beta_updates" aria-label="Beta updates opt in"></button>
-              </div>
-              <div class="panel-foot-inner">
-                <button type="button" class="btn ghost sm" id="settings-check-updates-btn">Check for updates now</button>
-                <button type="button" class="btn ghost sm" id="settings-downgrade-btn" style="display:none">Downgrade to latest stable</button>
-              </div>
-              <p class="set-note" id="settings-beta-note" style="display:none"></p>
-            </div>
-          </div>
-
-          <div class="panel-group span2">
             <div class="panel-head-row">
               <div class="panel-title">OBS Studio overlay (560 &times; 300 browser source)</div>
               <span class="okbadge off" id="obs-status-badge"><span class="dot"></span><span id="obs-status-txt">Stopped</span></span>
@@ -849,7 +855,7 @@
             </div>
           </div>
 
-          <div class="panel-group span2">
+          <div class="panel-group">
             <div class="panel-title">Configuration file</div>
             <div class="panel pad">
               <div class="path-row">
