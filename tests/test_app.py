@@ -2715,6 +2715,53 @@ class RobustnessTests(unittest.TestCase):
             app._on_level_result(label, f"memory: {label}", None, "memory")
             self.assertEqual(app._active_level_key, "id:10565740")   # the saved Bloodbath, by ID
 
+    def test_difficulty_is_shown_and_options_work(self) -> None:
+        cfg = dict(
+            config.DEFAULT_CONFIG,
+            level_auto_add=True,
+            level_label_enabled=True,
+            level_profiles={"id:14": {"name": "Clubstep", "level_id": "14", "enabled": True, "mute_at_percent": 50.0}},
+        )
+        mem = screen_reader.memory_level_label
+        with web_app(cfg) as (app, api):
+            levels = lambda: app._snapshot_cfg()["level_profiles"]  # noqa: E731
+
+            # A saved level picks up its stars and difficulty, and the Levels tab shows them.
+            app._on_level_result(mem("Clubstep", 14, True, True, 14, "medium_demon"), "", None, "memory")
+            row = next(r for r in api.get_state()["levels"] if r["key"] == "id:14")
+            self.assertEqual((row["stars"], row["difficulty_name"]), (14, "Medium Demon"))
+
+            # Off by default: a new level is added switched off with no %, but with its difficulty.
+            app._on_level_result(mem("Bloodbath", 10565740, True, True, 10, "extreme_demon"), "", None, "memory")
+            self.assertIsNone(levels()["id:10565740"]["mute_at_percent"])
+            self.assertFalse(levels()["id:10565740"]["enabled"])
+            self.assertEqual(levels()["id:10565740"]["difficulty"], "extreme_demon")
+
+            # Starting % by difficulty: new levels get it and start switched on.
+            api.set_setting("level_difficulty_start", True)
+            app._on_level_result(mem("Sonic Wave", 26681070, True, True, 10, "extreme_demon"), "", None, "memory")
+            self.assertEqual(levels()["id:26681070"]["mute_at_percent"], 30.0)
+            self.assertTrue(levels()["id:26681070"]["enabled"])
+            api.set_difficulty_start_pct("insane", "75")
+            app._on_level_result(mem("Some insane", 555, True, True, 8, "insane"), "", None, "memory")
+            self.assertEqual(levels()["id:555"]["mute_at_percent"], 75.0)
+            api.set_difficulty_start_pct("insane", "")               # cleared: no %
+            app._on_level_result(mem("Other insane", 556, True, True, 9, "insane"), "", None, "memory")
+            self.assertIsNone(levels()["id:556"]["mute_at_percent"])
+            self.assertEqual(api.set_difficulty_start_pct("nonsense", 5)["cfg"]["level_difficulty_start_pct"],
+                             app._snapshot_cfg()["level_difficulty_start_pct"])
+
+            # Only mute on demons: an insane level never mutes, a demon does, unknown does.
+            self.assertTrue(app._level_allows_mute())                 # on the 556 insane level, option off
+            api.set_setting("level_demons_only", True)
+            self.assertFalse(app._level_allows_mute())
+            self.assertIn("not a demon", app._level_mute_gate_text(app._snapshot_cfg()))
+            app._on_level_result(mem("Clubstep", 14, True, True, 14, "medium_demon"), "", None, "memory")
+            self.assertTrue(app._level_allows_mute())
+            app._on_level_result(None, None, None, "no_window")         # GD closed: difficulty forgotten
+            self.assertIsNone(app._active_level_difficulty)
+            self.assertTrue(app._level_allows_mute())
+
     def test_bad_setting_values_are_rejected_without_an_error(self) -> None:
         with web_app() as (_app, api):
             st = api.set_setting("mute_at_percent", "abc")

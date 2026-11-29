@@ -24,7 +24,7 @@ from diagnostics import build_report, install_crash_logging, log, setup_logging
 from level_sync import LevelSync
 from config import DEFAULT_CONFIG, app_data_dir, config_path, load_config, save_config
 from discord_hotkey import DiscordDeafenController, GlobalHotkeyWatcher, send_hotkey
-from memory_reader import GD_VERSIONS
+from memory_reader import DIFFICULTIES, DIFFICULTY_NAMES, GD_VERSIONS, is_demon_difficulty
 from obs_overlay import OverlayServer
 from profiles import (
     apply_level_profile,
@@ -266,6 +266,8 @@ class GDQuietWebApp:
         self._beta_notice = ""
         self._active_level_name = ""
         self._active_level_key = ""
+        # Difficulty of the level being played (a memory_reader.DIFFICULTIES key), if known.
+        self._active_level_difficulty: str | None = None
         self._tray_audio_override: bool | None = None
         self.tray_icon: Any | None = None
 
@@ -747,6 +749,15 @@ class GDQuietWebApp:
             "account": self.auth.to_state(),
             "level_sync": self.level_sync.to_state(),
             "levels": self._levels_state(cfg_copy),
+            "difficulties": [
+                {
+                    "id": d,
+                    "name": DIFFICULTY_NAMES[d],
+                    "start_pct": (cfg_copy.get("level_difficulty_start_pct") or {}).get(d)
+                    if isinstance(cfg_copy.get("level_difficulty_start_pct"), dict) else None,
+                }
+                for d in DIFFICULTIES
+            ],
             "beta_updates_notice": self._beta_notice,
             "memory_reading": self._memory_reading_state(cfg_copy),
             "pending_update": pending_upd,
@@ -892,6 +903,7 @@ class GDQuietWebApp:
             if not value:
                 self._active_level_name = ""
                 self._active_level_key = ""
+                self._active_level_difficulty = None
                 self._last_level_label_raw = ""
                 self._level_detection_error = ""
                 self._level_scan_status = "idle"
@@ -1224,10 +1236,60 @@ class GDQuietWebApp:
         """With "Only use each level's %", muting needs a switched-on level with its
         own % being played; the overall % is never used."""
         with self.cfg_lock:
-            if not (self.cfg.get("level_only_mute", False) and self.cfg.get("level_label_enabled", False)):
+            levels_on = bool(self.cfg.get("level_label_enabled", False))
+            if levels_on and self.cfg.get("level_demons_only", False) and self._known_non_demon():
+                return False  # "Only mute on demons", and this level isn't one
+            if not (self.cfg.get("level_only_mute", False) and levels_on):
                 return True
             profile = (self.cfg.get("level_profiles") or {}).get(self._active_level_key)
         return isinstance(profile, dict) and profile_enabled(profile) and profile_threshold(profile) is not None
+
+    def _active_difficulty(self) -> str | None:
+        """Difficulty of the level being played: read from memory, else saved on its level."""
+        if self._active_level_difficulty:
+            return self._active_level_difficulty
+        profile = (self.cfg.get("level_profiles") or {}).get(self._active_level_key)
+        difficulty = profile.get("difficulty") if isinstance(profile, dict) else None
+        return str(difficulty) if difficulty else None
+
+    def _known_non_demon(self) -> bool:
+        """True only when the level's difficulty is known and it isn't a demon.
+        An unknown difficulty (no level read from memory yet) never blocks muting."""
+        difficulty = self._active_difficulty()
+        return bool(difficulty) and not is_demon_difficulty(difficulty)
+
+    def _starting_percent(self, difficulty: str | None) -> float | None:
+        """The starting % for a new level of this difficulty, if that option is on."""
+        if not difficulty or not self.cfg.get("level_difficulty_start", False):
+            return None
+        table = self.cfg.get("level_difficulty_start_pct") or {}
+        value = table.get(difficulty) if isinstance(table, dict) else None
+        try:
+            return None if value in (None, "") else round(max(0.0, min(100.0, float(value))), 3)
+        except (TypeError, ValueError):
+            return None
+
+    def set_difficulty_start_pct(self, difficulty: str, value: Any) -> dict[str, Any]:
+        """Set (or clear, with an empty value) the starting % for one difficulty."""
+        if difficulty not in DIFFICULTIES:
+            return self.get_state()
+        if value is None or str(value).strip() == "":
+            pct: float | None = None
+        else:
+            try:
+                pct = round(max(0.0, min(100.0, float(value))), 3)
+            except (TypeError, ValueError):
+                self._footer_message = "That needs to be a number."
+                return self.get_state()
+            if pct != pct:
+                return self.get_state()
+        with self.cfg_lock:
+            table = dict(self.cfg.get("level_difficulty_start_pct") or {})
+            table[difficulty] = pct
+            self.cfg["level_difficulty_start_pct"] = table
+        self._save_cfg()
+        log().info("Starting %% for %s set to %s", difficulty, pct)
+        return self.get_state()
 
     def _apply_enabled_level(self, profile: dict[str, Any]) -> bool:
         """Apply a switched-on level's settings and make sure watching is on.
@@ -1265,6 +1327,7 @@ class GDQuietWebApp:
                 self.cfg["level_profiles"] = merged
                 if self._active_level_key in removed:
                     self._active_level_key = ""
+                    self._active_level_difficulty = None
                     self._active_level_name = ""
         if removed:
             self._save_cfg()
@@ -1281,7 +1344,8 @@ class GDQuietWebApp:
         return self.get_state()
 
     def _activate_level_profile(
-        self, level_label: str, key: str, exact: bool = False, parts: tuple[str, str | None] | None = None
+        self, level_label: str, key: str, exact: bool = False, parts: tuple[str, str | None] | None = None,
+        stars: int | None = None, difficulty: str | None = None,
     ) -> None:
         """Handle a newly detected level. `level_label` may be "name" or "name (levelID)".
 
@@ -1293,11 +1357,15 @@ class GDQuietWebApp:
         `exact` is True for levels read from game memory: those are added even
         without a level ID (name-only reading, or local levels with ID 0).
         `parts` is the exact (name, level ID) when known, instead of parsing the label.
+        `stars` and `difficulty` come from game memory; a new level stores them, and
+        with "Starting % by difficulty" on, gets that difficulty's % and is switched on.
         """
         name_and_id = parts if parts is not None else split_level_id(level_label)
         watch_turned_on = False
         added = False
         level_is_on = False
+        start_pct: float | None = None
+        self._active_level_difficulty = difficulty
         with self.cfg_lock:
             profiles = dict(self.cfg.get("level_profiles") or {})
             profile = profiles.get(key)
@@ -1310,9 +1378,21 @@ class GDQuietWebApp:
                 # usernames) is too easy to misread as a level. Memory reads are exact.
                 name, level_id = name_and_id
                 profile = new_auto_added_profile(name or f"Level {level_id}", level_id)
+                if stars is not None:
+                    profile["stars"] = int(stars)
+                if difficulty:
+                    profile["difficulty"] = difficulty
+                start_pct = self._starting_percent(difficulty)
+                if start_pct is not None:
+                    # A % means the level is meant to be used, so it starts switched on.
+                    profile["mute_at_percent"] = start_pct
+                    profile["enabled"] = True
                 profiles[key] = profile
                 self.cfg["level_profiles"] = profiles
                 added = True
+                if start_pct is not None:
+                    level_is_on = True
+                    watch_turned_on = self._apply_enabled_level(profile)
         if isinstance(profile, dict):
             self._active_level_name = format_level_label(str(profile.get("name") or ""), profile.get("level_id"))
         else:
@@ -1322,6 +1402,7 @@ class GDQuietWebApp:
         log().info(
             "Level detected: %s (%s)%s",
             self._active_level_name,
+            f"added at {start_pct:g}% ({difficulty})" if added and start_pct is not None else
             "switched on" if level_is_on else "added, switched off" if added else
             "switched off" if isinstance(profile, dict) else "not saved",
             "; watching turned on" if watch_turned_on else "",
@@ -1330,7 +1411,12 @@ class GDQuietWebApp:
             f"Watching paused: {self._active_level_name} isn't switched on."
         ):
             return
-        if watch_turned_on:
+        if added and start_pct is not None:
+            self._footer_message = (
+                f"Added {self._active_level_name} ({DIFFICULTY_NAMES.get(str(difficulty), difficulty)}), "
+                f"muting at {start_pct:g}%."
+            )
+        elif watch_turned_on:
             self._footer_message = f"Watching turned on for {self._active_level_name}."
         elif added:
             self._footer_message = f"Added {self._active_level_name} to your levels (switched off)."
@@ -1365,6 +1451,9 @@ class GDQuietWebApp:
                     "best": float(profile.get("best_percent") or 0.0),
                     "attempts": int(profile.get("attempts") or 0),
                     "active": key == self._active_level_key,
+                    "stars": profile.get("stars") if isinstance(profile.get("stars"), int) else None,
+                    "difficulty": str(profile.get("difficulty") or ""),
+                    "difficulty_name": DIFFICULTY_NAMES.get(str(profile.get("difficulty") or ""), ""),
                 }
             )
         rows.sort(key=lambda r: r["name"].casefold())
@@ -1480,6 +1569,7 @@ class GDQuietWebApp:
             self.cfg["level_profiles"] = profiles
         if key == self._active_level_key:
             self._active_level_key = ""
+            self._active_level_difficulty = None
             self._active_level_name = ""
             self._pause_auto_watching("Watching paused: the level you were playing was removed.")
         self._save_cfg()
@@ -1507,6 +1597,7 @@ class GDQuietWebApp:
                 self.cfg.update(apply_level_profile(self.cfg, active))
         if self._active_level_key and self._active_level_key not in new:
             self._active_level_key = ""
+            self._active_level_difficulty = None
             self._active_level_name = ""
         self._save_cfg()
         return True
@@ -1601,6 +1692,7 @@ class GDQuietWebApp:
             self._level_scan_status = "no_window"
             if self._active_level_key:
                 self._active_level_key = ""
+                self._active_level_difficulty = None
                 self._active_level_name = ""
             self._pause_auto_watching("Watching paused: Geometry Dash was closed.")
         else:
@@ -1676,10 +1768,42 @@ class GDQuietWebApp:
                     ),
                     wanted,
                 )
+        stars = getattr(label, "stars", None)
+        difficulty = getattr(label, "difficulty", None)
+        self._remember_difficulty(key, stars, difficulty)
         if key != self._active_level_key:
-            self._activate_level_profile(str(label), key, exact=True, parts=(name, level_id))
+            self._activate_level_profile(
+                str(label), key, exact=True, parts=(name, level_id), stars=stars, difficulty=difficulty
+            )
+        elif difficulty:
+            self._active_level_difficulty = difficulty
+
+    def _remember_difficulty(self, key: str | None, stars: int | None, difficulty: str | None) -> None:
+        """Save the stars and difficulty read from memory on an already saved level."""
+        if not key or (stars is None and not difficulty):
+            return
+        changed = False
+        with self.cfg_lock:
+            profiles = dict(self.cfg.get("level_profiles") or {})
+            profile = profiles.get(key)
+            if isinstance(profile, dict):
+                updated = dict(profile)
+                if stars is not None:
+                    updated["stars"] = int(stars)
+                if difficulty:
+                    updated["difficulty"] = difficulty
+                if updated != profile:
+                    profiles[key] = updated
+                    self.cfg["level_profiles"] = profiles
+                    changed = True
+        if changed:
+            self._save_cfg()
 
     def _level_mute_gate_text(self, cfg_copy: dict[str, Any]) -> str:
+        if cfg_copy.get("level_label_enabled", False) and cfg_copy.get("level_demons_only", False):
+            if self._known_non_demon():
+                name = DIFFICULTY_NAMES.get(str(self._active_difficulty()), "")
+                return f"Not muting: {self._active_level_name} is {name}, not a demon"
         if not (cfg_copy.get("level_only_mute", False) and cfg_copy.get("level_label_enabled", False)):
             return ""
         profile = (cfg_copy.get("level_profiles") or {}).get(self._active_level_key)
@@ -2345,6 +2469,7 @@ class GDQuietWebApp:
             self.cfg.update(kept)
         self._active_level_name = ""
         self._active_level_key = ""
+        self._active_level_difficulty = None
         self._last_level_label_raw = ""
         self._level_detection_error = ""
         self._watch_auto_on = False
@@ -2770,6 +2895,9 @@ class WebApi:
 
     def set_level_apps(self, key: str, apps: Any) -> dict[str, Any]:
         return self._app.set_level_apps(key, apps)
+
+    def set_difficulty_start_pct(self, difficulty: str, value: Any) -> dict[str, Any]:
+        return self._app.set_difficulty_start_pct(difficulty, value)
 
     def delete_level(self, key: str) -> dict[str, Any]:
         return self._app.delete_level(key)

@@ -727,22 +727,37 @@ class MemoryLevelLabel(str):
 
     level_name: str
     level_id: str | None
+    stars: int | None
+    difficulty: str | None
 
-    def __new__(cls, text: str, level_name: str, level_id: str | None) -> "MemoryLevelLabel":
+    def __new__(
+        cls, text: str, level_name: str, level_id: str | None,
+        stars: int | None = None, difficulty: str | None = None,
+    ) -> "MemoryLevelLabel":
         obj = super().__new__(cls, text)
         obj.level_name = level_name
         obj.level_id = level_id
+        obj.stars = stars
+        obj.difficulty = difficulty
         return obj
 
+    @property
+    def key(self) -> tuple[str, int | None, str | None]:
+        """Changes when anything about the level read changes (not just its text)."""
+        return str(self), self.stars, self.difficulty
 
-def memory_level_label(name: str, level_id: int, use_name: bool, use_id: bool) -> MemoryLevelLabel | None:
+
+def memory_level_label(
+    name: str, level_id: int, use_name: bool, use_id: bool,
+    stars: int | None = None, difficulty: str | None = None,
+) -> MemoryLevelLabel | None:
     """The level label GD Quiet uses, built from what memory reading may read."""
     name = (name or "").strip()
     if use_id and level_id > 0:
         shown = name if use_name and name else f"Level {level_id}"
-        return MemoryLevelLabel(f"{shown} ({level_id})", shown, str(level_id))
+        return MemoryLevelLabel(f"{shown} ({level_id})", shown, str(level_id), stars, difficulty)
     if use_name and name:
-        return MemoryLevelLabel(name, name, None)
+        return MemoryLevelLabel(name, name, None, stars, difficulty)
     return None
 
 
@@ -1638,6 +1653,7 @@ class ScreenPercentWatcher:
         return True, memory_level_label(
             info.name, info.level_id,
             bool(cfg.get("memory_read_level_name", False)), bool(cfg.get("memory_read_level_id", False)),
+            getattr(info, "stars", None), getattr(info, "difficulty", None),
         )
 
     def _update_mute_state(
@@ -1678,7 +1694,7 @@ class ScreenPercentWatcher:
         """
         ocr = WinRtPercentOcr()
         last_label_at = 0.0
-        last_memory_label: str | None = None
+        last_memory_label: Any = None  # the last label read from memory (with stars and difficulty)
         try:
             with mss.MSS() as sct:
                 while not self._stop.is_set():
@@ -1694,10 +1710,12 @@ class ScreenPercentWatcher:
                     used, label = self._read_level_from_memory(cfg, target_process)
                     if used:
                         self._level_name_tracker.reset()
-                        fresh = label if label and label != last_memory_label else None
+                        # Compare stars and difficulty too: they can show up a read later than the name.
+                        label_key = getattr(label, "key", label)
+                        fresh = label if label and label_key != last_memory_label else None
                         if label:
                             last_label_at = time.monotonic()
-                            last_memory_label = label
+                            last_memory_label = label_key
                         # "memory": exact, not OCR, so the app can auto-add it even without an ID.
                         self._post_level_result(fresh, f"memory: {label or '(not in a level)'}", None, "memory")
                         self._stop.wait(0.5)

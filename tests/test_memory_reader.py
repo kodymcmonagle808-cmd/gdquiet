@@ -168,6 +168,53 @@ class MemoryReaderTests(unittest.TestCase):
         self.assertIsNone(mr.rtti_vtable(bytes(image), base, "GJGameLevel"))
 
 
+class DifficultyTests(unittest.TestCase):
+    def test_difficulty_from_stars_demon_tier_and_main_levels(self) -> None:
+        d = mr.level_difficulty
+        self.assertEqual(d(10565740, 10, True, 6, False), "extreme_demon")
+        self.assertEqual(d(1, 10, True, 3, False), "easy_demon")
+        self.assertEqual(d(1, 10, True, 0, False), "hard_demon")        # GD's default demon face
+        self.assertEqual(d(14, 14, True, 4, False), "medium_demon")     # Clubstep, as GD stores it
+        self.assertEqual(d(999, 1, False, 0, True), "auto")
+        self.assertEqual(d(999, 2, False, 0, False), "easy")
+        self.assertEqual(d(999, 3, False, 0, False), "normal")
+        self.assertEqual(d(999, 5, False, 0, False), "hard")
+        self.assertEqual(d(999, 7, False, 0, False), "harder")
+        self.assertEqual(d(999, 9, False, 0, False), "insane")
+        self.assertEqual(d(999, 0, False, 0, False), "unrated")
+        self.assertEqual(d(4, 4, False, 0, False), "normal")            # Dry Out: main level, not by stars
+        self.assertTrue(mr.is_demon_difficulty("insane_demon"))
+        self.assertFalse(mr.is_demon_difficulty("insane"))
+
+    def test_finds_the_difficulty_fields_like_in_clubstep(self) -> None:
+        import struct
+
+        # Live Clubstep (GD 2.208): ..., demon (338, 337, 1), tier 4, stars (713, 699, 14), auto 0, coins 3
+        raw = bytearray(0x600)
+        struct.pack_into("<iii", raw, 0x148, 247, 233, 14)
+        raw[0x158:0x178] = b"Clubstep".ljust(16, b"\x00") + struct.pack("<QQ", 8, 15)
+        struct.pack_into("<iii", raw, 0x36C, 359, 359, 0)       # daily ID 0 just before
+        struct.pack_into("<iiii", raw, 0x378, 338, 337, 1, 4)
+        struct.pack_into("<iiiii", raw, 0x388, 713, 699, 14, 0, 3)
+        self.assertEqual(mr.find_level_meta(bytes(raw), 0x178), 0x378)
+
+        with patch.object(mr, "_kernel32"):
+            reader = mr.GameLevelReader()
+        reader._name_off = 0x158
+        info = reader._with_difficulty(mr.LevelInfo("Clubstep", 14), bytes(raw))
+        self.assertEqual(info, mr.LevelInfo("Clubstep", 14, stars=14, difficulty="medium_demon"))
+        # Not found: the level is still read, just without a difficulty.
+        reader._meta_off = None
+        self.assertEqual(reader._with_difficulty(mr.LevelInfo("X", 1), bytes(0x600)), mr.LevelInfo("X", 1))
+
+    def test_memory_label_carries_stars_and_difficulty(self) -> None:
+        label = sr.memory_level_label("Bloodbath", 10565740, True, True, 10, "extreme_demon")
+        self.assertEqual(label, "Bloodbath (10565740)")
+        self.assertEqual((label.stars, label.difficulty), (10, "extreme_demon"))
+        later = sr.memory_level_label("Bloodbath", 10565740, True, True, None, None)
+        self.assertNotEqual(label.key, later.key)   # found later: posted again
+
+
 class OlderVersionTests(unittest.TestCase):
     """32-bit Geometry Dash (2.113 and 2.200-2.205) next to the 64-bit 2.206+."""
 

@@ -25,7 +25,7 @@ import re
 import struct
 import time
 from ctypes import wintypes
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import psutil
@@ -241,10 +241,93 @@ def find_level_fields(raw: bytes, read_heap: Any = None, layout: Layout = X64) -
     return found[0] if found else None
 
 
+# Difficulty keys, easiest first (the Levels tab and Settings show DIFFICULTY_NAMES).
+DIFFICULTIES = (
+    "auto", "easy", "normal", "hard", "harder", "insane",
+    "easy_demon", "medium_demon", "hard_demon", "insane_demon", "extreme_demon",
+)
+DIFFICULTY_NAMES = {
+    "auto": "Auto", "easy": "Easy", "normal": "Normal", "hard": "Hard", "harder": "Harder",
+    "insane": "Insane", "easy_demon": "Easy Demon", "medium_demon": "Medium Demon",
+    "hard_demon": "Hard Demon", "insane_demon": "Insane Demon", "extreme_demon": "Extreme Demon",
+    "unrated": "Unrated",
+}
+# GD's demon tier number -> difficulty (0 is the default "Demon" face: Hard Demon).
+_DEMON_TIERS = {0: "hard_demon", 1: "hard_demon", 2: "hard_demon", 3: "easy_demon",
+                4: "medium_demon", 5: "insane_demon", 6: "extreme_demon"}
+# The official main levels (IDs 1-22) aren't rated by stars the way online levels
+# are, so their non-demon difficulty comes from this list.
+_MAIN_LEVELS = {
+    1: "easy", 2: "easy", 3: "normal", 4: "normal", 5: "hard", 6: "hard", 7: "harder",
+    8: "harder", 9: "harder", 10: "insane", 11: "insane", 12: "insane", 13: "insane",
+    15: "insane", 16: "insane", 17: "harder", 19: "harder", 21: "insane", 22: "insane",
+}
+
+
+def level_difficulty(level_id: int, stars: int, demon: bool, demon_tier: int, auto: bool) -> str:
+    """The difficulty key for a level, from what GD stores about it."""
+    if demon:
+        return _DEMON_TIERS.get(demon_tier, "hard_demon")
+    if auto:
+        return "auto"
+    if 0 < level_id in _MAIN_LEVELS:
+        return _MAIN_LEVELS[level_id]
+    if stars <= 0:
+        return "unrated"
+    if stars <= 2:
+        return "easy"
+    if stars == 3:
+        return "normal"
+    if stars <= 5:
+        return "hard"
+    if stars <= 7:
+        return "harder"
+    return "insane"
+
+
+def is_demon_difficulty(difficulty: str | None) -> bool:
+    return bool(difficulty) and str(difficulty).endswith("_demon")
+
+
 @dataclass(frozen=True)
 class LevelInfo:
     name: str
     level_id: int  # 0 for levels that aren't uploaded (editor levels)
+    stars: int | None = None
+    difficulty: str | None = None   # a DIFFICULTIES key or "unrated"; None if not found
+
+
+def _triple_value(raw: bytes, offset: int, low: int, high: int) -> int | None:
+    """An anti-cheat triple's value when it's in range and its random part isn't 0."""
+    if offset < 0 or offset + 12 > len(raw):
+        return None
+    a, b, value = struct.unpack_from("<iii", raw, offset)
+    if a == 0 or a - b != value or not low <= value <= high:
+        return None
+    return value
+
+
+def _meta_at(raw: bytes, offset: int) -> tuple[bool, int, int, bool] | None:
+    """(demon, demon tier, stars, auto) when GD's run of difficulty fields starts at `offset`:
+    demon (triple, 0/1), demon tier (int 0-6), stars (triple), auto (bool), coins (int 0-3)."""
+    demon = _triple_value(raw, offset, 0, 1)
+    if demon is None or offset + 36 > len(raw):
+        return None
+    tier = struct.unpack_from("<i", raw, offset + 12)[0]
+    stars = _triple_value(raw, offset + 16, 0, 30)
+    auto = raw[offset + 28]
+    coins = struct.unpack_from("<i", raw, offset + 32)[0]
+    if stars is None or not 0 <= tier <= 6 or auto not in (0, 1) or not 0 <= coins <= 3:
+        return None
+    return bool(demon), tier, stars, bool(auto)
+
+
+def find_level_meta(raw: bytes, after: int = 0x40) -> int | None:
+    """Offset of a GJGameLevel's difficulty fields (they come after the name)."""
+    for off in range(max(0x40, after), len(raw) - 35, 4):
+        if _meta_at(raw, off) is not None:
+            return off
+    return None
 
 
 def level_from_raw(
@@ -302,6 +385,7 @@ class GameLevelReader:
         self._level_off: int | None = None
         self._name_off: int | None = None
         self._id_off: int | None = None
+        self._meta_off: int | None = None
         self._label: tuple[int, int] | None = None   # (PlayLayer offset, string offset) of the % label
         self._label_search_at = 0.0
         self._play_search_at = 0.0
@@ -509,9 +593,21 @@ class GameLevelReader:
             self._name_off = self._id_off = None
             self.status, self.message = "unavailable", "Couldn't read this level's name and ID."
             return None
+        info = self._with_difficulty(info, raw)
         self.status = "ok"
         self.message = f"Reading {info.name}" + (f" ({info.level_id})" if info.level_id else "") + " from memory."
         return info
+
+    def _with_difficulty(self, info: LevelInfo, raw: bytes) -> LevelInfo:
+        """Add the stars and difficulty, if GD's difficulty fields can be found."""
+        meta = _meta_at(raw, self._meta_off) if self._meta_off is not None else None
+        if meta is None:
+            self._meta_off = find_level_meta(raw, (self._name_off or 0) + self.layout.string_size)
+            meta = _meta_at(raw, self._meta_off) if self._meta_off is not None else None
+        if meta is None:
+            return info
+        demon, tier, stars, auto = meta
+        return replace(info, stars=stars, difficulty=level_difficulty(info.level_id, stars, demon, tier, auto))
 
     # ---- percentage ----
 

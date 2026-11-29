@@ -387,6 +387,9 @@
     $("nav-levels").hidden = !on;
     $("set-auto-add-row").hidden = !on;
     $("set-level-only-row").hidden = !on;
+    $("set-demons-only-row").hidden = !on;
+    $("set-diff-start-row").hidden = !on;
+    renderDifficultyPercents(state, on);
     const gate = info.mute_gate || "";
     $("lvl-gate").hidden = !gate;
     $("lvl-gate").textContent = gate;
@@ -511,6 +514,14 @@
         const armed = armedDeleteKey === l.key;
         const apps = !l.has_apps ? "Current apps" : l.app_count === 1 ? "1 app" : `${l.app_count} apps`;
         const idTxt = l.level_id ? `ID ${escapeHtml(l.level_id)} · ` : "No ID · ";
+        const isDemon = (l.difficulty || "").endsWith("_demon");
+        const diffBits = [
+          l.stars !== null && l.stars !== undefined && l.stars > 0 ? `★${Number(l.stars)}` : "",
+          l.difficulty_name ? escapeHtml(l.difficulty_name) : "",
+        ].filter(Boolean);
+        const diffTxt = diffBits.length
+          ? `<span class="lvl-diff${isDemon ? " demon" : ""}" title="Read from game memory">${diffBits.join(" ")}</span> · `
+          : "";
         const statsTxt =
           l.best || l.attempts
             ? `<span class="lvl-stats">Best ${Number(l.best).toFixed(l.best >= 99.95 ? 0 : 2)}%${
@@ -520,13 +531,32 @@
         return `<div class="lvl-row${l.enabled ? "" : " off"}${l.active ? " active" : ""}" data-key="${key}">
           <div class="lvl-main">
             <b title="${escapeHtml(l.name)}">${escapeHtml(l.name)}</b>
-            <span>${l.active ? '<em>Playing now</em> · ' : ""}${idTxt}<button type="button" class="lvl-apps-btn" data-level-apps title="Choose which apps this level mutes">${apps}</button></span>
+            <span>${l.active ? '<em>Playing now</em> · ' : ""}${diffTxt}${idTxt}<button type="button" class="lvl-apps-btn" data-level-apps title="Choose which apps this level mutes">${apps}</button></span>
             ${statsTxt}
           </div>
           <div class="val lvl-pct"><input class="inp" data-level-threshold value="${l.threshold === null || l.threshold === undefined ? "" : Number(l.threshold)}" placeholder="—" aria-label="Threshold for ${escapeHtml(l.name)}" /><span class="unit">%</span></div>
           <button type="button" class="toggle${l.enabled ? " on" : ""}" data-level-toggle aria-label="Use settings for ${escapeHtml(l.name)}"></button>
           <button type="button" class="lvl-del${armed ? " armed" : ""}" data-level-delete>${armed ? "Confirm" : "Remove"}</button>
         </div>${editingAppsKey === l.key ? renderAppsPicker(l, targets) : ""}`;
+      })
+      .join("");
+  }
+
+  // Starting % for each difficulty (Settings), used when a level is auto-added.
+  function renderDifficultyPercents(state, levelsOn) {
+    const box = $("set-diff-pcts");
+    const cfg = state.cfg || {};
+    box.hidden = !levelsOn;
+    box.classList.toggle("off", !cfg.level_difficulty_start);
+    if (box.contains(document.activeElement)) return;  // don't overwrite what's being typed
+    const rows = state.difficulties || [];
+    const sig = JSON.stringify(rows);
+    if (box.dataset.sig === sig) return;
+    box.dataset.sig = sig;
+    box.innerHTML = rows
+      .map((d) => {
+        const v = d.start_pct === null || d.start_pct === undefined ? "" : Number(d.start_pct);
+        return `<label class="diff-pct"><span>${escapeHtml(d.name)}</span><span class="val"><input class="inp" data-diff-key="${escapeHtml(d.id)}" value="${v}" placeholder="—" inputmode="decimal" aria-label="Starting % for ${escapeHtml(d.name)}" /><span class="unit">%</span></span></label>`;
       })
       .join("");
   }
@@ -1466,6 +1496,17 @@
         await mutate((a) => a.set_setting(key, next));
         flashSaved();
       });
+    });
+    // Starting % by difficulty: save when a box loses focus or Enter is pressed.
+    const saveDiffPct = async (inp) => {
+      await mutate((a) => a.set_difficulty_start_pct(inp.dataset.diffKey, inp.value.trim()));
+      flashSaved();
+    };
+    $("set-diff-pcts").addEventListener("change", (e) => {
+      if (e.target.matches("input[data-diff-key]")) saveDiffPct(e.target);
+    });
+    $("set-diff-pcts").addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && e.target.matches("input[data-diff-key]")) e.target.blur();
     });
     $("mem-gd-version").addEventListener("change", async (e) => {
       await mutate((a) => a.set_setting("memory_gd_version", e.target.value));

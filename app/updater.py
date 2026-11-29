@@ -15,12 +15,11 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.9.8"
+APP_VERSION = "4.9.9"
 PATCH_NOTES = """\
-- If you skipped some updates, the update banner now shows what changed in every version since yours, not just the newest one
-- Game memory: levels with brackets in their name, like "Bloodbath (2019)", are no longer mistaken for a level ID
-- Game memory: local and editor levels (no level ID) now get their name from memory too
-- Game memory uses less CPU while you're in the menus
+- The Levels tab now shows each level's stars and difficulty (like "14 stars, Medium Demon"), read from game memory when you play it
+- New in Settings (off until you turn them on): "Only mute on demons", and "Starting % by difficulty", which gives auto-added levels a % for their difficulty (for example, Extreme Demons start muting at 30%) and switches them on
+- Both need level reading on the Game memory tab
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

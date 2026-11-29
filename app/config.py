@@ -48,6 +48,19 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "level_label_region": None,
     "level_auto_add": True,
     "level_only_mute": False,
+    # Difficulty options (need level reading on the Game memory tab).
+    # Only mute on demons: levels known not to be demons never mute.
+    "level_demons_only": False,
+    # Give auto-added levels a starting % by difficulty (and switch them on).
+    "level_difficulty_start": False,
+    # Starting % per difficulty (memory_reader.DIFFICULTIES); missing or None: no %.
+    "level_difficulty_start_pct": {
+        "easy_demon": 60.0,
+        "medium_demon": 55.0,
+        "hard_demon": 50.0,
+        "insane_demon": 40.0,
+        "extreme_demon": 30.0,
+    },
     # Game memory tab (beta). Nothing is read until the warning is accepted.
     "memory_reading_accepted": False,
     "memory_read_percent": False,
