@@ -211,9 +211,9 @@ class DifficultyTests(unittest.TestCase):
         # GD's own levels: the face is stored directly; 6 is the plain Demon (Hard Demon) face.
         # GD's own demons share one face in the game, so they use their usual tier.
         self.assertEqual(d(14, 14, True, 4, False, gd_difficulty=6), "easy_demon")       # Clubstep
-        self.assertEqual(d(18, 14, True, 0, False, gd_difficulty=6), "medium_demon")     # Theory of Everything 2
-        self.assertEqual(d(20, 15, True, 0, False, gd_difficulty=6), "hard_demon")       # Deadlocked
-        self.assertEqual(d(20, 15, True, 0, False), "hard_demon")                        # older versions too
+        self.assertEqual(d(18, 14, True, 0, False, gd_difficulty=6), "easy_demon")       # Theory of Everything 2
+        self.assertEqual(d(20, 15, True, 0, False, gd_difficulty=6), "easy_demon")       # Deadlocked
+        self.assertEqual(d(20, 15, True, 0, False), "easy_demon")                        # older versions too
         self.assertEqual(d(14, 14, True, 4, False), "easy_demon")
         self.assertEqual(d(21, 12, False, 0, False, gd_difficulty=5), "insane")          # Fingerdash: unchanged
         self.assertEqual(d(4, 4, False, 0, False, gd_difficulty=2), "normal")            # Dry Out

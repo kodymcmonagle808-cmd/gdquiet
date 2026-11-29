@@ -314,12 +314,22 @@ class GDQuietWebApp:
         self.audio_ctrl = AudioController(
             marker_path=app_data_dir() / "device_mute.json",
             route_marker_path=app_data_dir() / "route_mute.json",
+            apps_marker_path=app_data_dir() / "app_mute.json",
+            fallback_marker_path=app_data_dir() / "route_fallback_mute.json",
         )
         try:
             if self.audio_ctrl.device.restore_from_marker():
                 log().info("Unmuted your output device (GD Quiet closed while it was muted)")
         except Exception:
             pass
+        # Apps muted or turned down when GD Quiet last closed (Windows remembers it).
+        for controller in (self.audio_ctrl.apps, self.audio_ctrl.route.fallback):
+            try:
+                fixed = controller.restore_from_marker()
+                if fixed:
+                    log().info("Unmuted %s (GD Quiet closed while they were muted)", ", ".join(fixed))
+            except Exception:
+                pass
         try:
             if self.audio_ctrl.route.restore_from_marker():
                 log().info("Moved apps back to your headphones (GD Quiet closed while they were moved)")
@@ -2850,9 +2860,23 @@ class GDQuietWebApp:
         with self.cfg_lock:
             hk = self.cfg.get("deafen_hotkey")
             auto_deaf = bool(self.cfg.get("auto_deafen", False))
+            apps = {str(a).lower() for a in (self.cfg.get("selected_apps") or [])}
+            apps |= {str(a).lower() for a in (self.cfg.get("routed_apps_history") or [])}
         with self.apply_lock:
             self.audio_ctrl.restore()
             self.discord_ctrl.set_deafened(False, hk, auto_deaf)
+            # Also apps left muted by an earlier run (a crash, say): GD Quiet no
+            # longer knows it muted them, but they're on its mute list.
+            fixed: list[str] = []
+            for controller in (self.audio_ctrl.apps, self.audio_ctrl.route.fallback):
+                try:
+                    fixed += controller.unmute_apps(apps)
+                except Exception:
+                    pass
+        moved = self._release_stuck_apps(everything=True)
+        if fixed or moved:
+            self._footer_message = "Unmuted " + ", ".join(sorted(set(fixed) | set(moved))) + "."
+            log().info("Unmute all: %s", self._footer_message)
         return self.get_state()
 
     # ---- OBS Overlay ----

@@ -237,14 +237,97 @@ def is_geometry_dash_running() -> bool:
 
 
 class AudioMuteController:
-    """Applies per-app mute or ducking while preserving the previous session state."""
+    """Applies per-app mute or ducking while preserving the previous session state.
 
-    def __init__(self) -> None:
+    While apps are muted or ducked, which ones (and their old volumes) are kept
+    in `marker_path`. Windows remembers an app's mute and volume, so if GD
+    Quiet closes or crashes mid-mute they would otherwise stay muted for good;
+    `restore_from_marker` undoes it on the next start.
+    """
+
+    def __init__(self, marker_path: Any = None) -> None:
         self._lock = threading.Lock()
         self._muted_sessions: set[tuple[str, int, str]] = set()
         self._ducked_sessions: dict[tuple[str, int, str], float] = {}
         self._active_mode: str | None = None
         self._is_muted = False
+        self._marker_path = marker_path
+        self._marker_state: Any = None
+
+    # ---- crash safety ----
+
+    def _write_marker(self) -> None:
+        """Write which apps are muted/ducked (lock held). Only when it changes."""
+        if self._marker_path is None:
+            return
+        muted = sorted({key[0] for key in self._muted_sessions})
+        ducked: dict[str, float] = {}
+        for key, volume in self._ducked_sessions.items():
+            ducked[key[0]] = max(ducked.get(key[0], 0.0), float(volume))
+        state = (tuple(muted), tuple(sorted(ducked.items())))
+        if state == self._marker_state:
+            return
+        self._marker_state = state
+        try:
+            if muted or ducked:
+                self._marker_path.write_text(json.dumps({"muted": muted, "ducked": ducked}), encoding="utf-8")
+            else:
+                self._marker_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+    def restore_from_marker(self) -> list[str]:
+        """Unmute (and un-duck) apps a previous run left muted. Returns the apps fixed."""
+        if self._marker_path is None or not self._marker_path.is_file():
+            return []
+        try:
+            data = json.loads(self._marker_path.read_text(encoding="utf-8"))
+        except Exception:
+            data = {}
+        muted = {str(n).lower() for n in (data.get("muted") or [])} if isinstance(data, dict) else set()
+        raw_ducked = data.get("ducked") if isinstance(data, dict) else None
+        ducked = {
+            str(n).lower(): float(v) for n, v in (raw_ducked or {}).items() if isinstance(v, (int, float))
+        } if isinstance(raw_ducked, dict) else {}
+        fixed = self.unmute_apps(muted, ducked)
+        try:
+            self._marker_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        self._marker_state = None
+        return fixed
+
+    def unmute_apps(self, names: Iterable[str], volumes: dict[str, float] | None = None) -> list[str]:
+        """Unmute every audio session of these apps, and put back `volumes` (0-1) for
+        apps that were turned down. Used after a crash and by "Unmute & undeafen all"."""
+        wanted = {n.lower() for n in names if n}
+        volumes = {k.lower(): v for k, v in (volumes or {}).items()}
+        fixed: set[str] = set()
+        with self._lock, com_scope():
+            try:
+                sessions = AudioUtilities.GetAllSessions()
+            except Exception:
+                return []
+            for session in sessions:
+                try:
+                    if not session.Process:
+                        continue
+                    name = session.Process.name().lower()
+                    vol = session.SimpleAudioVolume
+                    if name in wanted and int(vol.GetMute()):
+                        vol.SetMute(0, None)
+                        fixed.add(name)
+                    if name in volumes and float(vol.GetMasterVolume()) < volumes[name]:
+                        vol.SetMasterVolume(max(0.0, min(1.0, volumes[name])), None)
+                        fixed.add(name)
+                    key = self._session_key(session, name, int(session.Process.pid))
+                    self._muted_sessions.discard(key)
+                    self._ducked_sessions.pop(key, None)
+                except Exception:
+                    continue
+            self._is_muted = bool(self._muted_sessions)
+            self._write_marker()
+        return sorted(fixed)
 
     @property
     def is_muted(self) -> bool:
@@ -294,6 +377,7 @@ class AudioMuteController:
                     except Exception:
                         continue
                 self._is_muted = bool(self._muted_sessions)
+                self._write_marker()
 
     def set_duck_volume(
         self,
@@ -369,6 +453,7 @@ class AudioMuteController:
                 else:
                     self._restore_sessions(sessions)
                     self._is_muted = bool(self._muted_sessions)
+                self._write_marker()
 
     def _restore_session(self, key: tuple[str, int, str], volume: Any) -> None:
         if key in self._muted_sessions:
@@ -1052,10 +1137,13 @@ class AudioController:
     """Per-app muting (the default); routing muted apps to a recording output
     when `route_mode` is on; or the older output-device muting (`device_mode`)."""
 
-    def __init__(self, marker_path: Any = None, route_marker_path: Any = None) -> None:
-        self.apps = AudioMuteController()
+    def __init__(
+        self, marker_path: Any = None, route_marker_path: Any = None,
+        apps_marker_path: Any = None, fallback_marker_path: Any = None,
+    ) -> None:
+        self.apps = AudioMuteController(apps_marker_path)
         self.device = OutputDeviceMuteController(marker_path)
-        self.route = AppRouteController(route_marker_path, fallback=AudioMuteController())
+        self.route = AppRouteController(route_marker_path, fallback=AudioMuteController(fallback_marker_path))
         self.device_mode = False
         self.route_mode = False
 

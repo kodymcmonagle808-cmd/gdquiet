@@ -151,6 +151,56 @@ class GDQuietTests(unittest.TestCase):
             self.assertEqual(chrome.SimpleAudioVolume.muted, 1)
             self.assertEqual(discord.SimpleAudioVolume.muted, 0)
 
+    def test_apps_left_muted_by_a_crash_are_unmuted_on_the_next_start(self) -> None:
+        import json
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "app_mute.json"
+            spotify = FakeSession("spotify.exe", 11)
+            chrome = FakeSession("chrome.exe", 22, volume=0.9)
+            mine = FakeSession("vlc.exe", 33, muted=1)            # muted by the user: not ours
+            sessions = [spotify, chrome, mine]
+            ducks = Path(tmp) / "fallback_mute.json"
+            with patch.object(window_audio.AudioUtilities, "GetAllSessions", return_value=sessions):
+                muter = window_audio.AudioMuteController(marker)
+                muter.apply(["spotify.exe", "vlc.exe"], True)
+                self.assertEqual(json.loads(marker.read_text())["muted"], ["spotify.exe"])
+                ducker = window_audio.AudioMuteController(ducks)
+                ducker.apply(["chrome.exe"], True, duck_to=20)     # turned down: old volume kept
+                self.assertEqual(json.loads(ducks.read_text())["ducked"], {"chrome.exe": 0.9})
+                # GD Quiet crashes here. On the next start fresh controllers fix it.
+                fixed = window_audio.AudioMuteController(marker).restore_from_marker()
+                fixed += window_audio.AudioMuteController(ducks).restore_from_marker()
+            self.assertEqual(spotify.SimpleAudioVolume.muted, 0)
+            self.assertAlmostEqual(chrome.SimpleAudioVolume.volume, 0.9)
+            self.assertEqual(mine.SimpleAudioVolume.muted, 1)       # the user's own mute stays
+            self.assertEqual(sorted(fixed), ["chrome.exe", "spotify.exe"])
+            self.assertFalse(marker.exists())
+            self.assertFalse(ducks.exists())
+
+        # Muting and restoring normally leaves no record behind.
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "app_mute.json"
+            spotify = FakeSession("spotify.exe", 11)
+            with patch.object(window_audio.AudioUtilities, "GetAllSessions", return_value=[spotify]):
+                ctl = window_audio.AudioMuteController(marker)
+                ctl.apply(["spotify.exe"], True)
+                self.assertTrue(marker.exists())
+                ctl.restore()
+            self.assertFalse(marker.exists())
+            self.assertEqual(spotify.SimpleAudioVolume.muted, 0)
+
+    def test_unmute_all_also_fixes_apps_an_earlier_run_left_muted(self) -> None:
+        spotify = FakeSession("spotify.exe", 11, muted=1)
+        cfg = dict(config.DEFAULT_CONFIG, selected_apps=["spotify.exe"])
+        with web_app(cfg) as (app, api):
+            with patch.object(window_audio.AudioUtilities, "GetAllSessions", return_value=[spotify]), \
+                    patch.object(app, "_release_stuck_apps", return_value=[]):
+                st = api.force_restore_all()
+            self.assertEqual(spotify.SimpleAudioVolume.muted, 0)
+            self.assertIn("Unmuted spotify.exe", st["footer_message"])
+
     def test_audio_ducking_restores_original_volume_and_preserves_manual_mutes(self) -> None:
         chrome = FakeSession("chrome.exe", 101, volume=0.8)
         manually_muted = FakeSession("spotify.exe", 202, muted=1, volume=0.6)
