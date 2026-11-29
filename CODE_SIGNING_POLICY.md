@@ -43,6 +43,9 @@ networked systems in these cases:
   stop syncing.
 - **OBS overlay (optional):** runs a web server on your own PC only
   (`127.0.0.1`); other computers cannot reach it.
+- **Server ping (optional):** only if you turn on "Ping Geometry Dash's server"
+  on the Processing tab, it times a connection to `www.boomlings.com` (Geometry
+  Dash's server) every 30 seconds. Nothing is sent.
 
 The full details are in the [license and terms](installer/TERMS.txt) shown by the installer.
 

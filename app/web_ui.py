@@ -22,6 +22,7 @@ import webview
 from auth import DiscordAuth
 from diagnostics import build_report, install_crash_logging, log, setup_logging
 from difficulty_icons import DifficultyIcons
+from perf_monitor import PerformanceMonitor
 from level_sync import LevelSync
 from config import DEFAULT_CONFIG, app_data_dir, config_path, load_config, save_config
 from discord_hotkey import DiscordDeafenController, GlobalHotkeyWatcher, send_hotkey
@@ -388,6 +389,8 @@ class GDQuietWebApp:
         )
         self.watcher.start()
         self.level_sync.start()
+        self.perf = PerformanceMonitor(app_data_dir() / "performance.json", self._perf_context)
+        self.perf.start()
 
         self._start_tray_icon()
         atexit.register(self._cleanup_sync)
@@ -1478,6 +1481,45 @@ class GDQuietWebApp:
             "practice_best": float(practice) if isinstance(practice, (int, float)) else None,
             "stats_from_game": from_game,
         }
+
+    # ---- Processing tab ----
+
+    def _perf_context(self) -> dict[str, Any]:
+        """What the performance monitor needs each sample (called from its thread)."""
+        with self.cfg_lock:
+            enabled = bool(self.cfg.get("memory_reading_accepted", False) and self.cfg.get("perf_enabled", True))
+            ping = bool(self.cfg.get("perf_ping_enabled", False))
+            process = str(self.cfg.get("target_process") or "geometrydash.exe")
+            version = str(self.cfg.get("memory_gd_version") or "auto")
+        watcher = getattr(self, "watcher", None)
+        try:
+            in_level = watcher.in_level if watcher is not None else None
+        except Exception:
+            in_level = None
+        return {
+            "enabled": enabled,
+            "ping": ping,
+            "process": process,
+            "version": version,
+            "level_key": self._active_level_key,
+            "level_name": self._active_level_name,
+            "in_level": in_level is True,
+        }
+
+    def get_performance(self) -> dict[str, Any]:
+        """Everything the Processing tab shows (polled while it's open)."""
+        with self.cfg_lock:
+            accepted = bool(self.cfg.get("memory_reading_accepted", False))
+            enabled = bool(self.cfg.get("perf_enabled", True))
+            ping = bool(self.cfg.get("perf_ping_enabled", False))
+        data = self.perf.snapshot(ping_on=ping)
+        data.update({"accepted": accepted, "enabled": enabled})
+        return data
+
+    def reset_performance(self) -> dict[str, Any]:
+        self.perf.reset()
+        log().info("Processing stats reset")
+        return self.get_performance()
 
     def get_difficulty_icons(self) -> dict[str, str]:
         """Difficulty faces from the player's own Geometry Dash (empty until it's been found)."""
@@ -2843,6 +2885,10 @@ class GDQuietWebApp:
         except Exception:
             pass
         try:
+            self.perf.stop()
+        except Exception:
+            pass
+        try:
             self.watcher.stop()
         except Exception:
             pass
@@ -3020,6 +3066,12 @@ class WebApi:
 
     def get_difficulty_icons(self) -> dict[str, str]:
         return self._app.get_difficulty_icons()
+
+    def get_performance(self) -> dict[str, Any]:
+        return self._app.get_performance()
+
+    def reset_performance(self) -> dict[str, Any]:
+        return self._app.reset_performance()
 
     def delete_level(self, key: str) -> dict[str, Any]:
         return self._app.delete_level(key)

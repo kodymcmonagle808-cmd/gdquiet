@@ -54,6 +54,10 @@
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 14V2.5"/><path d="M3.5 3h8.5l-1.8 2.8L12 8.5H3.5"/></svg>
         <span>Levels</span>
       </button>
+      <button type="button" data-page="processing">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 12.5l3.5-4 3 2.5 5.5-7"/><path d="M1.5 14.5h13"/></svg>
+        <span>Processing</span>
+      </button>
       <button type="button" data-page="settings">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"/></svg>
         <span>Settings</span>
@@ -560,6 +564,76 @@
 
           </div>
         </div>
+      </section>
+
+      <section class="view" id="view-processing">
+        <div class="page-head">
+          <h1>Processing</h1>
+          <span class="saved"><span class="saved-txt">Saved</span></span>
+        </div>
+
+        <div class="panel pad perf-locked" id="perf-locked" hidden>
+          <p class="cap-note">FPS and lag come from Geometry Dash's own frame counter, so they need game memory reading. Unlock it on the <b>Game memory</b> tab (read its warning first), then come back here.</p>
+        </div>
+
+        <div id="perf-body">
+          <div class="panel-group">
+            <div class="panel-title">Right now</div>
+            <div class="panel">
+              <div class="stats perf-stats">
+                <div><span>FPS now</span><b id="perf-now">--</b></div>
+                <div><span>Average FPS</span><b id="perf-avg">--</b></div>
+                <div><span>Lowest FPS</span><b id="perf-low">--</b></div>
+                <div><span>Time lagging</span><b id="perf-lag">--</b></div>
+                <div><span>Server ping</span><b id="perf-ping">Off</b></div>
+              </div>
+              <div class="perf-status" id="perf-status"></div>
+            </div>
+          </div>
+
+          <div class="cols-cap">
+            <div class="stack">
+              <div class="panel-group">
+                <div class="panel-title">FPS, last 3 minutes</div>
+                <div class="panel pad">
+                  <div class="perf-chart" id="perf-fps-chart"></div>
+                  <p class="cap-note perf-note">Shaded parts are while you're in a level. Lag is time below 80% of the FPS the game normally runs at.</p>
+                </div>
+              </div>
+              <div class="panel-group">
+                <div class="panel-title">Server ping, last 30 minutes</div>
+                <div class="panel pad">
+                  <div class="togrow perf-ping-row">
+                    <div><span>Ping Geometry Dash's server</span><span class="sub-desc">Every 30 seconds GD Quiet times a connection to www.boomlings.com. This is the server for downloading levels and leaderboards: it doesn't affect playing a level.</span></div>
+                    <button type="button" class="toggle" data-bool-key="perf_ping_enabled" aria-label="Ping Geometry Dash's server"></button>
+                  </div>
+                  <div class="perf-chart small" id="perf-ping-chart"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="stack">
+              <div class="panel-group">
+                <div class="panel-title">Levels with the most lag</div>
+                <div class="panel pad">
+                  <div class="perf-bars" id="perf-bars"></div>
+                  <p class="cap-note perf-note">Share of the time each level spent lagging. Levels played for at least 10 seconds while Geometry Dash was the active window.</p>
+                </div>
+              </div>
+              <div class="panel-group">
+                <div class="panel-title">All levels</div>
+                <div class="panel">
+                  <div class="perf-table-wrap"><table class="perf-table" id="perf-table"></table></div>
+                  <div class="perf-tools">
+                    <div class="togrow perf-toggle"><span>Track FPS and lag</span><button type="button" class="toggle" data-bool-key="perf_enabled" aria-label="Track FPS and lag"></button></div>
+                    <button type="button" class="btn ghost sm" id="perf-reset-btn">Reset stats</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="perf-tip" id="perf-tip" role="tooltip" hidden></div>
       </section>
 
       <section class="view" id="view-levels">

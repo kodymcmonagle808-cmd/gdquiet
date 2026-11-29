@@ -78,6 +78,9 @@ GD Quiet makes these network requests:
     GD Quiet's Supabase project, and loading your Discord avatar image.
   - The optional OBS overlay runs a web server on your own PC only
     (127.0.0.1); it is not reachable from other computers.
+  - Only if you turn on "Ping Geometry Dash's server" on the Processing tab:
+    every 30 seconds GD Quiet opens (and immediately closes) a connection to
+    www.boomlings.com, Geometry Dash's server, to time it. Nothing is sent.
 
 
 5. USER RESPONSIBILITY & SYSTEM CONFIGURATION

@@ -1605,6 +1605,15 @@ class ScreenPercentWatcher:
         return (memory.status, memory.message) if memory is not None else None
 
     @property
+    def in_level(self) -> bool | None:
+        """From game memory: True in a level, False in the menus, None if unknown."""
+        for reader in (self._memory, self._level_memory):
+            value = getattr(reader, "in_level", None)
+            if isinstance(value, bool):
+                return value
+        return None
+
+    @property
     def memory_bits(self) -> int | None:
         """32 or 64 for the Geometry Dash being read from memory, if known."""
         for reader in (self._memory, self._level_memory):

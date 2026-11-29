@@ -570,7 +570,9 @@ class GameLevelReader:
             self.layout = self._layouts[0]
         return self.bits is not None
 
-    def _module(self) -> tuple[int, int] | None:
+    def _module(self, module_name: str | None = None) -> tuple[int, int] | None:
+        """(base, size) of the game's exe, or of another module it loaded (e.g. libcocos2d.dll)."""
+        wanted = (module_name or self.process_name).lower()
         psapi = ctypes.WinDLL("psapi")
         mods = (ctypes.c_void_p * 1024)()
         needed = wintypes.DWORD()
@@ -580,7 +582,7 @@ class GameLevelReader:
         info = (ctypes.c_void_p * 3)()
         for module in mods[: min(1024, needed.value // ctypes.sizeof(ctypes.c_void_p))]:
             psapi.GetModuleBaseNameW(self._handle, ctypes.c_void_p(module), name, 260)
-            if name.value.lower() == self.process_name:
+            if name.value.lower() == wanted:
                 if psapi.GetModuleInformation(self._handle, ctypes.c_void_p(module), info, ctypes.sizeof(info)):
                     # MODULEINFO: base pointer, then a 32-bit SizeOfImage.
                     return int(info[0] or 0), int(info[1] or 0) & 0xFFFFFFFF

@@ -74,6 +74,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "memory_read_stats": True,          # GD's own best % and attempts
     "memory_instant_unmute": True,      # unmute the moment you leave a level
     "memory_screen_fallback": True,     # read the screen when memory can't be read
+    # Processing tab: FPS and lag per level (needs game memory reading accepted).
+    "perf_enabled": True,
+    # Ping Geometry Dash's server (www.boomlings.com) every 30 s. Off until turned on.
+    "perf_ping_enabled": False,
     "level_profiles": {},
     "audio_mode": "mute",
     "ducking_volume": 20.0,
