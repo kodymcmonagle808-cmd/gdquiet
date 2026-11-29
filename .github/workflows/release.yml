@@ -108,9 +108,7 @@ jobs:
         with:
           merge-multiple: true
           path: out
-      # Older GD Quiet versions only show the newest release's notes in their
-      # update banner, so list the last few releases' notes here too. Newer
-      # versions combine the notes themselves and skip this section.
+      # The last few releases' notes, listed at the bottom of the release page.
       - name: Collect earlier patch notes
         shell: bash
         env:
@@ -166,9 +164,6 @@ jobs:
               echo "$NOTES"
               echo ""
             fi
-            if [ -s out/earlier_notes.md ]; then
-              cat out/earlier_notes.md
-            fi
             echo "---"
             echo ""
             echo "### Install GD Quiet"
@@ -176,6 +171,15 @@ jobs:
             if [ "$SIGNED" != "true" ]; then
               echo ""
               echo "If Windows shows **\"Windows protected your PC\"**, click **More info**, then **Run anyway**. The installer isn't code-signed yet, so Windows doesn't recognise it."
+            fi
+            # Below the install steps, so no version of the in-app update banner
+            # shows it (they all cut the notes off there). GD Quiet 4.9.8 and newer
+            # build the list themselves, only when versions were skipped.
+            if [ -s out/earlier_notes.md ]; then
+              echo ""
+              echo "---"
+              echo ""
+              cat out/earlier_notes.md
             fi
           } > out/release_body.md
       - name: Upload release assets

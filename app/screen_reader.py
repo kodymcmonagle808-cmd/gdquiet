@@ -1471,6 +1471,10 @@ class ScreenPercentWatcher:
         self._level_name_tracker = LevelNameTracker()
         self._memory: Any = None
         self._level_memory: Any = None
+        # The level last read from game memory (a memory_reader.LevelInfo with GD's
+        # own stats) and the label it was posted under; None in menus.
+        self.memory_level_info: Any = None
+        self.memory_level_label: str | None = None
         self._level_lock = threading.Lock()
         self._level_pending_candidate: str | None = None
         self._level_pending_raw: str | None = None
@@ -1647,14 +1651,23 @@ class ScreenPercentWatcher:
         try:
             info = reader.read()
         except Exception:
-            return False, None
+            info = None
+            reader_failed = True
+        else:
+            reader_failed = False
         if info is None:
-            return reader.status == "menu", None
-        return True, memory_level_label(
+            self.memory_level_info = self.memory_level_label = None
+            return (not reader_failed and reader.status == "menu"), None
+        with_difficulty = bool(cfg.get("memory_read_difficulty", True))
+        label = memory_level_label(
             info.name, info.level_id,
             bool(cfg.get("memory_read_level_name", False)), bool(cfg.get("memory_read_level_id", False)),
-            getattr(info, "stars", None), getattr(info, "difficulty", None),
+            getattr(info, "stars", None) if with_difficulty else None,
+            getattr(info, "difficulty", None) if with_difficulty else None,
         )
+        self.memory_level_info = info
+        self.memory_level_label = str(label) if label else None
+        return True, label
 
     def _update_mute_state(
         self, pct: float | None, threshold: float, unmute_at_100: bool, left_level: bool,
@@ -1721,6 +1734,11 @@ class ScreenPercentWatcher:
                         self._stop.wait(0.5)
                         continue
                     last_memory_label = None
+                    if self._level_memory is not None and not cfg.get("memory_screen_fallback", True):
+                        # Memory can't be read and screen reading is off as a backup.
+                        self._post_level_result(None, None, None, "no_window")
+                        self._stop.wait(1.0)
+                        continue
                     if not ocr.available():
                         self._stop.wait(0.5)
                         continue
@@ -1860,7 +1878,8 @@ class ScreenPercentWatcher:
                         if memory.status in ("ok", "menu"):
                             scan_ms = (time.perf_counter() - frame_t0) * 1000.0
                             should_mute, is_playing = self._update_mute_state(
-                                pct, threshold, unmute_100, left_level=memory.in_level is False,
+                                pct, threshold, unmute_100,
+                                left_level=memory.in_level is False and bool(cfg.get("memory_instant_unmute", True)),
                                 unmute_on_death=unmute_death,
                             )
                             consecutive_missed_reads = 0
@@ -1888,7 +1907,22 @@ class ScreenPercentWatcher:
                             )
                             self._stop.wait(play_wait_s if is_playing else idle_wait_s)
                             continue
-                        # Memory can't be read (GD closed or changed): read the screen meanwhile.
+                        # Memory can't be read (GD closed or changed): read the screen meanwhile,
+                        # unless that backup is turned off on the Game memory tab.
+                        if not cfg.get("memory_screen_fallback", True):
+                            self._debouncer.reset()
+                            self._on_reading(
+                                ScreenReading(
+                                    percent=None,
+                                    raw_text="",
+                                    should_mute=False,
+                                    is_playing=False,
+                                    status_text=f"Game memory: {memory.message or 'unavailable'} (screen reading is off)",
+                                    preview_image=None,
+                                )
+                            )
+                            self._stop.wait(0.5)
+                            continue
 
                     if not ocr.available():
                         last_good_rect = None
@@ -1969,7 +2003,10 @@ class ScreenPercentWatcher:
                     level_memory = self._level_memory
                     should_mute, is_playing = self._update_mute_state(
                         pct, threshold, unmute_100,
-                        left_level=level_memory is not None and getattr(level_memory, "in_level", None) is False,
+                        left_level=(
+                            level_memory is not None and getattr(level_memory, "in_level", None) is False
+                            and bool(cfg.get("memory_instant_unmute", True))
+                        ),
                         unmute_on_death=unmute_death,
                     )
                     consecutive_missed_reads = consecutive_missed_reads + 1 if pct is None else 0

@@ -264,13 +264,40 @@ _MAIN_LEVELS = {
 }
 
 
-def level_difficulty(level_id: int, stars: int, demon: bool, demon_tier: int, auto: bool) -> str:
-    """The difficulty key for a level, from what GD stores about it."""
-    if demon:
-        return _DEMON_TIERS.get(demon_tier, "hard_demon")
+# GD's difficulty faces 1-5 (its GJDifficulty value, and ratingsSum / ratings).
+_FACES = {1: "easy", 2: "normal", 3: "hard", 4: "harder", 5: "insane"}
+
+
+def level_difficulty(
+    level_id: int, stars: int, demon: bool, demon_tier: int, auto: bool,
+    gd_difficulty: int | None = None, ratings: int = 0, ratings_sum: int = 0,
+) -> str:
+    """The difficulty key for a level, worked out the way Geometry Dash picks its face.
+
+    - Online levels have ratings: demons use their demon tier, others the
+      average rating (ratingsSum / ratings, 0 = no rating yet).
+    - GD's own levels (main levels, The Tower) have no ratings; their face is
+      stored directly (`gd_difficulty`), where 6 is the plain Demon face that
+      GD shows for them, the Hard Demon face.
+    Without those fields (older versions), stars and a list of main levels are used.
+    """
     if auto:
         return "auto"
-    if 0 < level_id in _MAIN_LEVELS:
+    if ratings > 0:
+        if demon:
+            return _DEMON_TIERS.get(demon_tier, "hard_demon")
+        average = ratings_sum // ratings
+        if average in _FACES:
+            return _FACES[average]
+        if stars <= 0:
+            return "unrated"
+    elif gd_difficulty is not None and 1 <= gd_difficulty <= 6:
+        return "hard_demon" if gd_difficulty == 6 else _FACES[gd_difficulty]
+    elif gd_difficulty is not None and demon_tier == 0 and not demon and stars <= 0:
+        return "unrated"  # a local or editor level
+    if demon:
+        return _DEMON_TIERS.get(demon_tier, "hard_demon")
+    if gd_difficulty is None and 0 < level_id in _MAIN_LEVELS:
         return _MAIN_LEVELS[level_id]
     if stars <= 0:
         return "unrated"
@@ -295,6 +322,10 @@ class LevelInfo:
     level_id: int  # 0 for levels that aren't uploaded (editor levels)
     stars: int | None = None
     difficulty: str | None = None   # a DIFFICULTIES key or "unrated"; None if not found
+    # Geometry Dash's own stats for the level (None if they couldn't be found)
+    attempts: int | None = None
+    best: int | None = None            # normal-mode best %
+    practice_best: int | None = None   # practice-mode best %
 
 
 def _triple_value(raw: bytes, offset: int, low: int, high: int) -> int | None:
@@ -320,6 +351,71 @@ def _meta_at(raw: bytes, offset: int) -> tuple[bool, int, int, bool] | None:
     if stars is None or not 0 <= tier <= 6 or auto not in (0, 1) or not 0 <= coins <= 3:
         return None
     return bool(demon), tier, stars, bool(auto)
+
+
+def _vsr_value(raw: bytes, offset: int, low: int, high: int) -> int | None:
+    """Like _triple_value for GD's other order (value, seed, random)."""
+    if offset < 0 or offset + 12 > len(raw):
+        return None
+    value, seed, rand = struct.unpack_from("<iii", raw, offset)
+    if rand == 0 or rand - seed != value or not low <= value <= high:
+        return None
+    return value
+
+
+_BIG = 2_000_000_000
+
+
+def find_face_field(raw: bytes, after: int = 0x40) -> int | None:
+    """Offset of GD's own difficulty face (GJDifficulty): it follows the
+    user ID and account ID triples and comes before the object count triple."""
+    for off in range(max(0x40, after) + 24, len(raw) - 44, 4):
+        if not 0 <= struct.unpack_from("<i", raw, off)[0] <= 10:
+            continue
+        if (
+            _triple_value(raw, off - 24, 0, _BIG) is not None
+            and _triple_value(raw, off - 12, 0, _BIG) is not None
+            and _triple_value(raw, off + 20, 0, _BIG) is not None
+        ):
+            return off
+    return None
+
+
+def _face_at(raw: bytes, offset: int) -> tuple[int, int, int] | None:
+    """(GJDifficulty, ratings, ratingsSum) at a face field found by find_face_field."""
+    if offset + 44 > len(raw):
+        return None
+    face = struct.unpack_from("<i", raw, offset)[0]
+    ratings, ratings_sum = struct.unpack_from("<ii", raw, offset + 36)
+    if not 0 <= face <= 10 or not 0 <= ratings <= 1_000_000 or not 0 <= ratings_sum <= 100_000_000:
+        return None
+    return face, ratings, ratings_sum
+
+
+def find_stats_block(raw: bytes, after: int = 0x40) -> int | None:
+    """Offset of GD's normal-mode best % in a GJGameLevel. Around it: attempts,
+    jumps, clicks and attempt time (triples) before it, the orb and second
+    best-% triples after it, then the practice best %."""
+    for off in range(max(0x40, after) + 56, len(raw) - 40, 4):
+        if _vsr_value(raw, off, 0, 100) is None:
+            continue
+        if (
+            _triple_value(raw, off + 12, 0, 100) is not None
+            and _triple_value(raw, off + 24, 0, 100) is not None
+            and all(_triple_value(raw, off - back, 0, _BIG) is not None for back in (56, 44, 32, 20))
+        ):
+            return off
+    return None
+
+
+def _stats_at(raw: bytes, offset: int) -> tuple[int, int, int] | None:
+    """(attempts, normal best %, practice best %) at a block found by find_stats_block."""
+    best = _vsr_value(raw, offset, 0, 100)
+    attempts = _triple_value(raw, offset - 56, 0, _BIG)
+    if best is None or attempts is None or offset + 40 > len(raw):
+        return None
+    practice = struct.unpack_from("<i", raw, offset + 36)[0]
+    return attempts, best, practice if 0 <= practice <= 100 else 0
 
 
 def find_level_meta(raw: bytes, after: int = 0x40) -> int | None:
@@ -386,6 +482,8 @@ class GameLevelReader:
         self._name_off: int | None = None
         self._id_off: int | None = None
         self._meta_off: int | None = None
+        self._face_off: int | None = None
+        self._stats_off: int | None = None
         self._label: tuple[int, int] | None = None   # (PlayLayer offset, string offset) of the % label
         self._label_search_at = 0.0
         self._play_search_at = 0.0
@@ -593,21 +691,41 @@ class GameLevelReader:
             self._name_off = self._id_off = None
             self.status, self.message = "unavailable", "Couldn't read this level's name and ID."
             return None
-        info = self._with_difficulty(info, raw)
+        info = self._with_details(info, raw)
         self.status = "ok"
         self.message = f"Reading {info.name}" + (f" ({info.level_id})" if info.level_id else "") + " from memory."
         return info
 
-    def _with_difficulty(self, info: LevelInfo, raw: bytes) -> LevelInfo:
-        """Add the stars and difficulty, if GD's difficulty fields can be found."""
+    def _with_details(self, info: LevelInfo, raw: bytes) -> LevelInfo:
+        """Add the stars, difficulty and GD's own stats, where their fields can be found.
+
+        Each field set is found once by its pattern (after the name), then read
+        at the same spot; if a read stops matching, it's searched for again.
+        """
+        after = (self._name_off or 0) + self.layout.string_size
         meta = _meta_at(raw, self._meta_off) if self._meta_off is not None else None
         if meta is None:
-            self._meta_off = find_level_meta(raw, (self._name_off or 0) + self.layout.string_size)
+            self._meta_off = find_level_meta(raw, after)
             meta = _meta_at(raw, self._meta_off) if self._meta_off is not None else None
+        face = _face_at(raw, self._face_off) if self._face_off is not None else None
+        if face is None:
+            self._face_off = find_face_field(raw, after)
+            face = _face_at(raw, self._face_off) if self._face_off is not None else None
+        stats = _stats_at(raw, self._stats_off) if self._stats_off is not None else None
+        if stats is None:
+            self._stats_off = find_stats_block(raw, after)
+            stats = _stats_at(raw, self._stats_off) if self._stats_off is not None else None
+        if stats is not None:
+            info = replace(info, attempts=stats[0], best=stats[1], practice_best=stats[2])
         if meta is None:
             return info
         demon, tier, stars, auto = meta
-        return replace(info, stars=stars, difficulty=level_difficulty(info.level_id, stars, demon, tier, auto))
+        gd_face, ratings, ratings_sum = face if face is not None else (None, 0, 0)
+        difficulty = level_difficulty(info.level_id, stars, demon, tier, auto, gd_face, ratings, ratings_sum)
+        return replace(info, stars=stars, difficulty=difficulty)
+
+    # Kept for older callers and tests.
+    _with_difficulty = _with_details
 
     # ---- percentage ----
 

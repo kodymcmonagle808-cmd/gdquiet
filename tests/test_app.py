@@ -2762,6 +2762,118 @@ class RobustnessTests(unittest.TestCase):
             self.assertIsNone(app._active_level_difficulty)
             self.assertTrue(app._level_allows_mute())
 
+    def test_best_and_attempts_come_from_geometry_dash(self) -> None:
+        import memory_reader as mr
+
+        cfg = dict(
+            config.DEFAULT_CONFIG,
+            level_label_enabled=True,
+            # What GD Quiet had counted before: a practice run taken as a 100% best.
+            level_profiles={"id:14": {"name": "Clubstep", "level_id": "14", "best_percent": 100.0, "attempts": 429}},
+        )
+        mem = screen_reader.memory_level_label
+        with web_app(cfg) as (app, api):
+            label = mem("Clubstep", 14, True, True, 14, "hard_demon")
+            app.watcher.memory_level_info = mr.LevelInfo(
+                "Clubstep", 14, 14, "hard_demon", attempts=740, best=62, practice_best=100
+            )
+            app.watcher.memory_level_label = str(label)
+            app._on_level_result(label, "", None, "memory")
+            row = next(r for r in api.get_state()["levels"] if r["key"] == "id:14")
+            self.assertEqual((row["best"], row["attempts"], row["practice_best"]), (62.0, 740, 100.0))
+            self.assertTrue(row["stats_from_game"])
+            self.assertEqual(app._overlay_best(), 62.0)
+
+            # Updates as you play (no new label needed).
+            app.watcher.memory_level_info = mr.LevelInfo("Clubstep", 14, 14, "hard_demon", 741, 63, 100)
+            app._on_level_result(None, "", None, "memory")
+            self.assertEqual(app._snapshot_cfg()["level_profiles"]["id:14"]["gd_attempts"], 741)
+
+            # Turned off: GD Quiet's own counts are left alone, nothing more is copied.
+            api.set_setting("memory_read_stats", False)
+            app.watcher.memory_level_info = mr.LevelInfo("Clubstep", 14, 14, "hard_demon", 800, 70, 100)
+            app._on_level_result(None, "", None, "memory")
+            self.assertEqual(app._snapshot_cfg()["level_profiles"]["id:14"]["gd_attempts"], 741)
+
+            live = app._memory_reading_state({**app._snapshot_cfg(), "memory_reading_accepted": True})["live"]
+            self.assertEqual((live["name"], live["difficulty_name"]), ("Clubstep", "Hard Demon"))
+            self.assertIsNone(live["attempts"])   # stats reading is off
+
+    def test_screen_counted_best_ignores_start_positions_and_counts_quick_deaths(self) -> None:
+        cfg = dict(
+            config.DEFAULT_CONFIG,
+            level_profiles={"id:7": {"name": "Jumper", "level_id": "7", "enabled": True, "mute_at_percent": 90.0}},
+        )
+        with web_app(cfg) as (app, _api):
+            app._active_level_key = "id:7"
+
+            def frames(values):
+                for v in values:
+                    app._track_stats(reading(v, False), testing=False)
+
+            frames([40.0 + i * 0.5 for i in range(80)])        # a start position at 40%, played to 80%
+            frames([0.0, 0.0])                                  # restart from the start
+            frames([0.2, 0.4, 0.6, 0.0, 0.0])                  # died at 0.6%
+            frames([i * 0.5 for i in range(60)])               # a real run to 29.5%
+            app._flush_stats(force=True)
+            profile = app._snapshot_cfg()["level_profiles"]["id:7"]
+            self.assertLess(profile["best_percent"], 30.0)       # the start-position run didn't count
+            self.assertGreaterEqual(profile["best_percent"], 28.0)
+            # Three runs: the start position, the one that died at 0.6% (missed before), the real run.
+            self.assertEqual(profile["attempts"], 3)
+
+    def test_one_version_behind_sees_only_that_versions_notes(self) -> None:
+        import io
+        import json
+
+        body = "### What's New\r\n\r\n- New thing\r\n\r\n---\r\n\r\n### Install GD Quiet\nx\n\n---\n\n### Earlier updates\n\n#### v4.9.8\n- old"
+        latest = {
+            "tag_name": "v4.9.9", "body": body, "html_url": "https://github.com/x",
+            "assets": [{"name": "GDQuiet-Setup.exe", "browser_download_url": "https://github.com/x/s.exe",
+                        "size": 10, "digest": "sha256:" + "a" * 64}],
+        }
+        listing = [latest, {"tag_name": "v4.9.8", "body": "### What's New\n\n- old"}]
+
+        class Resp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                self.close()
+
+        updater._combined_notes_cache.clear()
+        with patch("urllib.request.urlopen", side_effect=[Resp(json.dumps(latest).encode()), Resp(json.dumps(listing).encode())]):
+            info = updater.check_for_update(current_version="4.9.8")
+        self.assertEqual(info.release_notes, "- New thing")
+        updater._combined_notes_cache.clear()
+
+    def test_difficulty_faces_are_cut_from_the_games_sprite_sheet(self) -> None:
+        import plistlib
+        import tempfile
+        import difficulty_icons
+
+        with tempfile.TemporaryDirectory() as tmp:
+            res = Path(tmp) / "Resources"
+            res.mkdir()
+            sheet = Image.new("RGBA", (200, 100), (0, 0, 0, 0))
+            sheet.paste((255, 0, 0, 255), (0, 0, 40, 30))      # easy: 40x30 frame
+            sheet.paste((0, 0, 255, 255), (50, 0, 80, 40))     # hard demon: 40x30 frame stored rotated (30x40)
+            sheet.save(res / "GJ_GameSheet03-uhd.png")
+            frames = {
+                "diffIcon_01_btn_001.png": {"textureRect": "{{0,0},{40,30}}", "textureRotated": False},
+                "diffIcon_06_btn_001.png": {"textureRect": "{{50,0},{40,30}}", "textureRotated": True},
+            }
+            with (res / "GJ_GameSheet03-uhd.plist").open("wb") as fh:
+                plistlib.dump({"frames": frames}, fh)
+            icons = difficulty_icons.icons_from_game_folder(Path(tmp))
+            self.assertEqual(set(icons), {"easy", "hard_demon"})
+            import base64
+            import io as _io
+
+            demon = Image.open(_io.BytesIO(base64.b64decode(icons["hard_demon"].split(",", 1)[1])))
+            self.assertGreater(demon.width, demon.height)        # turned back the right way
+            self.assertEqual(difficulty_icons.icons_from_game_folder(None), {})
+
     def test_bad_setting_values_are_rejected_without_an_error(self) -> None:
         with web_app() as (_app, api):
             st = api.set_setting("mute_at_percent", "abc")

@@ -373,6 +373,26 @@
   }
 
   let levelsSignature = "";
+  // Difficulty faces from the player's own Geometry Dash ({} until found).
+  let diffIcons = {};
+  async function loadDifficultyIcons() {
+    try {
+      if (api() && api().get_difficulty_icons) {
+        const icons = (await api().get_difficulty_icons()) || {};
+        if (Object.keys(icons).length > Object.keys(diffIcons).length) {
+          diffIcons = icons;
+          levelsSignature = "";  // redraw the Levels list with the faces
+          const box = $("set-diff-pcts");
+          if (box) box.dataset.sig = "";
+        }
+      }
+    } catch (_) {}
+    if (Object.keys(diffIcons).length < 12) setTimeout(loadDifficultyIcons, 10000);
+  }
+  function faceImg(difficulty, cls, label) {
+    const src = diffIcons[difficulty];
+    return src ? `<img class="${cls}" src="${escapeHtml(src)}" alt="${escapeHtml(label || "")}" title="${escapeHtml(label || "")}" />` : "";
+  }
   let editingAppsKey = null; // level whose app picker is open
   let appsDraft = new Set(); // apps ticked in the open picker
   let armedDeleteKey = null;
@@ -522,14 +542,16 @@
         const diffTxt = diffBits.length
           ? `<span class="lvl-diff${isDemon ? " demon" : ""}" title="Read from game memory">${diffBits.join(" ")}</span> · `
           : "";
+        const bestTxt = (v) => `${Number(v).toFixed(v >= 99.95 || Number.isInteger(Number(v)) ? 0 : 2)}%`;
         const statsTxt =
-          l.best || l.attempts
-            ? `<span class="lvl-stats">Best ${Number(l.best).toFixed(l.best >= 99.95 ? 0 : 2)}%${
+          l.best || l.attempts || l.practice_best
+            ? `<span class="lvl-stats"${l.stats_from_game ? ' title="From Geometry Dash"' : ""}>Best ${bestTxt(l.best)}${
                 l.attempts ? ` · ${l.attempts} ${l.attempts === 1 ? "attempt" : "attempts"}` : ""
-              }</span>`
+              }${l.practice_best ? ` · Practice ${bestTxt(l.practice_best)}` : ""}</span>`
             : "";
+        const face = l.difficulty ? faceImg(l.difficulty, "lvl-face", l.difficulty_name) : "";
         return `<div class="lvl-row${l.enabled ? "" : " off"}${l.active ? " active" : ""}" data-key="${key}">
-          <div class="lvl-main">
+          ${face}<div class="lvl-main">
             <b title="${escapeHtml(l.name)}">${escapeHtml(l.name)}</b>
             <span>${l.active ? '<em>Playing now</em> · ' : ""}${diffTxt}${idTxt}<button type="button" class="lvl-apps-btn" data-level-apps title="Choose which apps this level mutes">${apps}</button></span>
             ${statsTxt}
@@ -540,6 +562,38 @@
         </div>${editingAppsKey === l.key ? renderAppsPicker(l, targets) : ""}`;
       })
       .join("");
+  }
+
+  // Game memory tab: what's being read right now.
+  function renderMemoryLive(mem) {
+    const live = mem.accepted ? mem.live : null;
+    $("mem-live").classList.toggle("locked", !mem.accepted);
+    $("mem-live-empty").hidden = Boolean(live);
+    $("mem-live-body").hidden = !live;
+    if (!live) return;
+    const sig = JSON.stringify(live) + "|" + Object.keys(diffIcons).length;
+    if ($("mem-live-body").dataset.sig === sig) return;
+    $("mem-live-body").dataset.sig = sig;
+    $("mem-live-name").textContent = live.name || "(no name)";
+    const sub = [];
+    if (live.level_id) sub.push(`ID ${live.level_id}`);
+    if (live.difficulty_name) sub.push(live.difficulty_name);
+    if (live.stars) sub.push(`★${live.stars}`);
+    $("mem-live-sub").textContent = sub.join(" · ");
+    const src = live.difficulty ? diffIcons[live.difficulty] : "";
+    $("mem-live-face").hidden = !src;
+    if (src) $("mem-live-face").src = src;
+    const cell = (label, value) =>
+      `<div class="mem-live-cell"><span>${escapeHtml(label)}</span><b>${value === null || value === undefined ? "—" : escapeHtml(String(value))}</b></div>`;
+    const pct = (v) => (v === null || v === undefined ? null : `${v}%`);
+    $("mem-live-grid").innerHTML = [
+      cell("Now", live.percent === null || live.percent === undefined ? null : `${Number(live.percent).toFixed(2)}%`),
+      cell("Best", pct(live.best)),
+      cell("Practice best", pct(live.practice_best)),
+      cell("Attempts", live.attempts),
+      cell("Stars", live.stars),
+      cell("Difficulty", live.difficulty_name || null),
+    ].join("");
   }
 
   // Starting % for each difficulty (Settings), used when a level is auto-added.
@@ -556,7 +610,7 @@
     box.innerHTML = rows
       .map((d) => {
         const v = d.start_pct === null || d.start_pct === undefined ? "" : Number(d.start_pct);
-        return `<label class="diff-pct"><span>${escapeHtml(d.name)}</span><span class="val"><input class="inp" data-diff-key="${escapeHtml(d.id)}" value="${v}" placeholder="—" inputmode="decimal" aria-label="Starting % for ${escapeHtml(d.name)}" /><span class="unit">%</span></span></label>`;
+        return `<label class="diff-pct"><span>${faceImg(d.id, "diff-face", d.name)}${escapeHtml(d.name)}</span><span class="val"><input class="inp" data-diff-key="${escapeHtml(d.id)}" value="${v}" placeholder="—" inputmode="decimal" aria-label="Starting % for ${escapeHtml(d.name)}" /><span class="unit">%</span></span></label>`;
       })
       .join("");
   }
@@ -987,6 +1041,9 @@
     $("mem-detected").textContent = mem.detected || "";
     $("mem-pct-status").textContent = mem.percent_text || "";
     $("mem-level-status").textContent = mem.level_text || "";
+    $("mem-opts").classList.toggle("locked", !mem.accepted);
+    document.querySelectorAll("#mem-opts button.toggle").forEach((tog) => { tog.disabled = !mem.accepted; });
+    renderMemoryLive(mem);
     const listenSel = $("set-listening-output");
     if (document.activeElement !== listenSel) {
       const recId = cfg.recording_output_id || "";
@@ -1680,5 +1737,6 @@
     } catch (_) {}
     pollLoop();
     liveLoop();
+    loadDifficultyIcons();
   });
 })();

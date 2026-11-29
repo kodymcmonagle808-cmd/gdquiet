@@ -47,7 +47,7 @@ class SyncError(RuntimeError):
 # Play stats only ever go up and are merged by taking the higher value, so they
 # aren't edits: playing a level must not make this PC's copy "newer" and
 # overwrite a % or app change made on another PC.
-STAT_FIELDS = ("best_percent", "attempts")
+STAT_FIELDS = ("best_percent", "attempts", "gd_best", "gd_attempts", "gd_practice_best")
 
 
 def fingerprint(profile: dict[str, Any]) -> str:

@@ -69,6 +69,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # Which Geometry Dash build to read: "auto", "2.206+" (64-bit),
     # "2.200-2.205" or "2.113" (both 32-bit). See memory_reader.GD_VERSIONS.
     "memory_gd_version": "auto",
+    # Game memory options (Game memory tab).
+    "memory_read_difficulty": True,     # stars and difficulty for the Levels tab
+    "memory_read_stats": True,          # GD's own best % and attempts
+    "memory_instant_unmute": True,      # unmute the moment you leave a level
+    "memory_screen_fallback": True,     # read the screen when memory can't be read
     "level_profiles": {},
     "audio_mode": "mute",
     "ducking_volume": 20.0,

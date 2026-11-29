@@ -15,11 +15,15 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.9.9"
+APP_VERSION = "5.0.0"
 PATCH_NOTES = """\
-- The Levels tab now shows each level's stars and difficulty (like "14 stars, Medium Demon"), read from game memory when you play it
-- New in Settings (off until you turn them on): "Only mute on demons", and "Starting % by difficulty", which gives auto-added levels a % for their difficulty (for example, Extreme Demons start muting at 30%) and switches them on
-- Both need level reading on the Game memory tab
+- Levels now show their difficulty face, the same one Geometry Dash shows, next to their stars. The faces come from your own Geometry Dash, so they appear once GD Quiet has seen the game running
+- Difficulty is now worked out the way Geometry Dash does it. Main levels like Clubstep show the Demon face they have in the game, and online levels use their real rating
+- Best % and attempts come straight from Geometry Dash when game memory reads the level: your real normal-mode best, practice best and total attempts (including everything before you installed GD Quiet)
+- Without game memory, a run from a start position or a practice checkpoint no longer counts as your best, and deaths in the first 1% now count as attempts
+- New Game memory options: stars and difficulty, best % and attempts from the game, unmute the moment you leave a level, and whether to read the screen when memory can't be read
+- New "Live from game memory" panel on the Game memory tab shows what GD Quiet is reading right now
+- The update banner only lists earlier versions' notes when you skipped some updates
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
@@ -329,8 +333,9 @@ def check_for_update(
     if available:
         # Several versions behind: show every version's notes, not just the newest.
         combined = _notes_since(current_version, latest_version, include_prereleases, timeout_s, release_list)
-        if combined:
-            release_notes = combined
+        # One version behind: just that release's own notes (not its "Earlier
+        # updates" list, which is only for people who skipped versions).
+        release_notes = combined or release_whats_new(release_notes) or release_notes
     return UpdateInfo(
         current_version=current_version,
         latest_version=latest_version,

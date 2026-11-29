@@ -21,6 +21,7 @@ import webview
 
 from auth import DiscordAuth
 from diagnostics import build_report, install_crash_logging, log, setup_logging
+from difficulty_icons import DifficultyIcons
 from level_sync import LevelSync
 from config import DEFAULT_CONFIG, app_data_dir, config_path, load_config, save_config
 from discord_hotkey import DiscordDeafenController, GlobalHotkeyWatcher, send_hotkey
@@ -333,6 +334,11 @@ class GDQuietWebApp:
         # Set once a "{levelName} ({levelID})" label has been read this session.
         self._seen_id_labels = False
         self._last_ignored_text = ""
+        # The memory label (and level key) GD's own stats are being applied to.
+        self._active_memory_label: str | None = None
+        self._active_memory_key = ""
+        self._gd_stats_saved_at = 0.0
+        self._stats_run_start: float | None = None
         self._label_find: dict[str, Any] | None = None
         # Personal bests / attempts for the level being played (see _track_stats).
         self._stats_key = ""
@@ -344,6 +350,7 @@ class GDQuietWebApp:
         self._stats_pending: dict[str, dict[str, float]] = {}
         self._stats_last_flush = 0.0
 
+        self.difficulty_icons = DifficultyIcons(app_data_dir())
         self.auth = DiscordAuth(app_data_dir() / "session.bin")
         self.auth.load()
         self._merge_duplicate_levels(reason="startup")
@@ -1448,8 +1455,7 @@ class GDQuietWebApp:
                     "app_count": len(profile.get("selected_apps") or []),
                     "apps": list(profile.get("selected_apps") or []),
                     "has_apps": isinstance(profile.get("selected_apps"), list),
-                    "best": float(profile.get("best_percent") or 0.0),
-                    "attempts": int(profile.get("attempts") or 0),
+                    **self._level_stats_for_display(profile),
                     "active": key == self._active_level_key,
                     "stars": profile.get("stars") if isinstance(profile.get("stars"), int) else None,
                     "difficulty": str(profile.get("difficulty") or ""),
@@ -1458,6 +1464,29 @@ class GDQuietWebApp:
             )
         rows.sort(key=lambda r: r["name"].casefold())
         return rows
+
+    @staticmethod
+    def _level_stats_for_display(profile: dict[str, Any]) -> dict[str, Any]:
+        """Best % and attempts for the Levels tab: Geometry Dash's own numbers when
+        they've been read from memory, else what GD Quiet counted from the screen."""
+        gd_best, gd_attempts = profile.get("gd_best"), profile.get("gd_attempts")
+        from_game = isinstance(gd_best, (int, float)) or isinstance(gd_attempts, int)
+        practice = profile.get("gd_practice_best")
+        return {
+            "best": float(gd_best if isinstance(gd_best, (int, float)) else (profile.get("best_percent") or 0.0)),
+            "attempts": int(gd_attempts if isinstance(gd_attempts, int) else (profile.get("attempts") or 0)),
+            "practice_best": float(practice) if isinstance(practice, (int, float)) else None,
+            "stats_from_game": from_game,
+        }
+
+    def get_difficulty_icons(self) -> dict[str, str]:
+        """Difficulty faces from the player's own Geometry Dash (empty until it's been found)."""
+        with self.cfg_lock:
+            target = str(self.cfg.get("target_process") or "geometrydash.exe")
+        try:
+            return self.difficulty_icons.get(target)
+        except Exception:
+            return {}
 
     def add_level(self, name: str, threshold: Any = None, level_id: Any = None) -> dict[str, Any]:
         """Add a level (or update an existing one), using the current apps and capture settings.
@@ -1701,8 +1730,10 @@ class GDQuietWebApp:
             self._level_scan_status = "scanning"
             self._last_level_scan_at = time.time()
         level_name = (candidate or "").strip()
-        if level_name and status == "memory":
-            self._on_memory_level(candidate or level_name)
+        if status == "memory":
+            if level_name:
+                self._on_memory_level(candidate or level_name)
+            self._apply_memory_stats()
         elif level_name:
             with self.cfg_lock:
                 profiles = dict(self.cfg.get("level_profiles") or {})
@@ -1771,12 +1802,54 @@ class GDQuietWebApp:
         stars = getattr(label, "stars", None)
         difficulty = getattr(label, "difficulty", None)
         self._remember_difficulty(key, stars, difficulty)
+        self._active_memory_label, self._active_memory_key = str(label), key
         if key != self._active_level_key:
             self._activate_level_profile(
                 str(label), key, exact=True, parts=(name, level_id), stars=stars, difficulty=difficulty
             )
         elif difficulty:
             self._active_level_difficulty = difficulty
+
+    def _apply_memory_stats(self) -> None:
+        """Copy Geometry Dash's own attempts and best % (read from memory) onto the
+        level being played. They're exact, unlike counting deaths from the screen,
+        and include everything played before GD Quiet was installed."""
+        with self.cfg_lock:
+            if not self.cfg.get("memory_read_stats", True):
+                return
+        watcher = getattr(self, "watcher", None)
+        info = getattr(watcher, "memory_level_info", None)
+        label = getattr(watcher, "memory_level_label", None)
+        key = self._active_level_key
+        if not key or not isinstance(label, str) or label != self._active_memory_label or key != self._active_memory_key:
+            return
+        values = {
+            "gd_attempts": getattr(info, "attempts", None),
+            "gd_best": getattr(info, "best", None),
+            "gd_practice_best": getattr(info, "practice_best", None),
+        }
+        values = {k: int(v) for k, v in values.items() if isinstance(v, int) and not isinstance(v, bool)}
+        if not values:
+            return
+        new_best = False
+        with self.cfg_lock:
+            profiles = dict(self.cfg.get("level_profiles") or {})
+            profile = profiles.get(key)
+            if not isinstance(profile, dict):
+                return
+            updated = {**profile, **values}
+            if updated == profile:
+                return
+            new_best = updated.get("gd_best") != profile.get("gd_best")
+            profiles[key] = updated
+            self.cfg["level_profiles"] = profiles
+        if new_best and profile.get("gd_best") is not None:
+            log().info("New best on %s: %s%% (from Geometry Dash)", updated.get("name") or key, values.get("gd_best"))
+        # Attempts change every death: save at most every 10 s (a new best right away).
+        now = time.monotonic()
+        if new_best or now - self._gd_stats_saved_at >= 10.0:
+            self._gd_stats_saved_at = now
+            self._save_cfg()
 
     def _remember_difficulty(self, key: str | None, stars: int | None, difficulty: str | None) -> None:
         """Save the stars and difficulty read from memory on an already saved level."""
@@ -1969,6 +2042,11 @@ class GDQuietWebApp:
         A new best needs three frames in a row above it (OCR often misreads
         the same way on back-to-back frames, so two isn't enough). A confirmed drop below the attempt's peak (death or
         restart) counts as a new attempt; entering a level counts as one too.
+
+        Only runs that started at the beginning of the level count toward the
+        best: a start position or a practice checkpoint starts part-way in, so
+        reaching 100% from there isn't a real best. Game memory, when on,
+        replaces all of this with Geometry Dash's own numbers.
         """
         key = self._active_level_key
         pct = reading.percent
@@ -1990,17 +2068,24 @@ class GDQuietWebApp:
             self._stats_prev = None
             self._stats_prev2 = None
             self._stats_best = float(profile.get("best_percent") or 0.0)
+            self._stats_run_start = pct
             pending["attempts"] += 1
-        if pct < self._stats_peak - 1.0:
+        # A death or restart: the % falls back. Deaths right at the start
+        # (peak under 1%) count too when the % goes back to 0.
+        dropped = pct < self._stats_peak - 1.0 or (pct <= 0.05 and self._stats_peak >= 0.3)
+        if dropped:
             self._stats_low += 1
             if self._stats_low >= 2:
                 pending["attempts"] += 1
                 self._stats_peak = pct
                 self._stats_low = 0
+                self._stats_run_start = pct
+                self._stats_prev = self._stats_prev2 = None
         else:
             self._stats_low = 0
             self._stats_peak = max(self._stats_peak, pct)
-        if self._stats_prev is not None and self._stats_prev2 is not None:
+        from_start = self._stats_run_start is not None and self._stats_run_start <= 1.5
+        if from_start and self._stats_prev is not None and self._stats_prev2 is not None:
             confirmed = min(pct, self._stats_prev, self._stats_prev2)
             if confirmed > self._stats_best + 0.005:
                 self._stats_best = round(confirmed, 2)
@@ -2287,6 +2372,33 @@ class GDQuietWebApp:
             "gd_version": version if version in GD_VERSIONS else "auto",
             "gd_versions": [{"id": k, "label": v[0]} for k, v in GD_VERSIONS.items()],
             "detected": detected,
+            "live": self._memory_live(cfg_copy, watcher) if accepted else None,
+        }
+
+    def _memory_live(self, cfg_copy: dict[str, Any], watcher: Any) -> dict[str, Any] | None:
+        """What game memory is reading right now, for the Game memory tab."""
+        info = getattr(watcher, "memory_level_info", None)
+        if info is None or not isinstance(getattr(info, "name", None), str):
+            return None
+        with self.reading_lock:
+            reading = self._latest_reading
+        pct = reading.percent if reading is not None and cfg_copy.get("memory_read_percent", False) else None
+        difficulty = getattr(info, "difficulty", None) if cfg_copy.get("memory_read_difficulty", True) else None
+        stats = cfg_copy.get("memory_read_stats", True)
+
+        def number(value: Any) -> Any:
+            return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+        return {
+            "name": info.name,
+            "level_id": number(getattr(info, "level_id", None)),
+            "stars": number(getattr(info, "stars", None)) if difficulty else None,
+            "difficulty": difficulty if isinstance(difficulty, str) else None,
+            "difficulty_name": DIFFICULTY_NAMES.get(str(difficulty), "") if difficulty else "",
+            "attempts": number(getattr(info, "attempts", None)) if stats else None,
+            "best": number(getattr(info, "best", None)) if stats else None,
+            "practice_best": number(getattr(info, "practice_best", None)) if stats else None,
+            "percent": number(pct),
         }
 
     def accept_memory_reading(self) -> dict[str, Any]:
@@ -2392,8 +2504,15 @@ class GDQuietWebApp:
             "muted": bool(self.current_want_mute or self.audio_ctrl.is_muted or self.discord_ctrl.deafened_by_us),
             "ducking": bool(self.audio_ctrl.is_ducking),
             "level": split_level_id(self._active_level_name)[0] if self._active_level_name else "",
-            "best": self._stats_best if self._stats_key and self._stats_key == self._active_level_key else None,
+            "best": self._overlay_best(),
         }
+
+    def _overlay_best(self) -> float | None:
+        with self.cfg_lock:
+            profile = (self.cfg.get("level_profiles") or {}).get(self._active_level_key)
+        if isinstance(profile, dict) and isinstance(profile.get("gd_best"), (int, float)):
+            return float(profile["gd_best"])
+        return self._stats_best if self._stats_key and self._stats_key == self._active_level_key else None
 
     def _queue_obs_overlay_control(self, payload: dict[str, Any]) -> bool:
         if self._closing:
@@ -2898,6 +3017,9 @@ class WebApi:
 
     def set_difficulty_start_pct(self, difficulty: str, value: Any) -> dict[str, Any]:
         return self._app.set_difficulty_start_pct(difficulty, value)
+
+    def get_difficulty_icons(self) -> dict[str, str]:
+        return self._app.get_difficulty_icons()
 
     def delete_level(self, key: str) -> dict[str, Any]:
         return self._app.delete_level(key)

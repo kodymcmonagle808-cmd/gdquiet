@@ -207,6 +207,53 @@ class DifficultyTests(unittest.TestCase):
         reader._meta_off = None
         self.assertEqual(reader._with_difficulty(mr.LevelInfo("X", 1), bytes(0x600)), mr.LevelInfo("X", 1))
 
+    def test_difficulty_follows_how_geometry_dash_picks_the_face(self) -> None:
+        d = mr.level_difficulty
+        # GD's own levels: the face is stored directly; 6 is the plain Demon (Hard Demon) face.
+        self.assertEqual(d(14, 14, True, 4, False, gd_difficulty=6), "hard_demon")       # Clubstep
+        self.assertEqual(d(4, 4, False, 0, False, gd_difficulty=2), "normal")            # Dry Out
+        # Online levels: demons by tier, others by their average rating.
+        self.assertEqual(d(10565740, 10, True, 6, False, 0, 10, 50), "extreme_demon")
+        self.assertEqual(d(123, 0, False, 0, False, 0, 10, 40), "harder")                # unrated, rated Harder by votes
+        self.assertEqual(d(123, 8, False, 0, False, 0, 10, 50), "insane")
+        self.assertEqual(d(123, 0, False, 0, False, 0, 10, 0), "unrated")
+        self.assertEqual(d(0, 0, False, 0, False, gd_difficulty=0), "unrated")           # editor level
+        self.assertEqual(d(123, 1, False, 0, True, 0, 10, 0), "auto")
+
+    def test_reads_geometry_dashs_own_stats_and_face(self) -> None:
+        import struct
+
+        # Live Clubstep (GD 2.208), as read on this PC.
+        raw = bytearray(0x600)
+        struct.pack_into("<iii", raw, 0x148, 247, 233, 14)
+        raw[0x158:0x178] = b"Clubstep".ljust(16, b"\x00") + struct.pack("<QQ", 8, 15)
+        struct.pack_into("<iii", raw, 0x280, 94, 94, 0)          # user ID
+        struct.pack_into("<iii", raw, 0x28C, 415, 415, 0)        # account ID
+        struct.pack_into("<ii", raw, 0x298, 6, 13)               # face 6 (Demon), audio track 13
+        struct.pack_into("<iii", raw, 0x2AC, 229, 229, 0)        # object count
+        for off, (a, b, v) in {0x2F0: (965, 225, 740), 0x2FC: (7495, 660, 6835),
+                               0x308: (553, 431, 122), 0x314: (275, 221, 54)}.items():
+            struct.pack_into("<iii", raw, off, a, b, v)          # attempts, jumps, clicks, time
+        struct.pack_into("<ii", raw, 0x320, 1719772, 1)
+        struct.pack_into("<iii", raw, 0x328, 62, 570, 632)       # normal best: value, seed, random
+        struct.pack_into("<iii", raw, 0x334, 423, 361, 62)
+        struct.pack_into("<iii", raw, 0x340, 147, 85, 62)
+        struct.pack_into("<i", raw, 0x34C, 100)                  # practice best
+        struct.pack_into("<iii", raw, 0x36C, 359, 359, 0)
+        struct.pack_into("<iiii", raw, 0x378, 338, 337, 1, 4)
+        struct.pack_into("<iiiii", raw, 0x388, 713, 699, 14, 0, 3)
+        self.assertEqual(mr.find_face_field(bytes(raw), 0x178), 0x298)
+        self.assertEqual(mr.find_stats_block(bytes(raw), 0x178), 0x328)
+
+        with patch.object(mr, "_kernel32"):
+            reader = mr.GameLevelReader()
+        reader._name_off = 0x158
+        info = reader._with_details(mr.LevelInfo("Clubstep", 14), bytes(raw))
+        self.assertEqual(
+            info,
+            mr.LevelInfo("Clubstep", 14, stars=14, difficulty="hard_demon", attempts=740, best=62, practice_best=100),
+        )
+
     def test_memory_label_carries_stars_and_difficulty(self) -> None:
         label = sr.memory_level_label("Bloodbath", 10565740, True, True, 10, "extreme_demon")
         self.assertEqual(label, "Bloodbath (10565740)")

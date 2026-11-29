@@ -524,6 +524,39 @@
                 </div>
               </div>
             </div>
+
+            <div class="panel-group">
+              <div class="panel-title">Options</div>
+              <div class="panel pad-rows mem-reads mem-opts" id="mem-opts">
+                <div class="togrow">
+                  <div><span>Stars and difficulty</span><span class="sub-desc">Shows each level's stars and difficulty face in the Levels tab. Needs Level ID or Level name on.</span></div>
+                  <button type="button" class="toggle" data-bool-key="memory_read_difficulty" aria-label="Read stars and difficulty"></button>
+                </div>
+                <div class="togrow">
+                  <div><span>Best % and attempts from the game</span><span class="sub-desc">Uses Geometry Dash's own normal-mode best, practice best and attempt count, instead of counting them from the screen. Needs Level ID or Level name on.</span></div>
+                  <button type="button" class="toggle" data-bool-key="memory_read_stats" aria-label="Best percent and attempts from the game"></button>
+                </div>
+                <div class="togrow">
+                  <div><span>Unmute the moment you leave a level</span><span class="sub-desc">When you go back to the menus, audio comes back right away instead of after a short wait.</span></div>
+                  <button type="button" class="toggle" data-bool-key="memory_instant_unmute" aria-label="Unmute the moment you leave a level"></button>
+                </div>
+                <div class="togrow">
+                  <div><span>Read the screen if memory can't be read</span><span class="sub-desc">If Geometry Dash can't be read (after a game update, or the wrong version picked), fall back to reading the % and level label from the screen.</span></div>
+                  <button type="button" class="toggle" data-bool-key="memory_screen_fallback" aria-label="Read the screen if memory can't be read"></button>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel-group">
+              <div class="panel-title">Live from game memory</div>
+              <div class="panel pad mem-live" id="mem-live">
+                <div class="mem-live-empty" id="mem-live-empty">Play a level to see what GD Quiet reads from Geometry Dash.</div>
+                <div class="mem-live-body" id="mem-live-body" hidden>
+                  <div class="mem-live-head"><img class="mem-live-face" id="mem-live-face" alt="" hidden /><div><b id="mem-live-name"></b><span id="mem-live-sub"></span></div></div>
+                  <div class="mem-live-grid" id="mem-live-grid"></div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </section>
