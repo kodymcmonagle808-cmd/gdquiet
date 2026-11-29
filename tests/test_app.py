@@ -2170,6 +2170,114 @@ class GDQuietTests(unittest.TestCase):
             self.assertEqual(list(st["cfg"]["level_profiles"]), ["id:94633050"])
             self.assertIn("Merged 1 duplicate level", st["footer_message"])
 
+    def _route_fixture(self):
+        """Fake Windows audio for AppRouteController: sessions, devices, policy, processes."""
+        import json as _json
+        import tempfile
+
+        class Policy:
+            def __init__(self):
+                self.calls = []
+
+            def set_app_output(self, pid, device_id):
+                self.calls.append((pid, device_id))
+                return True
+
+        class Vol:
+            def __init__(self):
+                self.muted = 0
+
+            def GetMute(self):
+                return self.muted
+
+            def SetMute(self, v, _g):
+                self.muted = int(v)
+
+        class Dev:
+            def __init__(self):
+                self.EndpointVolume = Vol()
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        marker = Path(tmp.name) / "route.json"
+        policy, target = Policy(), Dev()
+        sessions = [FakeSession("chrome.exe", 11), FakeSession("geometrydash.exe", 22), FakeSession("spotify.exe", 33)]
+        peaks = {11: 0.0, 22: 0.3, 33: 0.0}
+        patches = [
+            patch.object(window_audio.AppRouteController, "_get_policy", lambda self: policy),
+            patch.object(window_audio, "_output_device_by_id", lambda _i: target),
+            patch.object(window_audio.AudioUtilities, "GetAllSessions", lambda: sessions),
+            patch.object(window_audio, "_session_peak", lambda s: peaks[s.Process.pid]),
+            patch.object(window_audio.psutil, "process_iter",
+                         lambda _a: [SimpleNamespace(info={"name": s.Process.name(), "pid": s.Process.pid}) for s in sessions]),
+        ]
+        for pt in patches:
+            pt.start()
+            self.addCleanup(pt.stop)
+        return marker, policy, target, sessions, peaks, _json
+
+    def test_route_mode_moves_selected_apps_and_never_geometry_dash(self) -> None:
+        marker, policy, target, sessions, peaks, _json = self._route_fixture()
+        ctl = window_audio.AppRouteController(marker)
+        ctl.target_id = "REC"
+        ctl.apply(["chrome.exe", "geometrydash.exe", "spotify.exe"])
+        self.assertEqual(sorted(policy.calls), [(11, "REC"), (33, "REC")])  # GD (22) never moved
+        self.assertEqual(target.EndpointVolume.muted, 1)                   # recording output muted
+        self.assertEqual(ctl.routed_apps, ["chrome.exe", "spotify.exe"])
+        self.assertEqual(_json.loads(marker.read_text())["exes"], ["chrome.exe", "spotify.exe"])
+        self.assertTrue(ctl.is_muted)
+
+        # Spotify ignored the move and keeps playing on the headphones: mute it normally.
+        peaks[33] = 0.4
+        for pid in list(ctl._routed):
+            exe, _t = ctl._routed[pid]
+            ctl._routed[pid] = (exe, 0.0)  # pretend the move happened a while ago
+        ctl.apply(["chrome.exe", "spotify.exe"])
+        self.assertEqual(sessions[2].SimpleAudioVolume.muted, 1)
+        self.assertEqual(sessions[0].SimpleAudioVolume.muted, 0)
+        self.assertEqual(sessions[1].SimpleAudioVolume.muted, 0)            # GD untouched
+
+        ctl.restore()
+        self.assertIn((11, None), policy.calls)
+        self.assertIn((33, None), policy.calls)
+        self.assertNotIn((22, None), policy.calls)
+        self.assertEqual(target.EndpointVolume.muted, 0)
+        self.assertEqual(sessions[2].SimpleAudioVolume.muted, 0)
+        self.assertFalse(marker.exists())
+        self.assertFalse(ctl.has_active_effect)
+
+    def test_route_mode_recovers_after_a_crash(self) -> None:
+        marker, policy, target, sessions, _peaks, _json = self._route_fixture()
+        target.EndpointVolume.muted = 1
+        marker.write_text(_json.dumps({"target_id": "REC", "target_was_muted": False, "exes": ["chrome.exe", "obs64.exe"]}))
+        ctl = window_audio.AppRouteController(marker)
+        self.assertTrue(ctl.restore_from_marker())
+        self.assertIn((11, None), policy.calls)                 # running chrome moved back
+        self.assertEqual(target.EndpointVolume.muted, 0)        # recording output unmuted
+        # OBS wasn't running: it stays on the list until it shows up.
+        self.assertEqual(_json.loads(marker.read_text())["exes"], ["obs64.exe"])
+        self.assertTrue(ctl.has_active_effect)
+
+    def test_audio_controller_route_mode_and_web_settings(self) -> None:
+        ctl = window_audio.AudioController()
+        calls = []
+        ctl.route.apply = lambda sel: calls.append(("route", sorted(sel)))
+        ctl.apps.apply = lambda sel, mute, duck_to=None, force=False: calls.append(("apps", duck_to))
+        ctl.route_mode = True
+        ctl.apply(["chrome.exe"], True)
+        ctl.apply(["chrome.exe"], True, duck_to=20.0)  # ducking can't be routed: duck the apps
+        self.assertEqual(calls, [("route", ["chrome.exe"]), ("apps", 20.0)])
+
+        cfg = dict(config.DEFAULT_CONFIG, keep_audio_in_recordings=True, keep_audio_in_recordings_chosen=True)
+        with web_app(cfg) as (app, api):
+            self.assertFalse(app.audio_ctrl.route_mode)      # no recording output chosen yet
+            self.assertFalse(app.audio_ctrl.device_mode)     # never mutes the whole device (GD too)
+            api.set_setting("recording_output_id", "{0.0.0.00000000}.{abc}")
+            self.assertTrue(app.audio_ctrl.route_mode)
+            self.assertEqual(app.audio_ctrl.route.target_id, "{0.0.0.00000000}.{abc}")
+            api.set_setting("keep_audio_in_recordings", False)
+            self.assertFalse(app.audio_ctrl.route_mode)
+
     def test_web_ui_turns_off_saved_beta_updates_on_start(self) -> None:
         import web_ui
 

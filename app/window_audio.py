@@ -590,17 +590,299 @@ class OutputDeviceMuteController:
         return True
 
 
-class AudioController:
-    """Per-app muting (the default), or output-device muting when `device_mode` is on."""
+# ---- Per-app output routing ("Keep audio in recordings") ----
+#
+# Windows lets each app have its own output device (Settings > Sound > Volume
+# mixer). There's no public API for it; this uses the same internal WinRT
+# factory as the Volume mixer and EarTrumpet. Moving the muted apps to a
+# second output (that GD Quiet mutes) silences them in the headphones while
+# OBS can still record that output; Geometry Dash never moves.
 
-    def __init__(self, marker_path: Any = None) -> None:
-        self.apps = AudioMuteController()
-        self.device = OutputDeviceMuteController(marker_path)
-        self.device_mode = False
+_E_RENDER, _E_CONSOLE, _E_MULTIMEDIA = 0, 0, 1
+_RENDER_INTERFACE = "{e6327cad-dcec-4949-ae8a-991e976a79d2}"
+_POLICY_FACTORY_IIDS = ("{ab3d4648-e242-459f-b02f-541c70306324}", "{2a59116d-6c4f-45e0-a74f-707e3fef9258}")
+_SET_PERSISTED_SLOT = 25  # IInspectable (6) + 19 unused methods, then SetPersistedDefaultAudioEndpoint
+
+
+class _AudioPolicyConfig:
+    """Thin wrapper over Windows.Media.Internal.AudioPolicyConfig."""
+
+    def __init__(self) -> None:
+        self._combase = ctypes.WinDLL("combase")
+        self._combase.WindowsCreateString.argtypes = [wintypes.LPCWSTR, ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p)]
+        self._combase.WindowsDeleteString.argtypes = [ctypes.c_void_p]
+        self._combase.RoGetActivationFactory.argtypes = [
+            ctypes.c_void_p, ctypes.POINTER(comtypes.GUID), ctypes.POINTER(ctypes.c_void_p)
+        ]
+        self._factory = self._activate()
+
+    def _hstring(self, text: str) -> ctypes.c_void_p:
+        handle = ctypes.c_void_p()
+        if text and self._combase.WindowsCreateString(text, len(text), ctypes.byref(handle)) != 0:
+            raise OSError("WindowsCreateString failed")
+        return handle
+
+    def _activate(self) -> ctypes.c_void_p | None:
+        name = self._hstring("Windows.Media.Internal.AudioPolicyConfig")
+        try:
+            for iid in _POLICY_FACTORY_IIDS:
+                ptr = ctypes.c_void_p()
+                if self._combase.RoGetActivationFactory(name, ctypes.byref(comtypes.GUID(iid)), ctypes.byref(ptr)) == 0 and ptr.value:
+                    return ptr
+        finally:
+            self._combase.WindowsDeleteString(name)
+        return None
+
+    @property
+    def available(self) -> bool:
+        return self._factory is not None
+
+    def set_app_output(self, pid: int, device_id: str | None) -> bool:
+        """Send `pid`'s audio to `device_id` (None = back to the default device)."""
+        if self._factory is None:
+            return False
+        vtbl = ctypes.cast(self._factory, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        proto = ctypes.WINFUNCTYPE(
+            ctypes.c_long, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int, ctypes.c_int, ctypes.c_void_p
+        )
+        fn = proto(vtbl[_SET_PERSISTED_SLOT])
+        full_id = f"\\\\?\\SWD#MMDEVAPI#{device_id}#{_RENDER_INTERFACE}" if device_id else ""
+        ok = True
+        for role in (_E_CONSOLE, _E_MULTIMEDIA):
+            handle = self._hstring(full_id)
+            try:
+                ok = ok and fn(self._factory, int(pid), _E_RENDER, role, handle) == 0
+            finally:
+                if handle.value:
+                    self._combase.WindowsDeleteString(handle)
+        return ok
+
+
+def list_output_devices() -> list[tuple[str, str, bool]]:
+    """Active output devices as (id, name, is_default)."""
+    out: list[tuple[str, str, bool]] = []
+    with com_scope():
+        try:
+            default_id = str(_default_output_device().id)
+        except Exception:
+            default_id = ""
+        try:
+            devices = AudioUtilities.GetAllDevices()
+        except Exception:
+            return out
+        for dev in devices:
+            try:
+                if not str(dev.state).endswith("Active") or not dev.id:
+                    continue
+                if str(dev.id).startswith("{0.0.1."):
+                    continue  # capture device (microphone)
+                out.append((str(dev.id), str(dev.FriendlyName), str(dev.id) == default_id))
+            except Exception:
+                continue
+    return out
+
+
+def _session_peak(session: Any) -> float:
+    try:
+        from pycaw.pycaw import IAudioMeterInformation
+
+        return float(session._ctl.QueryInterface(IAudioMeterInformation).GetPeakValue())
+    except Exception:
+        return 0.0
+
+
+class AppRouteController:
+    """Moves the selected apps to a recording output while muted.
+
+    The recording output is muted at the device level, so nothing plays out of
+    it, but OBS's Audio Output Capture of that device still records it. Apps
+    that don't follow the move (still sounding on the default device a moment
+    later) are muted the normal way so the headphones always go quiet.
+
+    Windows remembers per-app outputs, so what was moved is written to
+    `marker_path` until it's moved back; `restore_from_marker` undoes it after
+    a crash, including for apps that weren't running at the time.
+    """
+
+    FALLBACK_AFTER_S = 0.6
+
+    def __init__(self, marker_path: Any = None, fallback: "AudioMuteController | None" = None) -> None:
+        self._lock = threading.Lock()
+        self._marker_path = marker_path
+        self._policy: _AudioPolicyConfig | None = None
+        self.fallback = fallback or AudioMuteController()
+        self.target_id: str | None = None
+        self._routed: dict[int, tuple[str, float]] = {}  # pid -> (exe, routed_at)
+        self._exes: set[str] = set()                     # exes whose output we changed
+        self._pending_unroute: set[str] = set()          # from a crash: move back when seen
+        self._target_was_muted: bool | None = None
+        self._fallback_exes: set[str] = set()
+
+    @property
+    def available(self) -> bool:
+        with self._lock:
+            return self._get_policy() is not None
+
+    def _get_policy(self) -> _AudioPolicyConfig | None:
+        if self._policy is None:
+            try:
+                policy = _AudioPolicyConfig()
+                self._policy = policy if policy.available else None
+            except Exception:
+                self._policy = None
+        return self._policy
 
     @property
     def is_muted(self) -> bool:
-        return self.apps.is_muted or self.device.is_muted
+        with self._lock:
+            return bool(self._routed) or self.fallback.is_muted
+
+    @property
+    def has_active_effect(self) -> bool:
+        with self._lock:
+            return bool(self._routed) or bool(self._pending_unroute) or self.fallback.has_active_effect
+
+    @property
+    def routed_apps(self) -> list[str]:
+        with self._lock:
+            return sorted({exe for exe, _t in self._routed.values()})
+
+    # ---- marker (crash safety) ----
+
+    def _write_marker(self) -> None:
+        if self._marker_path is None:
+            return
+        try:
+            data = {
+                "target_id": self.target_id,
+                "target_was_muted": self._target_was_muted,
+                "exes": sorted(self._exes | self._pending_unroute),
+            }
+            if data["exes"] or self._target_was_muted is not None:
+                self._marker_path.write_text(json.dumps(data), encoding="utf-8")
+            else:
+                self._marker_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+    # ---- muting ----
+
+    def _mute_target_device(self) -> None:
+        if self._target_was_muted is not None or not self.target_id:
+            return
+        dev = _output_device_by_id(self.target_id)
+        if dev is None:
+            return
+        try:
+            vol = dev.EndpointVolume
+            self._target_was_muted = bool(vol.GetMute())
+            if not self._target_was_muted:
+                vol.SetMute(1, None)
+        except Exception:
+            self._target_was_muted = None
+
+    def _restore_target_device(self) -> None:
+        if self._target_was_muted is None:
+            return
+        dev = _output_device_by_id(self.target_id) if self.target_id else None
+        if dev is not None:
+            try:
+                if not self._target_was_muted:
+                    dev.EndpointVolume.SetMute(0, None)
+            except Exception:
+                return
+        self._target_was_muted = None
+
+    def apply(self, selected_processes: Iterable[str]) -> None:
+        """Move selected apps to the recording output (call again to catch new streams)."""
+        selected = {p.lower().strip() for p in selected_processes if p and p.strip()} - EXCLUDED_PROCESSES
+        with self._lock, com_scope():
+            policy = self._get_policy()
+            if policy is None or not self.target_id or _output_device_by_id(self.target_id) is None:
+                # Can't route: plain per-app muting keeps the headphones quiet.
+                self.fallback.apply(selected, True)
+                return
+            self._mute_target_device()
+            try:
+                sessions = AudioUtilities.GetAllSessions()  # sessions on the default device
+            except Exception:
+                sessions = []
+            now = time.monotonic()
+            still_loud: set[str] = set()
+            for session in sessions:
+                try:
+                    if not session.Process:
+                        continue
+                    exe = session.Process.name().lower()
+                    pid = int(session.Process.pid)
+                except Exception:
+                    continue
+                if exe not in selected:
+                    continue
+                if pid not in self._routed:
+                    if policy.set_app_output(pid, self.target_id):
+                        self._routed[pid] = (exe, now)
+                        self._exes.add(exe)
+                    else:
+                        still_loud.add(exe)
+                elif now - self._routed[pid][1] >= self.FALLBACK_AFTER_S and _session_peak(session) > 0.01:
+                    still_loud.add(exe)  # moved, but this app kept playing on the headphones
+            self._fallback_exes |= still_loud
+            if self._fallback_exes:
+                self.fallback.apply(self._fallback_exes, True)
+            self._write_marker()
+
+    def restore(self) -> None:
+        with self._lock, com_scope():
+            policy = self._get_policy()
+            exes = self._exes | self._pending_unroute
+            if policy is not None and exes:
+                moved_back: set[str] = set()
+                for proc in psutil.process_iter(["name", "pid"]):
+                    name = (proc.info.get("name") or "").lower()
+                    if name in exes:
+                        if policy.set_app_output(int(proc.info["pid"]), None):
+                            moved_back.add(name)
+                # Apps that aren't running (or have no audio yet) stay pending until seen.
+                self._pending_unroute = exes - moved_back
+            self._routed.clear()
+            self._exes.clear()
+            self._restore_target_device()
+            self._fallback_exes.clear()
+            self.fallback.restore()
+            self._write_marker()
+
+    def restore_from_marker(self) -> bool:
+        """Undo routing left behind by a crash. Returns True if there was any."""
+        if self._marker_path is None or not self._marker_path.is_file():
+            return False
+        try:
+            data = json.loads(self._marker_path.read_text(encoding="utf-8"))
+        except Exception:
+            return False
+        with self._lock:
+            self.target_id = self.target_id or (str(data.get("target_id") or "") or None)
+            was = data.get("target_was_muted")
+            self._target_was_muted = bool(was) if isinstance(was, bool) else None
+            self._pending_unroute = {str(e).lower() for e in data.get("exes") or []}
+        self.restore()
+        return True
+
+
+class AudioController:
+    """Per-app muting (the default); routing muted apps to a recording output
+    when `route_mode` is on; or the older output-device muting (`device_mode`)."""
+
+    def __init__(self, marker_path: Any = None, route_marker_path: Any = None) -> None:
+        self.apps = AudioMuteController()
+        self.device = OutputDeviceMuteController(marker_path)
+        self.route = AppRouteController(route_marker_path, fallback=AudioMuteController())
+        self.device_mode = False
+        self.route_mode = False
+
+    @property
+    def is_muted(self) -> bool:
+        return self.apps.is_muted or self.device.is_muted or self.route.is_muted
 
     @property
     def is_ducking(self) -> bool:
@@ -608,7 +890,7 @@ class AudioController:
 
     @property
     def has_active_effect(self) -> bool:
-        return self.apps.has_active_effect or self.device.has_active_effect
+        return self.apps.has_active_effect or self.device.has_active_effect or self.route.has_active_effect
 
     @property
     def muted_session_count(self) -> int:
@@ -624,6 +906,16 @@ class AudioController:
         if not mute:
             self.restore()
             return
+        if self.route_mode and duck_to is None:
+            # Mute by moving apps to the recording output (GD stays on the headphones).
+            if self.apps.has_active_effect:
+                self.apps.restore()
+            if self.device.has_active_effect:
+                self.device.restore()
+            self.route.apply(selected_processes)
+            return
+        if self.route.has_active_effect:
+            self.route.restore()
         if self.device_mode:
             if self.apps.has_active_effect:
                 self.apps.restore()
@@ -642,6 +934,7 @@ class AudioController:
     def restore(self) -> None:
         self.apps.restore()
         self.device.restore()
+        self.route.restore()
 
     def restore_process(self, proc_name: str) -> None:
         self.apps.restore_process(proc_name)
@@ -716,6 +1009,60 @@ def _write_test_tone(path: Path, seconds: float = 1.6, freq: float = 440.0, ampl
         wav.setsampwidth(2)
         wav.setframerate(rate)
         wav.writeframes(bytes(frames))
+
+
+def run_route_self_test(route_ctrl: AppRouteController, selected: Iterable[str]) -> tuple[str, str]:
+    """Check the recording output on this PC with a real app.
+
+    Moves the muted apps that are playing right now to the recording output for
+    a moment and checks they went quiet in the headphones while the recording
+    output (what OBS records) still had their sound. Returns (result, message).
+    """
+    selected_set = {p.lower().strip() for p in selected if p and p.strip()} - EXCLUDED_PROCESSES
+    if not route_ctrl.target_id:
+        return "unknown", "Pick a recording output first."
+    with com_scope():
+        target = _output_device_by_id(route_ctrl.target_id)
+        if target is None:
+            return "unknown", "The recording output isn't connected."
+        target_name = str(target.FriendlyName or "the recording output")
+
+        def playing_peak() -> float:
+            best = 0.0
+            end = time.monotonic() + 0.8
+            while time.monotonic() < end:
+                for s in AudioUtilities.GetAllSessions():
+                    try:
+                        if s.Process and s.Process.name().lower() in selected_set:
+                            best = max(best, _session_peak(s))
+                    except Exception:
+                        continue
+                time.sleep(0.05)
+            return best
+
+        if playing_peak() < 0.01:
+            return "unknown", "Play something in one of your muted apps (like a YouTube video), then press Test."
+    try:
+        route_ctrl.apply(selected_set)
+        time.sleep(0.9)
+        route_ctrl.apply(selected_set)
+        with com_scope():
+            heard = playing_peak()
+            recorded = _loopback_peak(_output_device_by_id(route_ctrl.target_id), 1.0)
+    finally:
+        route_ctrl.restore()
+    moved = route_ctrl.routed_apps
+    if recorded > 0.01 and heard < 0.01:
+        return "pass", f"Works: muted apps went quiet in your headphones and OBS can record them from {target_name}."
+    if recorded > 0.01:
+        return "pass", (
+            f"Mostly works: OBS can record {target_name}, but an app kept playing in your headphones, "
+            "so GD Quiet will mute it the normal way."
+        )
+    return "fail", (
+        f"The apps didn't move to {target_name}, so GD Quiet will mute them the normal way "
+        "(they won't be in recordings). Try another recording output."
+    ) if not moved else f"Nothing reached {target_name}. Try another recording output."
 
 
 def run_recording_self_test(device_ctrl: OutputDeviceMuteController, tone_path: Path) -> tuple[str, str]:

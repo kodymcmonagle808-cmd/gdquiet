@@ -9,7 +9,6 @@ import io
 import os
 from pathlib import Path
 import re
-import tempfile
 import threading
 import time
 import tkinter as tk
@@ -67,7 +66,8 @@ from window_audio import (
     MuteTarget,
     list_mute_targets,
     list_open_window_processes,
-    run_recording_self_test,
+    list_output_devices,
+    run_route_self_test,
 )
 
 from common import (
@@ -254,14 +254,25 @@ class GDQuietWebApp:
         self._tray_audio_override: bool | None = None
         self.tray_icon: Any | None = None
 
-        self.audio_ctrl = AudioController(marker_path=app_data_dir() / "device_mute.json")
+        self.audio_ctrl = AudioController(
+            marker_path=app_data_dir() / "device_mute.json",
+            route_marker_path=app_data_dir() / "route_mute.json",
+        )
         try:
             if self.audio_ctrl.device.restore_from_marker():
                 log().info("Unmuted your output device (GD Quiet closed while it was muted)")
         except Exception:
             pass
-        self.audio_ctrl.device_mode = bool(self.cfg.get("keep_audio_in_recordings", True))
+        try:
+            if self.audio_ctrl.route.restore_from_marker():
+                log().info("Moved apps back to your headphones (GD Quiet closed while they were moved)")
+        except Exception:
+            pass
+        self._apply_recording_mode()
         self._recording_test: dict[str, Any] | None = None
+        self._outputs: list[tuple[str, str, bool]] = []
+        self._outputs_at = 0.0
+        self._outputs_refreshing = False
         self.discord_ctrl = DiscordDeafenController(
             toggle_cooldown_s=float(self.cfg.get("discord_cooldown_ms", 180)) / 1000.0
         )
@@ -720,6 +731,7 @@ class GDQuietWebApp:
             "checking_updates": self._checking_updates,
             "footer_message": self._footer_message,
             "recording_test": self._recording_test,
+            "recording": self._recording_state(),
             "obs": {
                 "running": self.obs_overlay_server.running,
                 "url": self.obs_overlay_server.url,
@@ -781,8 +793,8 @@ class GDQuietWebApp:
                 self._sync_active_level_threshold(float(value))
         self._save_cfg()
 
-        if key in ("audio_mode", "keep_audio_in_recordings"):
-            self.audio_ctrl.device_mode = bool(self.cfg.get("keep_audio_in_recordings", True))
+        if key in ("audio_mode", "keep_audio_in_recordings", "recording_output_id"):
+            self._apply_recording_mode()
             if self.audio_ctrl.has_active_effect:
                 self.audio_ctrl.restore()
             with self._apply_cond:
@@ -1868,6 +1880,66 @@ class GDQuietWebApp:
                 self._force_reapply = True
             self._apply_cond.notify_all()
 
+    def _apply_recording_mode(self) -> None:
+        """Pick how muting works.
+
+        "Keep audio in recordings" + a recording output: muted apps move to that
+        output (muted there, recorded by OBS) and Geometry Dash stays in the
+        headphones. Otherwise apps are muted directly. Muting the whole output
+        device is no longer used: it silenced Geometry Dash too.
+        """
+        with self.cfg_lock:
+            keep = bool(self.cfg.get("keep_audio_in_recordings", True))
+            target = str(self.cfg.get("recording_output_id") or "") or None
+        self.audio_ctrl.device_mode = False
+        self.audio_ctrl.route.target_id = target
+        self.audio_ctrl.route_mode = bool(keep and target)
+
+    def _cached_outputs(self) -> list[tuple[str, str, bool]]:
+        """Output devices, refreshed in the background every 10 s.
+
+        Listing devices takes about half a second, far too slow for the UI's
+        several-times-a-second state refresh.
+        """
+        now = time.monotonic()
+        if now - self._outputs_at >= 10.0 and not self._outputs_refreshing:
+            self._outputs_refreshing = True
+
+            def refresh() -> None:
+                try:
+                    self._outputs = list_output_devices()
+                except Exception:
+                    pass
+                finally:
+                    self._outputs_at = time.monotonic()
+                    self._outputs_refreshing = False
+
+            threading.Thread(target=refresh, daemon=True).start()
+        return list(self._outputs)
+
+    def _recording_state(self) -> dict[str, Any]:
+        with self.cfg_lock:
+            keep = bool(self.cfg.get("keep_audio_in_recordings", True))
+            target = str(self.cfg.get("recording_output_id") or "")
+        outputs = self._cached_outputs()
+        names = {dev_id: name for dev_id, name, _default in outputs}
+        if not keep:
+            status = "Muted apps are silenced completely (they won't be in recordings)."
+        elif not target:
+            status = "Pick a recording output below. Until then, muted apps are silenced completely."
+        elif target not in names:
+            status = "Your recording output isn't connected, so muted apps are silenced completely."
+        else:
+            status = (
+                f"Muted apps move to {names[target]} (muted there). In OBS, add an Audio Output Capture "
+                f"for {names[target]} to record them. Geometry Dash stays in your headphones."
+            )
+        return {
+            "outputs": [{"id": i, "name": n, "default": d} for i, n, d in outputs],
+            "status": status,
+            "active": bool(self.audio_ctrl.route_mode and target in names),
+        }
+
     def run_recording_test(self) -> dict[str, Any]:
         """Check (in the background) that muting the output device keeps audio in recordings."""
         if self._recording_test and self._recording_test.get("result") == "running":
@@ -1878,9 +1950,16 @@ class GDQuietWebApp:
         self._recording_test = {"result": "running", "message": "Testing... you may hear a short tone."}
 
         def worker() -> None:
-            tone = Path(tempfile.gettempdir()) / "gdquiet_recording_test.wav"
+            with self.cfg_lock:
+                selected = list(self.cfg.get("selected_apps") or [])
             with self.apply_lock:
-                result, message = run_recording_self_test(self.audio_ctrl.device, tone)
+                if self.audio_ctrl.route_mode:
+                    result, message = run_route_self_test(self.audio_ctrl.route, selected)
+                else:
+                    result, message = (
+                        "unknown",
+                        "Turn on Keep audio in recordings and pick a recording output, then test.",
+                    )
             log().info("Recording self-test: %s (%s)", result, message)
             self._recording_test = {"result": result, "message": message}
 

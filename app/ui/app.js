@@ -922,9 +922,26 @@
     if (document.activeElement !== $("set-fade-mode") && $("set-fade-mode").value !== fadeMode) {
       $("set-fade-mode").value = fadeMode;
     }
+    const rec = state.recording || { outputs: [], status: "" };
+    const recSel = $("set-recording-output");
+    if (document.activeElement !== recSel) {
+      const wanted = cfg.recording_output_id || "";
+      const sig = JSON.stringify(rec.outputs) + "|" + wanted;
+      if (recSel.dataset.sig !== sig) {
+        recSel.dataset.sig = sig;
+        recSel.innerHTML =
+          '<option value="">Choose...</option>' +
+          rec.outputs
+            .filter((o) => !o.default || o.id === wanted)
+            .map((o) => `<option value="${escapeHtml(o.id)}">${escapeHtml(o.name)}</option>`)
+            .join("");
+        recSel.value = wanted;
+      }
+    }
+    $("recording-status").textContent = rec.status || "";
     const recTest = state.recording_test;
     const recMsg = $("recording-test-msg");
-    recMsg.textContent = recTest ? recTest.message : "Plays a short quiet tone.";
+    recMsg.textContent = recTest ? recTest.message : "Play something in a muted app (like YouTube), then press Test.";
     recMsg.style.color =
       recTest && recTest.result === "pass" ? "var(--green)" : recTest && recTest.result === "fail" ? "var(--red, #ef4444)" : "";
     $("recording-test-btn").disabled = Boolean(recTest && recTest.result === "running");
@@ -1413,6 +1430,10 @@
         await mutate((a) => a.set_setting(key, next));
         flashSaved();
       });
+    });
+    $("set-apply-recording-output").addEventListener("click", async () => {
+      await mutate((a) => a.set_setting("recording_output_id", $("set-recording-output").value || null));
+      flashSaved();
     });
     $("recording-test-btn").addEventListener("click", async () => {
       await mutate((a) => a.run_recording_test());

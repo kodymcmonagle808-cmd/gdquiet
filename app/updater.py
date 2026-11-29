@@ -15,12 +15,11 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.8.2"
+APP_VERSION = "4.9.0"
 PATCH_NOTES = """\
-- Keep audio in recordings is on by default again: GD Quiet mutes your headphones/speakers, so you hear nothing while OBS still records all the audio
-- Everything you hear goes quiet, Geometry Dash included. Turn it off in Settings to mute only the apps you pick
-- If you already switched this setting yourself, your choice is kept
-- Press Test next to the setting to check it works with your headphones/speakers
+- Fixed: Geometry Dash no longer goes quiet when GD Quiet mutes. Muted apps are silenced in your headphones only
+- Keep audio in recordings now works by moving muted apps to a second output you pick (Settings > Recording output). In OBS, add an Audio Output Capture for that output and your recordings keep everything. Press Test with something playing to check it
+- New: the % is read by matching Geometry Dash's own font, and learns custom fonts from your screen. More accurate and about 5x faster than OCR alone, which is still used as a fallback
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

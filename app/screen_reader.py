@@ -810,6 +810,10 @@ class WinRtPercentOcr:
         self._seen_places: int | None = None
         self._seen_streak = 0
         self._no_decimal_streak = 0
+        # Shape matcher for GD's % font (font_reader.FontPercentReader), set by
+        # the watcher once the game is found. None = OCR only.
+        self.font: Any = None
+        self.last_source = "ocr"
 
     def _note_decimals(self, text: str) -> None:
         """Learn how many decimals the game shows from successful readings."""
@@ -908,12 +912,52 @@ class WinRtPercentOcr:
             out.append(OcrLine(text, x, y, h, w))
         return out
 
+    # A reading is trusted for learning the on-screen font when it continues
+    # smoothly from the last one: GD's % only creeps up between frames.
+    LEARN_MAX_STEP = 1.5
+
+    def _read_with_font(
+        self, captured: Image.Image, last_percent: float | None, prefer_luma: bool
+    ) -> tuple[float, str, tuple[int, int, int, int]] | None:
+        if self.font is None:
+            return None
+        try:
+            found = self.font.read(_extract_ink(captured, luma_fallback=prefer_luma))
+        except Exception:
+            return None
+        if found is None:
+            return None
+        text, bbox = found
+        pct = parse_percent_from_text(text, last_percent=last_percent)
+        if pct is None:
+            return None
+        self._note_decimals(text)
+        return pct, text, bbox
+
+    def _learn_font(self, captured: Image.Image, pct: float, last_percent: float | None, prefer_luma: bool) -> None:
+        """Teach the shape matcher this frame's characters if the OCR reading is safe."""
+        if self.font is None or last_percent is None or self.decimal_places is None:
+            return
+        if not (0.0 <= pct - last_percent <= self.LEARN_MAX_STEP):
+            return
+        text = f"{pct:.{self.decimal_places}f}%"
+        try:
+            self.font.learn(_extract_ink(captured, luma_fallback=prefer_luma), text)
+        except Exception:
+            pass
+
     def read_percent_with_meta(
         self,
         captured: Image.Image,
         last_percent: float | None = None,
         prefer_luma: bool = False,
     ) -> tuple[float | None, str, tuple[int, int, int, int] | None, bool]:
+        by_shape = self._read_with_font(captured, last_percent, prefer_luma)
+        if by_shape is not None:
+            self.last_source = "font"
+            pct, text, bbox = by_shape
+            return pct, text, bbox, prefer_luma
+        self.last_source = "ocr"
         first_text = ""
         for use_luma in (prefer_luma, not prefer_luma):
             gray, bbox = _prepare_ocr_gray(captured, luma_fallback=use_luma)
@@ -925,6 +969,7 @@ class WinRtPercentOcr:
             self._note_decimals(text)
             pct = parse_percent_from_text(text, last_percent=last_percent, decimal_places=self.decimal_places)
             if pct is not None:
+                self._learn_font(captured, pct, last_percent, use_luma)
                 return pct, text, bbox, use_luma
         # Fallback: try raw RGBA OCR when preprocessing fails to find text.
         if not first_text and captured.width >= 16 and captured.height >= 8:
@@ -1495,6 +1540,7 @@ class ScreenPercentWatcher:
                 consecutive_missed_reads = 0
                 last_good_rect: dict[str, int] | None = None
                 last_good_rect_at = 0.0
+                font_checked_at = 0.0
 
                 while not self._stop.is_set():
                     cfg = self._get_settings()
@@ -1513,6 +1559,21 @@ class ScreenPercentWatcher:
                     if target_key != last_target_key:
                         last_target_key = target_key
                         last_x_frac = None
+                        ocr.font = None  # different game/window: relearn its font
+                    # Load GD's own font for shape matching once the game is running
+                    # (re-checked every 30 s until its folder is found).
+                    now_font = time.monotonic()
+                    if now_font - font_checked_at >= 30.0 and (ocr.font is None or not ocr.font.seeds):
+                        font_checked_at = now_font
+                        try:
+                            from font_reader import reader_for_process
+
+                            fresh = reader_for_process(target_process)
+                            if ocr.font is not None:
+                                fresh.learned = ocr.font.learned  # keep what was learned on screen
+                            ocr.font = fresh
+                        except Exception:
+                            pass
 
                     if not enabled:
                         last_x_frac = None

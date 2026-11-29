@@ -51,6 +51,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "keep_audio_in_recordings": True,
     # True once the user has switched the setting above themselves.
     "keep_audio_in_recordings_chosen": False,
+    # Output device that muted apps are moved to (and OBS records) when
+    # "Keep audio in recordings" is on. Geometry Dash always stays put.
+    "recording_output_id": None,
     "fade_in_mode": "off",
     "close_to_tray": False,
     "obs_overlay_enabled": False,
