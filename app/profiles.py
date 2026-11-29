@@ -194,6 +194,16 @@ def profile_threshold(profile: dict[str, Any]) -> float | None:
         return None
 
 
+def profile_mute_until(profile: dict[str, Any]) -> float | None:
+    """Where this level's mute zone ends (audio back at this %), or None."""
+    value = profile.get("mute_until_percent")
+    try:
+        pct = None if value is None or value == "" else float(value)
+    except (TypeError, ValueError):
+        return None
+    return pct if pct is not None and 0 < pct < 100 else None
+
+
 def apply_level_profile(config: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     """Copy a level's saved settings into the config. Settings the level doesn't
     have (or an empty threshold) leave the current values alone."""

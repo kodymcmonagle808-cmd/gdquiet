@@ -15,9 +15,10 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "5.4.0"
-PATCH_NOTES = """\n- Favorite levels: click the star on a level to keep it at the top of the Levels tab (favorites sync between your PCs)
-- Sort your levels by name, recently played, best %, most attempts, hardest first or mute %, next to the search box
+APP_VERSION = "5.5.0"
+PATCH_NOTES = """\n- Mute zones: mute only between two percents, like 55% to 85%. Each level has an "unmute at" box next to its %, and Settings has an overall "Unmute again at"
+- Filter your levels: Favorites, Demons, Switched on, Switched off or Mute zone, with counts, above the list
+- Copy diagnostics (Settings) now includes your audio setup: each app's mute, volume and output, your outputs, leftover crash files and the game memory report, so audio problems are quicker to sort out. Your Windows user folder is hidden in the report
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

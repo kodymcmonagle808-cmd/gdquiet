@@ -42,6 +42,7 @@ from profiles import (
     new_auto_added_profile,
     profile_enabled,
     profile_key,
+    profile_mute_until,
     profile_threshold,
 )
 from screen_reader import (
@@ -93,6 +94,7 @@ _PRESET_MAP: dict[str, tuple[float, float, float, float]] = {
 
 _NUMERIC_BOUNDS: dict[str, tuple[float, float, bool]] = {
     "mute_at_percent": (0.0, 100.0, False),
+    "mute_until_percent": (0.0, 100.0, False),
     "ducking_volume": (0.0, 100.0, False),
     "missing_timeout_s": (0.05, 5.0, False),
     "remute_interval_s": (0.1, 5.0, False),
@@ -432,7 +434,7 @@ class GDQuietWebApp:
         self._refresh_target_windows()
 
         self.watcher = ScreenPercentWatcher(
-            get_settings=self._snapshot_cfg,
+            get_settings=self._watcher_settings,
             on_reading=self._on_screen_reading,
             on_level_result=self._on_level_result,
         )
@@ -483,6 +485,36 @@ class GDQuietWebApp:
     def _snapshot_cfg(self) -> dict[str, Any]:
         with self.cfg_lock:
             return dict(self.cfg)
+
+    def _watcher_settings(self) -> dict[str, Any]:
+        """Settings for the screen watcher, plus where the mute zone ends right now."""
+        cfg = self._snapshot_cfg()
+        cfg["mute_zone_end"] = self._mute_zone_end(cfg)
+        return cfg
+
+    def _mute_zone_end(self, cfg: dict[str, Any]) -> float | None:
+        """The % where audio comes back mid-run, or None (muted to the end).
+
+        The level you're playing uses its own "unmute at" when it has one (and is
+        switched on with its own %); otherwise the overall setting. Only an end
+        above the mute % and below 100 makes a zone.
+        """
+        end: float | None = None
+        key = self._active_level_key
+        profile = (cfg.get("level_profiles") or {}).get(key) if key else None
+        if isinstance(profile, dict) and profile_enabled(profile) and profile_threshold(profile) is not None:
+            end = profile_mute_until(profile)
+        if end is None:
+            try:
+                overall = float(cfg.get("mute_until_percent") or 0.0)
+            except (TypeError, ValueError):
+                overall = 0.0
+            end = overall if overall > 0 else None
+        try:
+            threshold = float(cfg.get("mute_at_percent", 50.0))
+        except (TypeError, ValueError):
+            threshold = 50.0
+        return end if end is not None and threshold < end < 100.0 else None
 
     def _save_cfg(self) -> None:
         """Save the config. A failed write is logged, never raised: it's called
@@ -892,6 +924,8 @@ class GDQuietWebApp:
         if key in ("memory_read_speed", "memory_level_speed") and value not in ("fast", "normal", "saver"):
             return self.get_state()
         if key == "levels_sort" and value not in ("name", "recent", "best", "attempts", "difficulty", "threshold"):
+            return self.get_state()
+        if key == "levels_filter" and value not in ("all", "favorites", "demons", "on", "off", "zone"):
             return self.get_state()
         if key == "memory_reading_accepted":
             if value:
@@ -1538,6 +1572,7 @@ class GDQuietWebApp:
                     "name": str(profile.get("name") or key),
                     "level_id": str(profile.get("level_id") or ""),
                     "threshold": profile_threshold(profile),
+                    "until": profile_mute_until(profile),
                     "enabled": profile_enabled(profile),
                     "app_count": len(profile.get("selected_apps") or []),
                     "apps": list(profile.get("selected_apps") or []),
@@ -1695,6 +1730,33 @@ class GDQuietWebApp:
         self._save_cfg()
         return self.get_state()
 
+    def set_level_mute_until(self, key: str, value: Any) -> dict[str, Any]:
+        """Set where a level's mute zone ends (audio comes back at this %), or clear it
+        with an empty value (the level then uses the overall setting)."""
+        if value is None or str(value).strip() == "":
+            pct: float | None = None
+        else:
+            try:
+                pct = round(max(0.0, min(100.0, float(value))), 3)
+            except (TypeError, ValueError):
+                return self.get_state()
+            if pct != pct or pct <= 0 or pct >= 100:
+                pct = None
+        with self.cfg_lock:
+            profiles = dict(self.cfg.get("level_profiles") or {})
+            profile = profiles.get(key)
+            if not isinstance(profile, dict):
+                return self.get_state()
+            threshold = profile_threshold(profile)
+            if pct is not None and threshold is not None and pct <= threshold:
+                self._footer_message = f"Unmute at needs to be above the mute % ({threshold:g}%)."
+                return self.get_state()
+            profiles[key] = {**profile, "mute_until_percent": pct}
+            self.cfg["level_profiles"] = profiles
+        log().info("Level %s unmute-at set to %s", key, pct)
+        self._save_cfg()
+        return self.get_state()
+
     def set_level_apps(self, key: str, apps: Any) -> dict[str, Any]:
         """Choose which apps a level mutes. `apps=None` clears the choice so the
         level leaves your current app selection alone."""
@@ -1829,8 +1891,33 @@ class GDQuietWebApp:
             "signed in": account.get("status") == "signed_in",
             "level sync": self.level_sync.to_state(),
             "last label OCR": (self._last_level_label_raw or "")[:200],
+            "mute zone now": self._mute_zone_end(cfg_copy) or "(none: muted to the end)",
         }
-        return build_report(APP_VERSION, cfg_copy, extra)
+        sections: dict[str, list[str]] = {}
+        audio = [f"  selected apps: {', '.join(sorted(cfg_copy.get('selected_apps') or [])) or '(none)'}"]
+        recording_id = str(cfg_copy.get("recording_output_id") or "")
+        if recording_id:
+            try:
+                names = {dev_id: name for dev_id, name, _d in list_output_devices()}
+            except Exception:
+                names = {}
+            audio.append(f"  recording output: {names.get(recording_id, '(not connected)')}")
+        leftovers = [
+            name for name in ("device_mute.json", "route_mute.json", "app_mute.json", "route_fallback_mute.json")
+            if (app_data_dir() / name).is_file()
+        ]
+        audio.append(f"  crash-safety files: {', '.join(leftovers) or 'none'}")
+        try:
+            audio += self.audio_ctrl.report()
+        except Exception as exc:
+            audio.append(f"  (audio details unavailable: {exc})")
+        sections["Audio"] = audio
+        if cfg_copy.get("memory_reading_accepted"):
+            try:
+                sections["Game memory"] = ["  " + line for line in self.get_memory_report().splitlines()]
+            except Exception as exc:
+                sections["Game memory"] = [f"  (unavailable: {exc})"]
+        return build_report(APP_VERSION, cfg_copy, extra, sections)
 
     # ---- Discord account (Supabase) ----
 
@@ -3455,6 +3542,9 @@ class WebApi:
 
     def set_level_threshold(self, key: str, threshold: Any) -> dict[str, Any]:
         return self._app.set_level_threshold(key, threshold)
+
+    def set_level_mute_until(self, key: str, value: Any) -> dict[str, Any]:
+        return self._app.set_level_mute_until(key, value)
 
     def set_level_apps(self, key: str, apps: Any) -> dict[str, Any]:
         return self._app.set_level_apps(key, apps)

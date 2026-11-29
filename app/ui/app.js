@@ -777,6 +777,29 @@
       return av === bv ? 0 : av < bv ? -1 : 1;
     },
   };
+  // Filter chips above the list. Counts show how many levels each one keeps.
+  const LEVEL_FILTERS = [
+    ["all", "All", () => true],
+    ["favorites", "Favorites", (l) => l.favorite],
+    ["demons", "Demons", (l) => (l.difficulty || "").endsWith("_demon")],
+    ["on", "Switched on", (l) => l.enabled],
+    ["off", "Switched off", (l) => !l.enabled],
+    ["zone", "Mute zone", (l) => l.until !== null && l.until !== undefined],
+  ];
+  let levelFilter = null; // set from settings on first render
+  function renderLevelChips(allLevels) {
+    const box = $("lvl-chips");
+    const sig = levelFilter + "|" + LEVEL_FILTERS.map(([id, , fn]) => allLevels.filter(fn).length).join(",");
+    if (box.dataset.sig === sig) return;
+    box.dataset.sig = sig;
+    box.hidden = allLevels.length === 0;
+    box.innerHTML = LEVEL_FILTERS.map(([id, label, fn]) => {
+      const n = allLevels.filter(fn).length;
+      if (id !== "all" && id !== levelFilter && n === 0) return "";
+      return `<button type="button" class="lvl-chip${id === levelFilter ? " on" : ""}" data-level-filter="${id}" aria-pressed="${id === levelFilter}">${label}<span class="n">${n}</span></button>`;
+    }).join("");
+  }
+
   function sortLevels(levels, how) {
     const by = LEVEL_SORTS[how] || LEVEL_SORTS.name;
     return [...levels].sort(
@@ -793,11 +816,12 @@
     const sortSel = $("lvl-sort");
     const how = (latestState && latestState.cfg && latestState.cfg.levels_sort) || "name";
     if (document.activeElement !== sortSel && sortSel.value !== how) sortSel.value = how;
-    const filtered = query
-      ? allLevels.filter(
-          (l) => l.name.toLowerCase().includes(query) || String(l.level_id || "").includes(query)
-        )
-      : allLevels;
+    if (levelFilter === null) levelFilter = (latestState && latestState.cfg && latestState.cfg.levels_filter) || "all";
+    const chip = (LEVEL_FILTERS.find(([id]) => id === levelFilter) || LEVEL_FILTERS[0])[2];
+    renderLevelChips(allLevels);
+    const filtered = allLevels.filter(
+      (l) => chip(l) && (!query || l.name.toLowerCase().includes(query) || String(l.level_id || "").includes(query))
+    );
     const levels = sortLevels(filtered, sortSel.value || how);
     $("lvl-empty").hidden = allLevels.length > 0;
     $("lvl-nomatch").hidden = !(allLevels.length > 0 && levels.length === 0);
@@ -805,10 +829,10 @@
     const targets = (latestState && latestState.targets) || [];
     const sig =
       JSON.stringify(levels) +
-      "|" + armedDeleteKey + "|" + armedResetKey + "|" + query + "|" + (sortSel.value || how) + "|" + editingAppsKey + "|" + [...appsDraft].sort().join(",") +
+      "|" + armedDeleteKey + "|" + armedResetKey + "|" + query + "|" + levelFilter + "|" + (sortSel.value || how) + "|" + editingAppsKey + "|" + [...appsDraft].sort().join(",") +
       "|" + targets.map((t) => t.process_name).join(",");
     const typing =
-      document.activeElement && list.contains(document.activeElement) && document.activeElement.matches("input[data-level-threshold]");
+      document.activeElement && list.contains(document.activeElement) && document.activeElement.matches("input[data-level-threshold], input[data-level-until]");
     if (sig === levelsSignature || typing) return;
     levelsSignature = sig;
     list.innerHTML = levels
@@ -844,7 +868,11 @@
             <span>${l.active ? '<em>Playing now</em> · ' : ""}${diffTxt}${idTxt}<button type="button" class="lvl-apps-btn" data-level-apps title="Choose which apps this level mutes">${apps}</button></span>
             ${statsTxt}
           </div>
-          <div class="val lvl-pct"><input class="inp" data-level-threshold value="${l.threshold === null || l.threshold === undefined ? "" : Number(l.threshold)}" placeholder="—" aria-label="Threshold for ${escapeHtml(l.name)}" /><span class="unit">%</span></div>
+          <div class="lvl-zone" title="Mute from the first % until the second. Leave the second empty to stay muted to the end.">
+            <div class="val lvl-pct"><input class="inp" data-level-threshold value="${l.threshold === null || l.threshold === undefined ? "" : Number(l.threshold)}" placeholder="—" aria-label="Threshold for ${escapeHtml(l.name)}" /><span class="unit">%</span></div>
+            <span class="to">to</span>
+            <div class="val lvl-pct"><input class="inp" data-level-until value="${l.until === null || l.until === undefined ? "" : Number(l.until)}" placeholder="end" aria-label="Unmute again at, for ${escapeHtml(l.name)}" /><span class="unit">%</span></div>
+          </div>
           <button type="button" class="toggle${l.enabled ? " on" : ""}" data-level-toggle aria-label="Use settings for ${escapeHtml(l.name)}"></button>
           <button type="button" class="lvl-del${armed ? " armed" : ""}" data-level-delete>${armed ? "Confirm" : "Remove"}</button>
         </div>${editingAppsKey === l.key ? renderAppsPicker(l, targets) : ""}`;
@@ -1696,9 +1724,20 @@
         return;
       }
       if (e.target.matches("[data-level-threshold]")) saveLevelThreshold(e.target);
+      if (e.target.matches("[data-level-until]")) {
+        const row = e.target.closest(".lvl-row");
+        if (row) mutate((a) => a.set_level_mute_until(row.dataset.key, e.target.value)).then(flashSaved);
+      }
     });
     levelList.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && e.target.matches("[data-level-threshold]")) e.target.blur();
+      if (e.key === "Enter" && e.target.matches("[data-level-threshold], [data-level-until]")) e.target.blur();
+    });
+    $("lvl-chips").addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-level-filter]");
+      if (!btn) return;
+      levelFilter = btn.dataset.levelFilter;
+      if (latestState) renderLevels(latestState.levels || []);
+      await mutate((a) => a.set_setting("levels_filter", levelFilter));
     });
 
     // Overview threshold & controls

@@ -1119,9 +1119,11 @@ class PercentStateDebouncer:
         unmute_at_100: bool,
         now: float | None = None,
         unmute_on_death: bool = False,
+        mute_until: float | None = None,
     ) -> tuple[bool, bool]:
         """Returns (should_mute, is_playing). With `unmute_on_death`, a % that
-        stops moving (you died) restores audio without waiting for the respawn."""
+        stops moving (you died) restores audio without waiting for the respawn.
+        `mute_until` ends the mute zone: from that % on, audio is back (like 100%)."""
         ts = time.monotonic() if now is None else now
 
         if percent is None:
@@ -1150,10 +1152,13 @@ class PercentStateDebouncer:
         self.last_percent = percent
         self._track_stall(prev_percent, percent, ts)
 
-        if percent < threshold or (unmute_at_100 and percent >= 99.95):
+        past_zone = (unmute_at_100 and percent >= 99.95) or (
+            mute_until is not None and mute_until > threshold and percent >= mute_until
+        )
+        if percent < threshold or past_zone:
             self._pending_jump = False
 
-        if unmute_at_100 and percent >= 99.95:
+        if past_zone:
             self._low_streak = 0
             self._full_streak += 1
             # Like dying, finishing needs 2 frames in a row: a one-frame misread
@@ -1739,7 +1744,7 @@ class ScreenPercentWatcher:
 
     def _update_mute_state(
         self, pct: float | None, threshold: float, unmute_at_100: bool, left_level: bool,
-        unmute_on_death: bool = False,
+        unmute_on_death: bool = False, mute_until: float | None = None,
     ) -> tuple[bool, bool]:
         """(should_mute, is_playing) for this frame.
 
@@ -1751,7 +1756,8 @@ class ScreenPercentWatcher:
             self._debouncer.reset()
             return False, False
         return self._debouncer.update(
-            pct, threshold=threshold, unmute_at_100=unmute_at_100, unmute_on_death=unmute_on_death
+            pct, threshold=threshold, unmute_at_100=unmute_at_100, unmute_on_death=unmute_on_death,
+            mute_until=mute_until,
         )
 
     def _level_scan_wait(self, last_label_at: float) -> float:
@@ -1890,6 +1896,9 @@ class ScreenPercentWatcher:
                     threshold = float(cfg.get("mute_at_percent", 50.0))
                     unmute_100 = bool(cfg.get("unmute_at_100", True))
                     unmute_death = bool(cfg.get("unmute_on_death", True))
+                    zone_end = cfg.get("mute_zone_end")
+                    zone_end = float(zone_end) if isinstance(zone_end, (int, float)) else None
+                    zone_txt = f"{threshold:.0f}%" if zone_end is None else f"{threshold:.0f}-{zone_end:g}%"
                     watch_mode = str(cfg.get("watch_mode") or "auto_window")
                     target_process = str(cfg.get("target_process") or "geometrydash.exe")
                     self._debouncer.missing_timeout_s = max(
@@ -1949,13 +1958,14 @@ class ScreenPercentWatcher:
                                 pct, threshold, unmute_100,
                                 left_level=memory.in_level is False and bool(cfg.get("memory_instant_unmute", True)),
                                 unmute_on_death=unmute_death,
+                                mute_until=zone_end,
                             )
                             consecutive_missed_reads = 0
                             level_name_candidate, level_label_raw, level_detection_error = self._take_level_result()
                             active_word = "DUCKED" if cfg.get("audio_mode") == "duck" else "MUTED"
                             state = active_word if should_mute else "UNMUTED"
                             if pct is not None:
-                                status = f"Reading game memory • {pct:.2f}% (threshold {threshold:.0f}%) • {state}"
+                                status = f"Reading game memory • {pct:.2f}% (threshold {zone_txt}) • {state}"
                             else:
                                 status = f"Reading game memory • not in a level • {state}"
                             self._on_reading(
@@ -2077,6 +2087,7 @@ class ScreenPercentWatcher:
                             and bool(cfg.get("memory_instant_unmute", True))
                         ),
                         unmute_on_death=unmute_death,
+                        mute_until=zone_end,
                     )
                     consecutive_missed_reads = consecutive_missed_reads + 1 if pct is None else 0
 
@@ -2091,7 +2102,7 @@ class ScreenPercentWatcher:
                     if pct is not None:
                         active_word = "DUCKED" if cfg.get("audio_mode") == "duck" else "MUTED"
                         state = active_word if should_mute else "UNMUTED"
-                        status = f"Watching {source_label} • {pct:.2f}% (threshold {threshold:.0f}%) • {state}"
+                        status = f"Watching {source_label} • {pct:.2f}% (threshold {zone_txt}) • {state}"
                     elif is_playing:
                         active_word = "DUCKED" if cfg.get("audio_mode") == "duck" else "MUTED"
                         state = active_word if should_mute else "UNMUTED"

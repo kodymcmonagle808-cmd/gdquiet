@@ -1206,6 +1206,62 @@ class AudioController:
     def restore_process(self, proc_name: str) -> None:
         self.apps.restore_process(proc_name)
 
+    def report(self) -> list[str]:
+        """Audio section of "Copy diagnostics": outputs, and every app playing sound
+        with its mute, volume and the output Windows sends it to. Read-only."""
+        lines = [
+            f"  mode: {'route to recording output' if self.route_mode else 'device' if self.device_mode else 'per-app'}",
+            f"  GD Quiet effect active: apps={self.apps.has_active_effect} device={self.device.has_active_effect} "
+            f"route={self.route.has_active_effect} (routed now: {', '.join(self.route.routed_apps) or 'none'})",
+        ]
+        outputs = list_output_devices()
+        lines.append("  Outputs:")
+        with com_scope():
+            for dev_id, name, is_default in outputs:
+                state = ""
+                if is_default:
+                    try:
+                        vol = _default_output_device().EndpointVolume
+                        state = (
+                            f" muted={bool(vol.GetMute())} volume={round(float(vol.GetMasterVolumeLevelScalar()) * 100)}%"
+                        )
+                    except Exception:
+                        pass
+                lines.append(f"    {'* ' if is_default else '  '}{name}{state}")
+            lines.append("  Apps playing sound (name, mute, volume, output):")
+            with self.route._lock:
+                policy = self.route._get_policy()
+            try:
+                sessions = AudioUtilities.GetAllSessions()
+            except Exception as exc:
+                lines.append(f"    (couldn't list: {exc})")
+                sessions = []
+            seen = 0
+            for session in sessions:
+                try:
+                    if not session.Process:
+                        continue
+                    name = session.Process.name()
+                    pid = int(session.Process.pid)
+                    vol = session.SimpleAudioVolume
+                    where = "?"
+                    if policy is not None:
+                        out = policy.get_app_output(pid)
+                        if out is None or out == "":
+                            where = "default"
+                        else:
+                            where = next((n for i, n, _d in outputs if i and i in out), "another output")
+                    lines.append(
+                        f"    {name}: muted={bool(vol.GetMute())} volume={round(float(vol.GetMasterVolume()) * 100)}% "
+                        f"output={where}"
+                    )
+                    seen += 1
+                except Exception:
+                    continue
+            if not seen:
+                lines.append("    (none)")
+        return lines
+
 
 # ---- Self-test: does muting the device keep audio in recordings? ----
 

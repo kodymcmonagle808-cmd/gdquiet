@@ -25,6 +25,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "deafen_hotkey": None,
     "watch_toggle_hotkey": None,
     "mute_at_percent": 50.0,
+    # Mute zone: audio comes back once the % reaches this (0 = stay muted to the end).
+    "mute_until_percent": 0.0,
     "show_background_audio": False,
     "watch_enabled": True,
     "watch_mode": "auto_window",
@@ -51,6 +53,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # Levels tab order: name, recent, best, attempts, difficulty or threshold
     # (favorites are always first).
     "levels_sort": "name",
+    "levels_filter": "all",
     # Difficulty options (need level reading on the Game memory tab).
     # Only mute on demons: levels known not to be demons never mute.
     "level_demons_only": False,

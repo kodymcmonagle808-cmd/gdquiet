@@ -719,9 +719,10 @@
                   </div>
                   <div class="select-sm lvl-sort"><select class="inp" id="lvl-sort" aria-label="Sort levels"><option value="name">Name (A-Z)</option><option value="recent">Recently played</option><option value="best">Best %</option><option value="attempts">Most attempts</option><option value="difficulty">Hardest first</option><option value="threshold">Mute % (lowest first)</option></select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg></div>
                 </div>
+                <div class="lvl-chips" id="lvl-chips" role="group" aria-label="Show levels"></div>
                 <div class="lvl-list" id="lvl-list"></div>
                 <div class="lvl-tools"><button type="button" class="btn ghost sm" id="lvl-dedupe-btn" title="Merge levels that are OCR misreads of the same level ID">Clean up duplicates</button></div>
-                <div class="lvl-empty" id="lvl-nomatch" hidden>No levels match your search.</div>
+                <div class="lvl-empty" id="lvl-nomatch" hidden>No levels match your search or filter.</div>
                 <div class="lvl-empty" id="lvl-empty"><b>Get started:</b> add the <code>{levelName} ({levelID})</code> label in Eclipse (steps on the right), play a level, then press <b>Find automatically</b> under Label box. With Auto-add levels on, every level you play shows up here. You can also add levels by hand above.</div>
               </div>
             </div>
@@ -818,6 +819,7 @@
               <div class="panel-title">Trigger &amp; muting</div>
               <div class="panel pad-rows">
                 <div class="setrow"><span class="l">Audio action threshold</span><div class="val"><input class="inp" data-num-key="mute_at_percent" /><span class="unit">%</span></div><button type="button" class="apply" data-apply-key="mute_at_percent">Apply</button></div>
+                <div class="setrow" title="Mute zone: audio comes back once you reach this %. 0 keeps it muted to the end. Each level can set its own on the Levels tab."><span class="l">Unmute again at (0 = off)</span><div class="val"><input class="inp" data-num-key="mute_until_percent" /><span class="unit">%</span></div><button type="button" class="apply" data-apply-key="mute_until_percent">Apply</button></div>
                 <div class="setrow"><span class="l">Audio action</span><div class="val"><div class="select-sm"><select class="inp" id="set-audio-mode"><option value="mute">Mute</option><option value="duck">Duck</option></select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg></div></div><button type="button" class="apply" id="set-apply-audio-mode">Apply</button></div>
                 <div class="setrow"><span class="l">Fade before threshold</span><div class="val"><div class="select-sm"><select class="inp" id="set-fade-mode"><option value="off">Off</option><option value="slow">Slow (15%)</option><option value="fast">Fast (5%)</option></select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg></div></div><button type="button" class="apply" id="set-apply-fade-mode">Apply</button></div>
                 <div class="setrow"><span class="l">Ducked app volume</span><div class="val"><input class="inp" data-num-key="ducking_volume" /><span class="unit">%</span></div><button type="button" class="apply" data-apply-key="ducking_volume">Apply</button></div>

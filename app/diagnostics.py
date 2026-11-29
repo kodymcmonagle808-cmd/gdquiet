@@ -98,6 +98,7 @@ def _fmt_levels(profiles: dict[str, Any]) -> list[str]:
         rows.append(
             f"  {key}: name={p.get('name')!r} id={p.get('level_id')} "
             f"{'on' if p.get('enabled', True) else 'off'} %={p.get('mute_at_percent')} "
+            f"until={p.get('mute_until_percent')} "
             f"apps={'current' if apps is None else len(apps)} "
             f"best={p.get('best_percent')} attempts={p.get('attempts')}"
         )
@@ -110,12 +111,27 @@ _CONFIG_KEYS = (
     "watch_enabled", "mute_at_percent", "audio_mode", "ducking_volume", "keep_audio_in_recordings", "fade_in_mode",
     "unmute_at_100", "unmute_on_death", "missing_timeout_s", "watch_mode", "target_process", "custom_region",
     "auto_deafen", "level_label_enabled", "level_label_region", "level_auto_add",
-    "level_only_mute", "obs_overlay_enabled", "auto_check_updates",
+    "level_only_mute", "obs_overlay_enabled", "auto_check_updates", "mute_until_percent",
+    "memory_reading_accepted", "memory_gd_version", "level_demons_only", "mute_only_full_runs",
 )
 
 
-def build_report(app_version: str, cfg: dict[str, Any], extra: dict[str, Any]) -> str:
-    """Plain-text report for the "Copy diagnostics" button."""
+def scrub_paths(text: str) -> str:
+    """Replace the user's home folder (it holds their Windows user name) with %USERPROFILE%."""
+    home = str(Path.home())
+    if len(home) > 3:
+        for variant in sorted({home, home.replace("\\", "/")}, key=len, reverse=True):
+            text = text.replace(variant, "%USERPROFILE%")
+            text = text.replace(variant.lower(), "%USERPROFILE%")
+    return text
+
+
+def build_report(
+    app_version: str, cfg: dict[str, Any], extra: dict[str, Any],
+    sections: dict[str, list[str]] | None = None,
+) -> str:
+    """Plain-text report for the "Copy diagnostics" button. `sections` are extra
+    titled blocks (audio, game memory) placed before the recent events."""
     lines = [
         "GD Quiet diagnostics",
         f"Version: {app_version}",
@@ -135,6 +151,10 @@ def build_report(app_version: str, cfg: dict[str, Any], extra: dict[str, Any]) -
     lines.append("Levels:")
     lines.extend(_fmt_levels(cfg.get("level_profiles") or {}) or ["  (none)"])
     lines.append("")
+    for title, body in (sections or {}).items():
+        lines.append(f"{title}:")
+        lines.extend(body or ["  (nothing)"])
+        lines.append("")
     lines.append("Recent events:")
     lines.extend(recent_lines() or ["  (none yet)"])
-    return "\n".join(lines)
+    return scrub_paths("\n".join(lines))

@@ -3149,5 +3149,74 @@ class RobustnessTests(unittest.TestCase):
             self.assertFalse(app._closing)
 
 
+
+class MuteZoneTests(unittest.TestCase):
+    def test_debouncer_unmutes_at_the_end_of_the_zone(self) -> None:
+        deb = screen_reader.PercentStateDebouncer(missing_timeout_s=0.6)
+        self.assertEqual(deb.update(39.0, 40.0, False, now=1.0, mute_until=85.0), (False, True))
+        self.assertEqual(deb.update(40.2, 40.0, False, now=1.1, mute_until=85.0), (True, True))
+        self.assertEqual(deb.update(84.9, 40.0, False, now=8.0, mute_until=85.0), (True, True))
+        # One frame at the end could be a misread: two in a row bring audio back.
+        self.assertEqual(deb.update(85.1, 40.0, False, now=8.05, mute_until=85.0), (True, True))
+        self.assertEqual(deb.update(85.2, 40.0, False, now=8.1, mute_until=85.0), (False, True))
+        self.assertEqual(deb.update(97.0, 40.0, False, now=9.0, mute_until=85.0), (False, True))
+
+    def test_debouncer_ignores_an_end_below_the_threshold(self) -> None:
+        deb = screen_reader.PercentStateDebouncer(missing_timeout_s=0.6)
+        self.assertEqual(deb.update(49.0, 50.0, False, now=1.0, mute_until=30.0), (False, True))
+        self.assertEqual(deb.update(50.5, 50.0, False, now=1.1, mute_until=30.0), (True, True))
+        self.assertEqual(deb.update(51.0, 50.0, False, now=1.2, mute_until=30.0), (True, True))
+
+    def test_zone_end_uses_the_level_then_the_overall_setting(self) -> None:
+        cfg = dict(config.DEFAULT_CONFIG, level_label_enabled=True, mute_at_percent=40.0, mute_until_percent=90.0)
+        with web_app(cfg) as (app, api):
+            self.assertEqual(app._mute_zone_end(app._snapshot_cfg()), 90.0)
+            api.add_level("Clubstep", 40, "14")
+            app._on_level_result("Clubstep (14)", "", None, "ok")
+            self.assertEqual(app._watcher_settings()["mute_zone_end"], 90.0)
+            st = api.set_level_mute_until("id:14", "80")
+            self.assertEqual(next(r for r in st["levels"] if r["key"] == "id:14")["until"], 80.0)
+            self.assertEqual(app._watcher_settings()["mute_zone_end"], 80.0)
+            # Must be above the level's mute %.
+            api.set_level_mute_until("id:14", "30")
+            self.assertEqual(app.cfg["level_profiles"]["id:14"]["mute_until_percent"], 80.0)
+            self.assertIn("above the mute %", app._footer_message)
+            # Cleared: back to the overall setting; 0 there means no zone.
+            api.set_level_mute_until("id:14", "")
+            self.assertEqual(app._watcher_settings()["mute_zone_end"], 90.0)
+            api.set_setting("mute_until_percent", 0)
+            self.assertIsNone(app._watcher_settings()["mute_zone_end"])
+            self.assertNotIn("mute_zone_end", app.cfg)
+
+    def test_levels_filter_setting_is_validated(self) -> None:
+        with web_app() as (app, api):
+            api.set_setting("levels_filter", "demons")
+            self.assertEqual(app.cfg["levels_filter"], "demons")
+            api.set_setting("levels_filter", "bogus")
+            self.assertEqual(app.cfg["levels_filter"], "demons")
+
+
+class DiagnosticsTests(unittest.TestCase):
+    def test_report_has_audio_section_and_hides_the_home_folder(self) -> None:
+        import diagnostics
+        from pathlib import Path
+
+        home = str(Path.home())
+        diagnostics.log().info("Opened %s\\AppData\\Roaming\\GDQuiet\\config.json", home)
+        text = diagnostics.build_report("9.9.9", dict(config.DEFAULT_CONFIG), {"x": 1}, {"Audio": ["  hello"]})
+        self.assertIn("Audio:\n  hello", text)
+        self.assertNotIn(home, text)
+        self.assertIn("%USERPROFILE%", text)
+
+    def test_get_diagnostics_includes_audio(self) -> None:
+        with web_app() as (app, api):
+            app.audio_ctrl.report = lambda: ["  Apps playing sound: test.exe muted=False"]
+            text = api.get_diagnostics()
+        self.assertIn("Audio:", text)
+        self.assertIn("test.exe muted=False", text)
+        self.assertIn("crash-safety files:", text)
+        self.assertIn("mute zone now:", text)
+
+
 if __name__ == "__main__":
     unittest.main()
