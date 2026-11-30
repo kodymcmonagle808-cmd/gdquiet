@@ -67,6 +67,9 @@ from updater import (
     is_packaged_executable,
     is_prerelease_version,
     launch_update_swap_and_restart,
+    launcher_path,
+    restart_through_launcher,
+    startup_executable_path,
 )
 from window_audio import (
     AudioController,
@@ -2412,7 +2415,7 @@ class GDQuietWebApp:
         """Keep the Windows startup entry matching the setting (and this exe's path)."""
         with self.cfg_lock:
             wanted = bool(self.cfg.get("start_with_windows", False))
-        exe = current_executable_path()
+        exe = startup_executable_path()
         have = autostart.current_command()
         if wanted and have != autostart.command_for(exe):
             autostart.set_autostart(True, exe)
@@ -2423,7 +2426,7 @@ class GDQuietWebApp:
         if not is_packaged_executable():
             self._footer_message = "Start with Windows only works in the installed GD Quiet."
             return
-        if autostart.set_autostart(enabled, current_executable_path()):
+        if autostart.set_autostart(enabled, startup_executable_path()):
             self._footer_message = (
                 "GD Quiet will start minimized when you sign in to Windows." if enabled
                 else "GD Quiet won't start with Windows."
@@ -3264,7 +3267,29 @@ class GDQuietWebApp:
         The installer is launched before anything is shut down: its script waits
         for GD Quiet to exit. If it can't be launched, GD Quiet keeps running
         normally instead of being left with watching and hotkeys stopped.
+
+        Installed with the launcher (6.0.0+), the launcher does the update
+        instead: GD Quiet closes, the launcher downloads and checks the new
+        version, then opens it again. No setup wizard.
         """
+        launcher = launcher_path()
+        if launcher is not None:
+            try:
+                self._update_btn_text = "Restarting to update..."
+                self._footer_message = f"Restarting to install v{info.latest_version}..."
+                self._save_cfg()
+                restart_through_launcher(
+                    launcher, os.getpid(), target_tag=info.tag_name if info.is_downgrade else ""
+                )
+                log().info("Restarting through the launcher to install v%s", info.latest_version)
+            except Exception as exc:
+                log().warning("Couldn't start the launcher to update: %s", exc)
+                self._updating = False
+                self._update_btn_text = restore_btn_text
+                self._footer_message = f"Update failed: {exc}"
+                return
+            self._exit_for_update()
+            return
         try:
             verified = self._verified_update_info(info)
             if verified is None:
@@ -3298,6 +3323,10 @@ class GDQuietWebApp:
             self._update_btn_text = restore_btn_text
             self._footer_message = f"Update failed: {exc}"
             return
+        self._exit_for_update()
+
+    def _exit_for_update(self) -> None:
+        """Close GD Quiet (audio restored, settings saved) so the update can run."""
         self._cleanup_sync()
         self._save_cfg()
         self._force_exit = True

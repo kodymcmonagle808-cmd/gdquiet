@@ -9,6 +9,9 @@ jobs:
     runs-on: windows-latest
     # Room for the manual SignPath approval (GitHub caps jobs at 6 hours).
     timeout-minutes: 300
+    outputs:
+      build_installer: ${{ steps.inst.outputs.build }}
+      fingerprint: ${{ steps.inst.outputs.fingerprint }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -26,18 +29,54 @@ jobs:
           SUPABASE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY || secrets.SUPABASE_ANON_KEY }}
         run: python -c "import json, os, re; from pathlib import Path; p = Path('app/supabase_config.py'); s = p.read_text(encoding='utf-8'); s = re.sub(r'^SUPABASE_URL = .*$', 'SUPABASE_URL = ' + json.dumps(os.environ.get('SUPABASE_URL', '').strip()), s, flags=re.M); s = re.sub(r'^SUPABASE_KEY = .*$', 'SUPABASE_KEY = ' + json.dumps(os.environ.get('SUPABASE_KEY', '').strip()), s, flags=re.M); p.write_text(s, encoding='utf-8'); print('Supabase configured:', bool(os.environ.get('SUPABASE_URL')) and bool(os.environ.get('SUPABASE_KEY')))"
       - run: python -m unittest discover -s tests -v
-      - name: Build GDQuiet.exe
-        run: pyinstaller --onefile --noconsole --name GDQuiet --icon app/assets/gdquiet.ico --add-data "logo.png;." --add-data "app/assets/gdquiet.ico;assets" --add-data "app/ui;ui" --paths app --hidden-import web_ui --collect-submodules winrt --collect-binaries winrt --collect-data winrt --collect-submodules pystray --collect-all webview --collect-all pythonnet --collect-all clr_loader --hidden-import=PIL._tkinter_finder app/gdquiet.py
-      - name: Build GDQuiet-Setup.exe Wizard
+      # ---- The app: GDQuiet-App.zip, what the launcher downloads every release ----
+      - name: Build the app (GDQuietApp.exe)
+        run: pyinstaller --onefile --noconsole --name GDQuietApp --icon app/assets/gdquiet.ico --add-data "logo.png;." --add-data "app/assets/gdquiet.ico;assets" --add-data "app/ui;ui" --paths app --hidden-import web_ui --collect-submodules winrt --collect-binaries winrt --collect-data winrt --collect-submodules pystray --collect-all webview --collect-all pythonnet --collect-all clr_loader --hidden-import=PIL._tkinter_finder app/gdquiet.py
+      - name: Package the app update
         shell: pwsh
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          $ver = if ($env:RELEASE_TAG -and $env:RELEASE_TAG.StartsWith('v', [System.StringComparison]::OrdinalIgnoreCase)) {
-            $env:RELEASE_TAG.Substring(1)
-          } else {
-            (python -c "import sys; sys.path.insert(0, 'app'); import updater; print(updater.APP_VERSION)").Trim()
-          }
+          $ver = (python -c "import sys; sys.path.insert(0, 'app'); import updater; print(updater.APP_VERSION)").Trim()
+          python scripts/release_tools.py package $ver
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # ---- The installer: built once and kept (like Steam's) ----
+      # GDQuiet-Setup.exe only installs the launcher (plus this app for a first
+      # start), and stays byte-for-byte the same between releases so Windows
+      # keeps trusting it. It's only rebuilt when the launcher, installer script,
+      # terms or icons change (their fingerprint is kept in the "installer"
+      # release), never from a beta.
+      - name: Does the permanent installer need rebuilding?
+        id: inst
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          FP=$(python scripts/release_tools.py fingerprint)
+          OLD=$(gh release view installer --repo "${{ github.repository }}" --json body -q .body 2>/dev/null | grep -o 'launcher-fingerprint: [0-9a-f]*' | head -1 | cut -d' ' -f2 || true)
+          BUILD=false
+          if [ -z "$OLD" ]; then
+            BUILD=true
+          elif [ "$OLD" != "$FP" ] && [[ "$TAG" != *-* ]]; then
+            BUILD=true
+          fi
+          echo "fingerprint=$FP" >> "$GITHUB_OUTPUT"
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+          echo "Installer fingerprint $FP (published: ${OLD:-none}). Rebuild: $BUILD"
+      - name: Use the published installer
+        if: steps.inst.outputs.build != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download installer --repo "${{ github.repository }}" --pattern GDQuiet-Setup.exe --dir dist --clobber
+      - name: Build the launcher (GDQuiet.exe)
+        if: steps.inst.outputs.build == 'true'
+        run: pyinstaller --onefile --noconsole --name GDQuiet --icon app/assets/gdquiet.ico --add-data "app/assets/gdquiet.ico;assets" --distpath dist/launcher app/launcher.py
+      - name: Build GDQuiet-Setup.exe Wizard
+        if: steps.inst.outputs.build == 'true'
+        shell: pwsh
+        run: |
+          $ver = (Get-Content dist/bundled/version.txt -Raw).Trim()
           $iscc = (Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
           if (-not $iscc) {
             foreach ($cand in @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:LocalAppData\Programs\Inno Setup 6\ISCC.exe")) {
@@ -64,13 +103,13 @@ jobs:
       # Each signing request waits for a manual approval in SignPath.
       - name: Upload unsigned installer for signing
         id: unsigned
-        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' && steps.inst.outputs.build == 'true' }}
         uses: actions/upload-artifact@v7
         with:
           name: unsigned-setup
           path: dist/GDQuiet-Setup.exe
       - name: Sign installer with SignPath
-        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' && steps.inst.outputs.build == 'true' }}
         uses: signpath/github-action-submit-signing-request@v2
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -81,7 +120,7 @@ jobs:
           wait-for-completion-timeout-in-seconds: 14400
           output-artifact-directory: signed
       - name: Use signed installer
-        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' && steps.inst.outputs.build == 'true' }}
         shell: pwsh
         run: |
           $signed = Get-ChildItem -Path signed -Recurse -Filter GDQuiet-Setup.exe | Select-Object -First 1
@@ -96,10 +135,12 @@ jobs:
           name: app
           path: |
             dist/GDQuiet-Setup.exe
+            dist/GDQuiet-App.zip
             dist/patch_notes.txt
 
   release:
     needs: [app]
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -167,7 +208,7 @@ jobs:
             echo "---"
             echo ""
             echo "### Install GD Quiet"
-            echo "Download and run **\`GDQuiet-Setup.exe\`** to open the Windows Setup Wizard (review and accept terms, choose your install location and shortcuts, then launch GD Quiet)."
+            echo "Download and run **\`GDQuiet-Setup.exe\`** (always at https://github.com/${{ github.repository }}/releases/download/installer/GDQuiet-Setup.exe). It's the same installer every time: GD Quiet updates itself whenever you open it, so you only ever need it once."
             if [ "$SIGNED" != "true" ]; then
               echo ""
               echo "If Windows shows **\"Windows protected your PC\"**, click **More info**, then **Run anyway**. The installer isn't code-signed yet, so Windows doesn't recognise it."
@@ -182,6 +223,36 @@ jobs:
               cat out/earlier_notes.md
             fi
           } > out/release_body.md
+      # The permanent download link: .../releases/download/installer/GDQuiet-Setup.exe
+      - name: Publish the permanent installer
+        if: needs.app.outputs.build_installer == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          FP: ${{ needs.app.outputs.fingerprint }}
+          SIGNED: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        run: |
+          {
+            echo "## Download GD Quiet"
+            echo ""
+            echo "Download **\`GDQuiet-Setup.exe\`** below and run it."
+            echo ""
+            echo "This installer never changes: GD Quiet checks for updates and installs them every time you open it, so you only need to download this once. Each version's patch notes are on the [releases page](https://github.com/$REPO/releases)."
+            if [ "$SIGNED" != "true" ]; then
+              echo ""
+              echo "If Windows shows **\"Windows protected your PC\"**, click **More info**, then **Run anyway**."
+            fi
+            echo ""
+            echo "<!-- launcher-fingerprint: $FP -->"
+          } > out/installer_body.md
+          if gh release view installer --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload installer out/GDQuiet-Setup.exe --clobber --repo "$REPO"
+            gh release edit installer --notes-file out/installer_body.md --latest=false --repo "$REPO"
+          else
+            gh release create installer out/GDQuiet-Setup.exe --repo "$REPO" --target "$GITHUB_SHA" \
+              --title "Download GD Quiet" --notes-file out/installer_body.md --latest=false
+          fi
       - name: Upload release assets
         uses: softprops/action-gh-release@v3
         with:
@@ -189,6 +260,10 @@ jobs:
           # Any "-" suffix (v5.0.0-beta.1, v5.0.0-rc.1, v5.0.0-beta) is a pre-release,
           # matching how the app's updater reads versions, so stable users never get it.
           prerelease: ${{ contains(github.ref_name, '-') }}
-          # Only the installer is published. Never attach the standalone GDQuiet.exe.
+          make_latest: ${{ contains(github.ref_name, '-') && 'false' || 'true' }}
+          # GDQuiet-App.zip is what the launcher downloads. GDQuiet-Setup.exe is a
+          # byte-for-byte copy of the permanent installer: GD Quiet 5.5.1 and older
+          # update through it (and so move to the launcher).
           files: |
+            out/GDQuiet-App.zip
             out/GDQuiet-Setup.exe

@@ -23,11 +23,11 @@ Standalone Windows app (`GDQuiet.exe`) that reads your level percentage directly
 - **Start with Windows (optional):** **Settings → Window & updates** can open GD Quiet minimized when you sign in.
 - **System Tray Controls:** Pause watching, toggle mute, reopen the window, or exit from the tray; optionally close the window to the tray.
 - **Sign in with Discord & Level Sync:** Optional Discord sign-in through Supabase. While signed in, your saved levels sync between PCs through your account (each user can only access their own levels). The session is stored on this PC, encrypted to your Windows account.
-- **Setup Wizard & Built-in Updater:** Distributed exclusively through `GDQuiet-Setup.exe` (accept terms, pick install folder/shortcuts), plus quick `%` position presets (**Top Center**, **Top Left**, **Top Right**, **Bottom Center**) and region box picker.
+- **Setup Wizard & Self-Updating Launcher:** One installer, `GDQuiet-Setup.exe`, that never changes (like Steam's): every time you open GD Quiet it checks for updates, installs them, then starts. Plus quick `%` position presets (**Top Center**, **Top Left**, **Top Right**, **Bottom Center**) and region box picker.
 
 ## Usage
 
-1. Download and run **`GDQuiet-Setup.exe`** from the Releases page to walk through the Setup Wizard (accept terms, choose install folder/shortcuts, then launch GD Quiet). Future stable updates can be installed directly inside the app via **Check for Updates**. Beta updates are currently unavailable, so every install stays on stable releases. If Windows shows **"Windows protected your PC"**, click **More info**, then **Run anyway**.
+1. Download and run **[`GDQuiet-Setup.exe`](https://github.com/kodymcmonagle808-cmd/gdquiet/releases/download/installer/GDQuiet-Setup.exe)** to walk through the Setup Wizard (accept terms, choose install folder/shortcuts, then launch GD Quiet). You only need it once: GD Quiet updates itself every time you open it (or click **Install update** inside the app). If Windows shows **"Windows protected your PC"**, click **More info**, then **Run anyway**.
 2. In Geometry Dash **Graphics** settings, use **Windowed** or **Borderless** mode and make sure **Show Percentage** is enabled.
 3. In `GDQuiet.exe`:
    - Check the open windows/apps whose audio you want changed.

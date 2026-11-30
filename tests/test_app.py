@@ -3,6 +3,7 @@ from __future__ import annotations
 import ctypes
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from contextlib import contextmanager
@@ -3042,7 +3043,7 @@ class RobustnessTests(unittest.TestCase):
             set_auto.assert_not_called()
             self.assertIn("installed GD Quiet", st["footer_message"])
             with patch.object(web_ui, "is_packaged_executable", return_value=True), \
-                    patch.object(web_ui, "current_executable_path", return_value=Path("C:/GD Quiet/GDQuiet.exe")), \
+                    patch.object(web_ui, "startup_executable_path", return_value=Path("C:/GD Quiet/GDQuiet.exe")), \
                     patch.object(web_ui.autostart, "set_autostart", return_value=True) as set_auto:
                 api.set_setting("start_with_windows", True)
             set_auto.assert_called_once_with(True, Path("C:/GD Quiet/GDQuiet.exe"))
@@ -3135,6 +3136,61 @@ class RobustnessTests(unittest.TestCase):
             download_url="https://github.com/x/GDQuiet-Setup.exe", release_url="https://github.com/x/releases/v5.0.0",
             asset_name="GDQuiet-Setup.exe", size_bytes=10, sha256=sha256, release_notes="", is_installer=True,
         )
+
+    def test_with_the_launcher_updates_restart_through_it_without_a_setup_wizard(self) -> None:
+        import web_ui
+
+        with web_app() as (app, _api):
+            with (
+                patch.object(web_ui, "launcher_path", return_value=Path("C:/GD Quiet/GDQuiet.exe")),
+                patch.object(web_ui, "restart_through_launcher") as restart,
+                patch.object(web_ui, "download_update") as download,
+                patch.object(web_ui.threading, "Timer"),
+            ):
+                app._updating = True
+                app._download_and_install(self._update_info("a" * 64), "Install v5.0.0 update", "Downloading")
+            download.assert_not_called()                     # the launcher downloads and checks it
+            restart.assert_called_once()
+            self.assertEqual(restart.call_args.kwargs["target_tag"], "")   # newest
+            self.assertTrue(app._closing)                     # audio restored, settings saved
+
+    def test_going_back_to_stable_through_the_launcher_names_the_release(self) -> None:
+        import web_ui
+
+        info = self._update_info("a" * 64)
+        info = updater.UpdateInfo(**{**info.__dict__, "is_downgrade": True, "tag_name": "v4.9.0"})
+        with web_app() as (app, _api):
+            with (
+                patch.object(web_ui, "launcher_path", return_value=Path("C:/GD Quiet/GDQuiet.exe")),
+                patch.object(web_ui, "restart_through_launcher") as restart,
+                patch.object(web_ui.threading, "Timer"),
+            ):
+                app._download_and_install(info, "Check for updates", "Downgrading to")
+            self.assertEqual(restart.call_args.kwargs["target_tag"], "v4.9.0")
+
+    def test_launcher_is_found_from_the_environment_or_its_note(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            launcher = Path(tmp) / "GDQuiet.exe"
+            launcher.write_bytes(b"MZ")
+            app_exe = Path(tmp) / "GDQuietApp.exe"
+            with (
+                patch.object(updater, "is_packaged_executable", return_value=True),
+                patch.object(updater, "current_executable_path", return_value=app_exe),
+                patch.dict(os.environ, {"GDQUIET_LAUNCHER": str(launcher), "LOCALAPPDATA": tmp}),
+            ):
+                self.assertEqual(updater.launcher_path(), launcher)
+                self.assertEqual(updater.startup_executable_path(), launcher)
+            note = Path(tmp) / "GDQuiet" / "launcher.txt"
+            note.parent.mkdir()
+            note.write_text(str(launcher))
+            with (
+                patch.object(updater, "is_packaged_executable", return_value=True),
+                patch.object(updater, "current_executable_path", return_value=app_exe),
+                patch.dict(os.environ, {"GDQUIET_LAUNCHER": "", "LOCALAPPDATA": tmp}),
+            ):
+                self.assertEqual(updater.launcher_path(), launcher)
+            with patch.object(updater, "is_packaged_executable", return_value=False):
+                self.assertIsNone(updater.launcher_path())
 
     def test_update_that_cannot_launch_leaves_the_app_running(self) -> None:
         import web_ui

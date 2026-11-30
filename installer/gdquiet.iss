@@ -22,6 +22,9 @@ UninstallDisplayName=GD Quiet
 WizardStyle=modern
 WizardImageFile=..\app\assets\wizard_side.bmp
 WizardSmallImageFile=..\app\assets\wizard_small.bmp
+; A running GD Quiet holds this mutex (app/single_instance.py): Setup and the
+; uninstaller ask to close it first.
+AppMutex=Local\GDQuiet.SingleInstance
 CloseApplications=yes
 CloseApplicationsFilter=*.exe
 RestartApplications=no
@@ -36,8 +39,21 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
+; This installer stays the same between releases (like Steam's): it installs the
+; launcher, which updates GD Quiet every time it's opened, plus the app as it was
+; when this installer was built so a fresh install works right away. The live
+; app is kept in %LOCALAPPDATA%\GDQuiet\app by the launcher.
 [Files]
-Source: "..\dist\GDQuiet.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\launcher\GDQuiet.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\bundled\*"; DestDir: "{app}\bundled"; Flags: ignoreversion recursesubdirs
+
+[InstallDelete]
+; Leftover from before the launcher (the old self-updater's staging files).
+Type: files; Name: "{app}\.GDQuiet.exe.*.update"
+
+[UninstallDelete]
+; The app the launcher installed and its downloads (settings in %APPDATA% are kept).
+Type: filesandordirs; Name: "{localappdata}\GDQuiet"
 
 [Icons]
 Name: "{group}\GD Quiet"; Filename: "{app}\GDQuiet.exe"; IconFilename: "{app}\GDQuiet.exe"

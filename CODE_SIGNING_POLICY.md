@@ -8,8 +8,9 @@ project is more widely used.
 
 ## What will be signed
 
-Once signing is set up, each release's installer, `GDQuiet-Setup.exe`, will be
-signed. It is built from this repository's source by the
+Once signing is set up, the installer, `GDQuiet-Setup.exe`, will be signed.
+Since 6.0.0 it is a permanent installer that only changes when the launcher
+does; app updates are downloaded by the launcher. It is built from this repository's source by the
 [Build and Release](.github/workflows/release.yml) GitHub Actions workflow when
 a version tag is pushed, then submitted for signing. Nothing built outside that
 workflow will be signed.
@@ -33,9 +34,11 @@ GD Quiet does not collect analytics or telemetry. Gameplay video, screenshots,
 OCR text and audio never leave your PC. The program only contacts other
 networked systems in these cases:
 
-- **Update checks:** it asks the GitHub Releases API whether a newer version
-  exists, and downloads the installer when you choose to update. Automatic
-  checks can be turned off in Settings.
+- **Update checks:** when you open GD Quiet, its launcher asks the GitHub
+  Releases API whether a newer version exists and, if so, downloads it from
+  this project's releases (checked against its SHA-256) before starting.
+  Automatic checks can be turned off in Settings; updates then only install
+  when you choose to.
 - **Discord sign-in (optional):** only if you choose "Sign in with Discord",
   it signs you in through Supabase and syncs your saved levels (names, level
   IDs, thresholds, app selections and capture settings) to your own account so

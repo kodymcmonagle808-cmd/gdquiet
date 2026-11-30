@@ -15,14 +15,13 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "5.5.1"
-PATCH_NOTES = """\n- Only one GD Quiet runs at a time. Opening it again (for example when it already started with Windows) now brings up the one that's running instead of starting a second copy that fought over muting and your settings
-- With Keep audio in recordings on, an app you take off the list while muted (or that a level doesn't mute) now comes back right away instead of staying silent until the mute ended
-- Reset to defaults now also removes GD Quiet from Windows startup
-- A damaged deaths or performance file no longer stops GD Quiet from starting or breaks the Processing tab
-- Levels synced from another PC with broken settings are now ignored safely
-- Settings tells you when Unmute again at is at or below the mute % (it only works above it)
-- The Levels filter now follows Reset to defaults
+APP_VERSION = "6.0.0"
+PATCH_NOTES = """\n- GD Quiet now updates itself like Steam: every time you open it, it checks for a newer version, downloads it and then starts. No more running a new setup wizard for each update
+- One installer, forever: GDQuiet-Setup.exe no longer changes between releases, so you only need it once (and Windows warns about it less over time)
+- Install update inside the app now just restarts GD Quiet into the new version
+- Every download is checked against GitHub's SHA-256 before it's used; a broken or tampered download is thrown away and your current version keeps working
+- No internet? GD Quiet opens the version you already have
+- Turning off automatic update checks in Settings also stops the check when GD Quiet opens
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
@@ -613,3 +612,48 @@ def is_packaged_executable() -> bool:
 
 def current_executable_path() -> Path:
     return Path(sys.executable).resolve()
+
+
+def launcher_path() -> Path | None:
+    """The GD Quiet launcher (6.0.0+ installs), or None for an older install or
+    when running from source. The launcher sets GDQUIET_LAUNCHER when it starts
+    the app, and also writes its path to %LOCALAPPDATA%\\GDQuiet\\launcher.txt."""
+    if not is_packaged_executable():
+        return None
+    candidates = [os.environ.get("GDQUIET_LAUNCHER") or ""]
+    local = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    try:
+        candidates.append((Path(local) / "GDQuiet" / "launcher.txt").read_text(encoding="utf-8").strip())
+    except OSError:
+        pass
+    for text in candidates:
+        if text:
+            path = Path(text)
+            if path.is_file() and path.resolve() != current_executable_path():
+                return path
+    return None
+
+
+def startup_executable_path() -> Path:
+    """What shortcuts and "Start with Windows" should open: the launcher when
+    there is one (so updates happen), else this exe."""
+    return launcher_path() or current_executable_path()
+
+
+def restart_through_launcher(launcher: Path, current_pid: int, target_tag: str = "") -> None:
+    """Start the launcher; it waits for this GD Quiet to close, updates (to
+    `target_tag` if given, else the newest), then opens GD Quiet again."""
+    args = [str(launcher), "--relaunch-after", str(int(current_pid))]
+    if target_tag:
+        args += ["--target-tag", target_tag]
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("_PYI", "_MEI"))}
+    subprocess.Popen(
+        args,
+        cwd=str(launcher.parent),
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+        close_fds=True,
+    )

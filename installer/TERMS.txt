@@ -70,10 +70,13 @@ syncing and remove the session from this PC.
 4. NETWORK ACCESS
 --------------------------------------------------------------------------------
 GD Quiet makes these network requests:
-  - Update checks against the GitHub Releases API for this project, and
-    downloading GDQuiet-Setup.exe when you choose to install an update. You
-    can turn off automatic update checks in Settings. Before installing an
-    update, GD Quiet verifies the file size and SHA-256 checksum.
+  - Update checks against the GitHub Releases API for this project. When
+    GD Quiet is opened, its launcher checks for a newer version and, if there
+    is one, downloads it (GDQuiet-App.zip) from this project's GitHub
+    releases before starting. You can turn off automatic update checks in
+    Settings; updates then only install when you choose "Install update".
+    Before installing an update, GD Quiet verifies the file size and SHA-256
+    checksum.
   - Only if you sign in with Discord: sign-in and level sync requests to
     GD Quiet's Supabase project, and loading your Discord avatar image.
   - The optional OBS overlay runs a web server on your own PC only
