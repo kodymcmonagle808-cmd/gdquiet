@@ -15,9 +15,9 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "6.0.2"
+APP_VERSION = "6.0.3"
 PATCH_NOTES = """
-- Fixed: with watching paused, an update could wait forever for you to "leave the level" (nothing is muted while paused, so it now installs straight away)
+- Clicking Install update now updates straight away, even in the middle of a level. (Opening GD Quiet while Geometry Dash is running still skips the automatic update, so it never holds you up.)
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

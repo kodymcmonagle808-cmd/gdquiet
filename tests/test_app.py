@@ -3154,64 +3154,22 @@ class RobustnessTests(unittest.TestCase):
             self.assertEqual(restart.call_args.kwargs["target_tag"], "")   # newest
             self.assertTrue(app._closing)                     # audio restored, settings saved
 
-    def test_update_waits_until_you_leave_the_level(self) -> None:
+    def test_clicking_install_updates_right_away_even_in_a_level(self) -> None:
         import web_ui
 
         with web_app() as (app, _api):
             app.watcher = SimpleNamespace(in_level=True)
-            self.assertTrue(app._in_gd_run())
-            checks = []
-
-            def fake_sleep(_s):
-                checks.append(app._update_btn_text)
-                if len(checks) == 3:
-                    app.watcher = SimpleNamespace(in_level=False)   # back in the menus
+            app.current_want_mute = True                     # mid-run, muted
             with (
                 patch.object(web_ui, "launcher_path", return_value=Path("C:/GD Quiet/GDQuiet.exe")),
                 patch.object(web_ui, "restart_through_launcher") as restart,
-                patch.object(web_ui.time, "sleep", fake_sleep),
+                patch.object(web_ui.time, "sleep", side_effect=AssertionError("must not wait")),
                 patch.object(web_ui.threading, "Timer"),
             ):
                 app._updating = True
                 app._download_and_install(self._update_info("a" * 64), "Install v5.0.0 update", "Downloading")
-            self.assertEqual(len(checks), 3)
-            self.assertEqual(checks[0], "Updates after this level...")
-            restart.assert_called_once()                     # only after leaving the level
-
-    def test_in_run_from_mute_or_a_recent_percent_without_game_memory(self) -> None:
-        with web_app() as (app, _api):
-            app.watcher = SimpleNamespace(in_level=None)
-            app._last_percent_seen_at = None
-            app.current_want_mute = False
-            self.assertFalse(app._in_gd_run())
-            app._last_percent_seen_at = web_ui_time = __import__("time").monotonic()
-            self.assertTrue(app._in_gd_run())                # % on screen a moment ago
-            app._last_percent_seen_at = web_ui_time - 10
-            self.assertFalse(app._in_gd_run())
-            app.current_want_mute = True
-            self.assertTrue(app._in_gd_run())
-
-    def test_paused_watching_never_holds_an_update(self) -> None:
-        with web_app() as (app, _api):
-            app.watcher = SimpleNamespace(in_level=True)   # stale: not refreshed while paused
-            app.current_want_mute = False
-            app.cfg["watch_enabled"] = False
-            self.assertFalse(app._in_gd_run())
-            app.cfg["watch_enabled"] = True
-            self.assertTrue(app._in_gd_run())
-
-    def test_update_is_dropped_if_gd_quiet_closes_while_waiting(self) -> None:
-        import web_ui
-
-        with web_app() as (app, _api):
-            app.watcher = SimpleNamespace(in_level=True)
-            with (
-                patch.object(web_ui, "launcher_path", return_value=Path("C:/GD Quiet/GDQuiet.exe")),
-                patch.object(web_ui, "restart_through_launcher") as restart,
-                patch.object(web_ui.time, "sleep", lambda _s: setattr(app, "_closing", True)),
-            ):
-                app._download_and_install(self._update_info("a" * 64), "Install v5.0.0 update", "Downloading")
-            restart.assert_not_called()
+            restart.assert_called_once()
+            self.assertTrue(app._closing)
 
     def test_going_back_to_stable_through_the_launcher_names_the_release(self) -> None:
         import web_ui
