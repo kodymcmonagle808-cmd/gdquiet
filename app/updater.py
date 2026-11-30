@@ -15,13 +15,9 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "6.0.0"
-PATCH_NOTES = """\n- GD Quiet now updates itself like Steam: every time you open it, it checks for a newer version, downloads it and then starts. No more running a new setup wizard for each update
-- One installer, forever: GDQuiet-Setup.exe no longer changes between releases, so you only need it once (and Windows warns about it less over time)
-- Install update inside the app now just restarts GD Quiet into the new version
-- Every download is checked against GitHub's SHA-256 before it's used; a broken or tampered download is thrown away and your current version keeps working
-- No internet? GD Quiet opens the version you already have
-- Turning off automatic update checks in Settings also stops the check when GD Quiet opens
+APP_VERSION = "6.0.1"
+PATCH_NOTES = """\n- Updates never happen during a Geometry Dash run. Clicking Install update in a level now waits until you leave it ("Updates after this level..."), so your audio is never unmuted mid-run
+- Opening GD Quiet while Geometry Dash is running starts it straight away instead of downloading an update first. The update is offered in the app and installs whenever you click it, after your level
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

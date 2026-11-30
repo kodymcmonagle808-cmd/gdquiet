@@ -298,6 +298,8 @@ class GDQuietWebApp:
     PENDING_UNROUTE_RETRY_S = 5.0
     # How often it checks for apps Windows still has on a recording output.
     STUCK_CHECK_S = 30.0
+    # An update waits until no % has been seen for this long (you left the level).
+    RUN_QUIET_S = 5.0
 
     def __init__(self) -> None:
         self.window: webview.Window | None = None
@@ -3271,7 +3273,12 @@ class GDQuietWebApp:
         Installed with the launcher (6.0.0+), the launcher does the update
         instead: GD Quiet closes, the launcher downloads and checks the new
         version, then opens it again. No setup wizard.
+
+        Never during a Geometry Dash run: closing GD Quiet would bring the audio
+        back mid-level, so it waits until you leave the level.
         """
+        if not self._wait_until_out_of_run(info):
+            return
         launcher = launcher_path()
         if launcher is not None:
             try:
@@ -3324,6 +3331,33 @@ class GDQuietWebApp:
             self._footer_message = f"Update failed: {exc}"
             return
         self._exit_for_update()
+
+    def _in_gd_run(self) -> bool:
+        """True while you're in a level (playing, paused or respawning)."""
+        watcher = getattr(self, "watcher", None)
+        try:
+            in_level = watcher.in_level if watcher is not None else None
+        except Exception:
+            in_level = None
+        if in_level is True:
+            return True
+        if self.current_want_mute:
+            return True
+        seen = getattr(self, "_last_percent_seen_at", None)
+        return in_level is not False and seen is not None and time.monotonic() - seen < self.RUN_QUIET_S
+
+    def _wait_until_out_of_run(self, info: UpdateInfo) -> bool:
+        """Hold an update until you're out of the level. False if GD Quiet closed meanwhile."""
+        if not self._in_gd_run():
+            return True
+        log().info("Update to v%s waits until you leave the level", info.latest_version)
+        self._update_btn_text = "Updates after this level..."
+        self._footer_message = f"v{info.latest_version} will install when you leave the level."
+        while self._in_gd_run():
+            if self._closing:
+                return False
+            time.sleep(1.0)
+        return not self._closing
 
     def _exit_for_update(self) -> None:
         """Close GD Quiet (audio restored, settings saved) so the update can run."""
