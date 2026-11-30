@@ -391,6 +391,35 @@ class GDQuietTests(unittest.TestCase):
         self.assertNotIn("level_name_corrections", loaded)
         self.assertEqual(loaded["mute_at_percent"], 61)
 
+    def test_a_wrong_value_in_config_json_falls_back_to_its_default(self) -> None:
+        import json
+        import tempfile
+
+        saved = {
+            "selected_apps": 5, "discord_cooldown_ms": "x", "watch_enabled": "yes", "mute_at_percent": "62",
+            "level_profiles": {
+                "123": {"name": "Bloodbath", "attempts": "lots", "last_played": 1e309, "selected_apps": True,
+                        "mute_at_percent": 70, "best_percent": "45.5"},
+                "456": "not a level",
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            path.write_text(json.dumps(saved).replace("1e+309", "1e309"), encoding="utf-8")
+            with patch.object(config, "config_path", return_value=path):
+                loaded = config.load_config()
+        self.assertEqual(loaded["selected_apps"], config.DEFAULT_CONFIG["selected_apps"])
+        self.assertEqual(loaded["discord_cooldown_ms"], config.DEFAULT_CONFIG["discord_cooldown_ms"])
+        self.assertEqual(loaded["watch_enabled"], config.DEFAULT_CONFIG["watch_enabled"])
+        self.assertEqual(loaded["mute_at_percent"], 62.0)            # a number written as text is fine
+        level = loaded["level_profiles"]["123"]                      # the level is kept...
+        self.assertEqual((level["name"], level["mute_at_percent"], level["best_percent"]), ("Bloodbath", 70.0, 45.5))
+        for junk in ("attempts", "last_played", "selected_apps"):    # ...without its junk values
+            self.assertNotIn(junk, level)
+        self.assertNotIn("456", loaded["level_profiles"])
+        with web_app(loaded) as (_app, api):
+            self.assertIn("cfg", api.get_state())                    # and GD Quiet opens
+
     def test_live_window_enumeration_runs(self) -> None:
         targets = window_audio.list_mute_targets(include_background_audio=True)
         self.assertIsInstance(targets, list)

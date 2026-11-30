@@ -121,6 +121,56 @@ class InstallTests(unittest.TestCase):
         self.assertFalse((self.base / "app.new").exists())
         self.assertFalse((self.base / "download" / L.APP_ASSET).exists())
 
+    def test_progress_reaches_100_then_gd_quiet_opens(self) -> None:
+        make_app(self.base / "app", "6.0.0")
+        data = app_zip("6.0.1")
+        update = {"version": "6.0.1", "url": self._serve(data), "sha256": hashlib.sha256(data).hexdigest(),
+                  "size": len(data)}
+        at_launch = []
+        updater = L.Updater(self.base, self.base / "bundled",
+                            launch=lambda: at_launch.append((updater.fraction, updater.status, L.read_version(self.base / "app"))))
+        with patch.object(L, "fetch_releases", return_value=[]), patch.object(L, "pick_release", return_value=update):
+            updater.run()
+        self.assertEqual(at_launch, [(1.0, "Opening GD Quiet", "6.0.1")])   # opened once, at 100%, updated
+        self.assertTrue(updater.launched and updater.downloading and not updater.failed)
+
+    def test_a_failed_update_says_so_and_opens_the_installed_version(self) -> None:
+        make_app(self.base / "app", "6.0.0")
+        data = app_zip("6.0.1")
+        update = {"version": "6.0.1", "url": self._serve(data), "sha256": "0" * 64, "size": len(data)}
+        statuses = []
+        updater = L.Updater(self.base, self.base / "bundled", launch=lambda: statuses.append(updater.status))
+        updater.shown = True
+        with (
+            patch.object(L, "fetch_releases", return_value=[]),
+            patch.object(L, "pick_release", return_value=update),
+            patch.object(L.time, "sleep", lambda _s: statuses.append(updater.status)),
+            patch.object(L, "wait_for_app_window"),
+        ):
+            updater.run()
+        self.assertTrue(updater.failed)
+        self.assertEqual(statuses[0], "Couldn't update. Opening 6.0.0 instead")
+        self.assertEqual(statuses[-1], "Opening GD Quiet")
+        self.assertEqual(L.read_version(self.base / "app"), "6.0.0")
+
+    def test_waits_for_the_app_window_but_not_if_it_closed(self) -> None:
+        class Proc:
+            def __init__(self, code):
+                self.code = code
+
+            def poll(self):
+                return self.code
+
+        with patch.object(L, "app_window_open", return_value=False):
+            started = L.time.monotonic()
+            L.wait_for_app_window(Proc(0), timeout_s=5)        # exited: don't hang
+            self.assertLess(L.time.monotonic() - started, 1)
+            L.wait_for_app_window(Proc(None), timeout_s=0.3)   # still starting: up to the timeout
+        with patch.object(L, "app_window_open", return_value=True):
+            started = L.time.monotonic()
+            L.wait_for_app_window(Proc(None), timeout_s=5)
+            self.assertLess(L.time.monotonic() - started, 1)
+
     def test_wrong_checksum_keeps_the_installed_version(self) -> None:
         make_app(self.base / "app", "6.0.0")
         data = app_zip("6.0.1")

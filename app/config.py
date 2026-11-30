@@ -132,6 +132,7 @@ def load_config() -> dict[str, Any]:
             problem = "" if isinstance(loaded, dict) else "not a settings object"
         if isinstance(loaded, dict):
             data.update(loaded)
+            fix_setting_types(data)
         else:
             # The next save would overwrite it with defaults (and lose every
             # level), so keep a copy the user can recover from first.
@@ -149,6 +150,90 @@ def load_config() -> dict[str, Any]:
 
 
 _LEGACY_KEYS = ("level_detection_beta", "level_name_corrections")
+
+
+def _fixed_value(value: Any, default: Any) -> tuple[bool, Any]:
+    """(ok, value): `value` as the type of `default`, or not ok."""
+    if default is None:
+        return True, value                      # no fixed type (unset hotkeys, regions...)
+    if isinstance(default, bool):
+        if isinstance(value, bool):
+            return True, value
+        if isinstance(value, int) and value in (0, 1):
+            return True, bool(value)
+        return False, default
+    if isinstance(default, (int, float)):
+        if isinstance(value, bool) or value is None:
+            return False, default
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return False, default
+        if number != number or number in (float("inf"), float("-inf")):
+            return False, default
+        return True, int(number) if isinstance(default, int) and number.is_integer() else number
+    if isinstance(default, (str, list, dict)):
+        return (True, value) if isinstance(value, type(default)) else (False, default)
+    return True, value
+
+
+# Number fields of a saved level. A value that isn't a real number is dropped
+# (as if it was never set), so the level itself is kept.
+_LEVEL_INTS = ("attempts", "last_played", "stats_epoch", "gd_attempts", "stars")
+_LEVEL_FLOATS = ("mute_at_percent", "mute_until_percent", "best_percent", "gd_best", "gd_practice_best")
+
+
+def _fix_level(profile: dict[str, Any]) -> dict[str, Any]:
+    fixed = dict(profile)
+    for key in _LEVEL_INTS + _LEVEL_FLOATS:
+        if key not in fixed or fixed[key] is None:
+            continue
+        ok, value = _fixed_value(fixed[key], 0.0)
+        if not ok:
+            del fixed[key]
+        elif key in _LEVEL_INTS:
+            fixed[key] = int(value)
+        else:
+            fixed[key] = float(value)
+    if "selected_apps" in fixed:
+        apps = fixed["selected_apps"]
+        if isinstance(apps, list):
+            fixed["selected_apps"] = [a for a in apps if isinstance(a, str) and a.strip()]
+        else:
+            del fixed["selected_apps"]
+    for key in ("name", "level_id", "difficulty"):
+        if key in fixed and fixed[key] is not None and not isinstance(fixed[key], (str, int)):
+            del fixed[key]
+    return fixed
+
+
+def fix_setting_types(data: dict[str, Any]) -> list[str]:
+    """Put back the default for any setting whose saved value is the wrong type
+    (a hand-edited or damaged config.json), so one bad value can't stop GD Quiet
+    from opening. Everything else, including your levels, is kept. Returns the
+    keys that were reset."""
+    reset = []
+    for key, default in DEFAULT_CONFIG.items():
+        if key not in data:
+            continue
+        ok, value = _fixed_value(data[key], default)
+        data[key] = value
+        if not ok:
+            reset.append(key)
+    if isinstance(data.get("selected_apps"), list):
+        data["selected_apps"] = [a for a in data["selected_apps"] if isinstance(a, str) and a.strip()]
+    if isinstance(data.get("level_profiles"), dict):
+        data["level_profiles"] = {
+            str(k): _fix_level(v) for k, v in data["level_profiles"].items() if isinstance(v, dict)
+        }
+    if reset:
+        try:
+            from diagnostics import log
+
+            log().warning("Settings with a wrong value were reset to their defaults: %s", ", ".join(reset))
+        except Exception:
+            pass
+    return reset
 
 
 def _back_up_unreadable_config(path: Path, problem: str) -> None:

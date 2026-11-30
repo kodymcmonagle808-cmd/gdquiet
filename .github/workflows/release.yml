@@ -71,7 +71,7 @@ jobs:
         run: gh release download installer --repo "${{ github.repository }}" --pattern GDQuiet-Setup.exe --dir dist --clobber
       - name: Build the launcher (GDQuiet.exe)
         if: steps.inst.outputs.build == 'true'
-        run: pyinstaller --onefile --noconsole --name GDQuiet --icon app/assets/gdquiet.ico --add-data "app/assets/gdquiet.ico;assets" --distpath dist/launcher app/launcher.py
+        run: pyinstaller --onefile --noconsole --name GDQuiet --icon app/assets/gdquiet.ico --add-data "app/assets/gdquiet.ico;assets" --add-data "app/assets/launcher_logo.png;assets" --distpath dist/launcher app/launcher.py
       - name: Build GDQuiet-Setup.exe Wizard
         if: steps.inst.outputs.build == 'true'
         shell: pwsh

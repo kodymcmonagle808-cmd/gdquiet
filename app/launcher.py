@@ -15,7 +15,10 @@ Quiet is opened, the launcher:
 With automatic update checks turned off in Settings, step 2 only happens when
 "Install update" is clicked in the app. It's also skipped while Geometry Dash
 is running, so opening GD Quiet mid-session never holds it up with a download;
-the app then offers the update, and installs it once you're out of the level.
+the app then offers the update instead.
+
+While an update downloads, a small window shows its progress; at 100% GD
+Quiet opens, and the window stays up until GD Quiet's own window appears.
 
 The app lives in %LOCALAPPDATA%\\GDQuiet\\app, which is always writable even if
 GD Quiet was installed somewhere that needs admin rights.
@@ -55,8 +58,11 @@ VERSION_FILE = "version.txt"
 MUTEX_NAME = "Local\\GDQuiet.SingleInstance"   # held by a running GD Quiet (single_instance.py)
 CHECK_TIMEOUT_S = 5.0
 DOWNLOAD_TIMEOUT_S = 30.0
-SHOW_WINDOW_AFTER_S = 0.7   # only show "Checking for updates..." if it takes a while
+SHOW_WINDOW_AFTER_S = 0.7   # only show "Checking for updates" if it takes a while
 MAX_APP_BYTES = 300 * 1024 * 1024
+APP_WINDOW_TITLE = "GD Quiet"   # the app's main window
+APP_OPEN_WAIT_S = 12.0
+FAILED_NOTICE_S = 2.5
 
 _VERSION_RE = re.compile(r"^[vV]?(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?$")
 
@@ -341,8 +347,15 @@ def seed_from_bundle(bundle: Path, live: Path) -> bool:
     return True
 
 
-def install_update(update: dict[str, Any], base: Path, progress: Callable[[int, int], None] | None = None) -> None:
+def install_update(
+    update: dict[str, Any],
+    base: Path,
+    progress: Callable[[int, int], None] | None = None,
+    unpacking: Callable[[], None] | None = None,
+) -> None:
     zip_path = download(update, base / "download" / APP_ASSET, progress)
+    if unpacking:
+        unpacking()
     try:
         staging = extract_zip(zip_path, base / "app.new", update["version"])
         swap_in(staging, base / "app")
@@ -381,11 +394,36 @@ def wait_for_exit(pid: int, timeout_s: float = 60.0) -> None:
         pass
 
 
-def start_app(live: Path, args: list[str]) -> None:
+def start_app(live: Path, args: list[str]) -> Any:
     # A PyInstaller exe started from another one must not inherit its unpack folder.
     env = {k: v for k, v in os.environ.items() if not k.startswith(("_PYI", "_MEI"))}
     env["GDQUIET_LAUNCHER"] = str(Path(sys.executable).resolve()) if getattr(sys, "frozen", False) else ""
-    subprocess.Popen([str(live / APP_EXE), *args], cwd=str(live), env=env, close_fds=True)
+    return subprocess.Popen([str(live / APP_EXE), *args], cwd=str(live), env=env, close_fds=True)
+
+
+def app_window_open() -> bool:
+    """Has GD Quiet's own window been created yet?"""
+    try:
+        import ctypes
+
+        return bool(ctypes.windll.user32.FindWindowW(None, APP_WINDOW_TITLE))
+    except Exception:
+        return True
+
+
+def wait_for_app_window(proc: Any, timeout_s: float = APP_OPEN_WAIT_S) -> None:
+    """Keep the launcher window up until GD Quiet's window exists, so there's
+    no gap with nothing on screen while it starts."""
+    end = time.monotonic() + timeout_s
+    while time.monotonic() < end:
+        if app_window_open():
+            return
+        try:
+            if proc is not None and proc.poll() is not None:
+                return   # it closed (or handed over to a copy already running)
+        except Exception:
+            return
+        time.sleep(0.1)
 
 
 def remember_launcher(base: Path) -> None:
@@ -416,19 +454,45 @@ def parse_args(argv: list[str]) -> tuple[int, str, list[str]]:
 
 
 class Updater:
-    """The work, on a background thread; the window just shows `status` and progress."""
+    """The work, on a background thread; the window just shows its state.
 
-    def __init__(self, base: Path, bundle: Path, target_tag: str = "", check: bool = True) -> None:
+    `fraction` runs 0..1 across downloading and unpacking, and reaches 1 right
+    before GD Quiet is opened (by `launch`, if given).
+    """
+
+    def __init__(
+        self,
+        base: Path,
+        bundle: Path,
+        target_tag: str = "",
+        check: bool = True,
+        launch: Callable[[], Any] | None = None,
+    ) -> None:
         self.base, self.bundle, self.target_tag, self.check = base, bundle, target_tag, check
-        self.status = "Checking for updates..."
+        self.launch = launch
+        self.status = "Checking for updates"
+        self.detail = ""
+        self.fraction = 0.0
         self.done = 0
         self.total = 0
         self.downloading = False
+        self.failed = False
+        self.shown = False          # set by the window once it's on screen
+        self.launched = False
         self.finished = threading.Event()
         self.problem = ""
 
     def _progress(self, done: int, total: int) -> None:
         self.done, self.total = done, total
+        if total > 0:
+            self.fraction = 0.95 * min(1.0, done / total)
+            self.detail = f"{_mb(done)} of {_mb(total)}"
+        else:
+            self.detail = f"{_mb(done)} downloaded"
+
+    def _unpacking(self) -> None:
+        self.fraction = 0.97
+        self.detail = "Installing"
 
     def run(self) -> None:
         try:
@@ -445,33 +509,72 @@ class Updater:
                 except Exception:
                     update = None   # offline, rate-limited or GitHub down: open what's installed
             if update is not None:
+                self.status = f"Updating to {update['version']}"
+                self.detail = ""
                 self.downloading = True
-                self.status = f"Updating GD Quiet to v{update['version']}..."
                 try:
-                    install_update(update, self.base, self._progress)
+                    install_update(update, self.base, self._progress, self._unpacking)
                 except Exception as exc:
                     self.problem = str(exc)
+                    self.failed = True
+            version = read_version(live)
+            if self.launch is not None and version is not None:
+                if self.failed and self.shown:
+                    self.status = f"Couldn't update. Opening {version} instead"
+                    self.detail = ""
+                    time.sleep(FAILED_NOTICE_S)
+                self.fraction = 1.0
+                self.status = "Opening GD Quiet"
+                self.detail = ""
+                proc = self.launch()
+                self.launched = True
+                if self.shown:
+                    wait_for_app_window(proc)
         finally:
             self.finished.set()
 
 
+def _mb(n: int) -> str:
+    return f"{n / (1024 * 1024):.1f} MB"
+
+
+def _asset(name: str) -> Path:
+    return Path(getattr(sys, "_MEIPASS", launcher_dir())) / "assets" / name
+
+
 def _show_window(updater: Updater) -> None:
-    """A small dark window with the status and a progress bar, shown only when
-    the check takes a moment or an update is downloading."""
+    """A small window in GD Quiet's own colors: logo, what's happening, and a
+    progress bar with the size and %. Only shown when the check takes a moment
+    or an update is downloading."""
     import tkinter as tk
+
+    try:   # sharp text and bar on scaled (125%, 150%...) screens
+        import ctypes
+
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except Exception:
+        pass
+
+    bg, ink, muted, faint = "#1a1b1e", "#eceff4", "#a5abb8", "#767c8a"
+    track, accent, warn = "#2a2d33", "#2d7e8f", "#d9a441"
 
     root = tk.Tk()
     root.withdraw()
-    root.title("GD Quiet - Updating")
-    root.configure(bg="#1a1b1e")
+    root.title("GD Quiet Updater")   # not "GD Quiet": that title is how the app's own window is found
+    root.configure(bg=bg)
     root.resizable(False, False)
+    scale = max(1.0, root.winfo_fpixels("1i") / 96.0)
+
+    def px(v: float) -> int:
+        return int(round(v * scale))
+
     try:
-        icon = Path(getattr(sys, "_MEIPASS", launcher_dir())) / "assets" / "gdquiet.ico"
+        icon = _asset("gdquiet.ico")
         if icon.is_file():
             root.iconbitmap(str(icon))
     except Exception:
         pass
-    w, h = 380, 116
+    w, h = px(400), px(128)
     root.geometry(f"{w}x{h}+{(root.winfo_screenwidth() - w) // 2}+{(root.winfo_screenheight() - h) // 2}")
     try:   # dark title bar, like GD Quiet
         import ctypes
@@ -481,14 +584,34 @@ def _show_window(updater: Updater) -> None:
         ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(ctypes.c_int(1)), 4)
     except Exception:
         pass
-    tk.Label(root, text="GD Quiet", bg="#1a1b1e", fg="#eceff4", font=("Segoe UI Semibold", 12)).place(x=20, y=16)
-    status = tk.Label(root, text=updater.status, bg="#1a1b1e", fg="#a5abb8", font=("Segoe UI", 9))
-    status.place(x=20, y=44)
-    bar = tk.Canvas(root, width=w - 40, height=6, bg="#2a2d33", highlightthickness=0)
-    bar.place(x=20, y=74)
-    fill = bar.create_rectangle(0, 0, 0, 6, fill="#3591a4", width=0)
+
+    logo_img = None
+    try:
+        logo_img = tk.PhotoImage(file=str(_asset("launcher_logo.png")))   # 80 px
+        if scale < 1.5:
+            logo_img = logo_img.subsample(2)                                 # 40 px
+    except Exception:
+        logo_img = None
+    text_x = px(20)
+    if logo_img is not None:
+        tk.Label(root, image=logo_img, bg=bg, bd=0).place(x=px(20), y=px(18))
+        text_x = px(20) + logo_img.width() + px(14)
+
+    tk.Label(root, text="GD Quiet", bg=bg, fg=ink, font=("Segoe UI Semibold", 12), bd=0).place(x=text_x, y=px(18))
+    status = tk.Label(root, text=updater.status, bg=bg, fg=muted, font=("Segoe UI", 9), bd=0)
+    status.place(x=text_x, y=px(42))
+
+    bar_w, bar_h = w - px(40), max(2, px(4))
+    bar = tk.Canvas(root, width=bar_w, height=bar_h, bg=track, highlightthickness=0, bd=0)
+    bar.place(x=px(20), y=px(82))
+    fill = bar.create_rectangle(0, 0, 0, bar_h, fill=accent, width=0)
+    detail = tk.Label(root, text="", bg=bg, fg=faint, font=("Segoe UI", 8), bd=0)
+    detail.place(x=px(20), y=px(94))
+    percent = tk.Label(root, text="", bg=bg, fg=muted, font=("Segoe UI", 8), bd=0)
+    percent.place(x=w - px(20), y=px(94), anchor="ne")
+
     started = time.monotonic()
-    sweep = [0]
+    shown_fraction = [0.0]
 
     def tick() -> None:
         if updater.finished.is_set():
@@ -496,16 +619,19 @@ def _show_window(updater: Updater) -> None:
             return
         if root.state() == "withdrawn" and (updater.downloading or time.monotonic() - started >= SHOW_WINDOW_AFTER_S):
             root.deiconify()
-        status.config(text=updater.status)
-        width = w - 40
-        if updater.downloading and updater.total > 0:
-            bar.coords(fill, 0, 0, width * min(1.0, updater.done / updater.total), 6)
-        else:   # unknown length: a sliding bar
-            sweep[0] = (sweep[0] + 8) % (width + 90)
-            bar.coords(fill, sweep[0] - 90, 0, sweep[0], 6)
-        root.after(50, tick)
+            updater.shown = True
+        status.config(text=updater.status, fg=warn if updater.failed else muted)
+        detail.config(text=updater.detail)
+        # Ease toward the real progress so the bar fills smoothly.
+        target = updater.fraction
+        shown_fraction[0] += (target - shown_fraction[0]) * 0.35
+        if target - shown_fraction[0] < 0.002:
+            shown_fraction[0] = target
+        bar.coords(fill, 0, 0, bar_w * shown_fraction[0], bar_h)
+        percent.config(text=f"{int(shown_fraction[0] * 100)}%" if updater.downloading and not updater.failed else "")
+        root.after(30, tick)
 
-    root.after(50, tick)
+    root.after(30, tick)
     root.protocol("WM_DELETE_WINDOW", lambda: None)   # closing it mid-update would leave a half install
     root.mainloop()
 
@@ -531,12 +657,14 @@ def main(argv: list[str] | None = None) -> int:
         start_app(live, passthrough)
         return 0
 
-    # "Install update" in the app always updates (the app already waited until you
-    # left the level). Otherwise only with automatic checks on, and never while
-    # Geometry Dash is running: GD Quiet starts straight away instead.
+    # "Install update" in the app always updates. Otherwise only with automatic
+    # checks on, and never while Geometry Dash is running: GD Quiet starts
+    # straight away instead.
     asked = bool(relaunch_after or target_tag)
     check = asked or (wants_update_checks() and not process_running(game_process_name()))
-    updater = Updater(base, launcher_dir() / "bundled", target_tag, check=check)
+    updater = Updater(
+        base, launcher_dir() / "bundled", target_tag, check=check, launch=lambda: start_app(live, passthrough)
+    )
     worker = threading.Thread(target=updater.run, daemon=True)
     worker.start()
     try:
@@ -545,6 +673,8 @@ def main(argv: list[str] | None = None) -> int:
         pass   # no window (tkinter missing): just wait
     worker.join()
 
+    if updater.launched:
+        return 0
     if read_version(live) is None:
         _tell(
             "GD Quiet couldn't be set up. Check your internet connection and open it again, "

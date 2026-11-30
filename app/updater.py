@@ -15,9 +15,12 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "6.0.3"
+APP_VERSION = "6.1.0"
 PATCH_NOTES = """
-- Clicking Install update now updates straight away, even in the middle of a level. (Opening GD Quiet while Geometry Dash is running still skips the automatic update, so it never holds you up.)
+- New update window: when GD Quiet updates as you open it, a progress bar shows the download size and %, and GD Quiet opens as soon as it reaches 100%
+- The update window has a cleaner look in GD Quiet's own colors, with its logo, and is sharp on scaled screens
+- If an update fails, the window says so and opens the version you already have
+- Fixed: one wrong value in the settings file (for example from editing it by hand) could stop GD Quiet from opening. That setting now goes back to its default and everything else, including your levels, is kept
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

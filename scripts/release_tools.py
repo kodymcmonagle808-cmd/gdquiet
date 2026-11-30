@@ -25,6 +25,7 @@ INSTALLER_INPUTS = (
     "installer/gdquiet.iss",
     "installer/TERMS.txt",
     "app/assets/gdquiet.ico",
+    "app/assets/launcher_logo.png",
     "app/assets/wizard_side.bmp",
     "app/assets/wizard_small.bmp",
 )
