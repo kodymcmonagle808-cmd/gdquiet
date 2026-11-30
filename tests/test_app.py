@@ -3191,6 +3191,15 @@ class RobustnessTests(unittest.TestCase):
             app.current_want_mute = True
             self.assertTrue(app._in_gd_run())
 
+    def test_paused_watching_never_holds_an_update(self) -> None:
+        with web_app() as (app, _api):
+            app.watcher = SimpleNamespace(in_level=True)   # stale: not refreshed while paused
+            app.current_want_mute = False
+            app.cfg["watch_enabled"] = False
+            self.assertFalse(app._in_gd_run())
+            app.cfg["watch_enabled"] = True
+            self.assertTrue(app._in_gd_run())
+
     def test_update_is_dropped_if_gd_quiet_closes_while_waiting(self) -> None:
         import web_ui
 

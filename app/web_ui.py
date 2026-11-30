@@ -3333,7 +3333,16 @@ class GDQuietWebApp:
         self._exit_for_update()
 
     def _in_gd_run(self) -> bool:
-        """True while you're in a level (playing, paused or respawning)."""
+        """True while you're in a level (playing, paused or respawning).
+
+        Not while watching is paused: nothing is muted then, so an update can't
+        bring audio back mid-run, and the game memory reading isn't refreshed
+        (a stale "in a level" would hold the update forever).
+        """
+        with self.cfg_lock:
+            watching = bool(self.cfg.get("watch_enabled", True))
+        if not watching and not self.current_want_mute:
+            return False
         watcher = getattr(self, "watcher", None)
         try:
             in_level = watcher.in_level if watcher is not None else None

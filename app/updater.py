@@ -15,9 +15,9 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "6.0.1"
-PATCH_NOTES = """\n- Updates never happen during a Geometry Dash run. Clicking Install update in a level now waits until you leave it ("Updates after this level..."), so your audio is never unmuted mid-run
-- Opening GD Quiet while Geometry Dash is running starts it straight away instead of downloading an update first. The update is offered in the app and installs whenever you click it, after your level
+APP_VERSION = "6.0.2"
+PATCH_NOTES = """
+- Fixed: with watching paused, an update could wait forever for you to "leave the level" (nothing is muted while paused, so it now installs straight away)
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
