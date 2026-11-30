@@ -15,12 +15,10 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "6.1.0"
+APP_VERSION = "6.2.0"
 PATCH_NOTES = """
-- New update window: when GD Quiet updates as you open it, a progress bar shows the download size and %, and GD Quiet opens as soon as it reaches 100%
-- The update window has a cleaner look in GD Quiet's own colors, with its logo, and is sharp on scaled screens
-- If an update fails, the window says so and opens the version you already have
-- Fixed: one wrong value in the settings file (for example from editing it by hand) could stop GD Quiet from opening. That setting now goes back to its default and everything else, including your levels, is kept
+- New in Settings: "Where GD Quiet reads from". Pick the screen (Windows OCR) or game memory for the %, the level ID and the level name, plus where stars, difficulty, best % and attempts come from, and what happens if game memory can't be read. Game memory still has to be unlocked on the Game memory tab first
+- Opening GD Quiet now always installs a waiting update first, even while Geometry Dash is open (nothing is muted yet, so it can't cut your audio mid-run)
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

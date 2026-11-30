@@ -391,6 +391,30 @@ class GDQuietTests(unittest.TestCase):
         self.assertNotIn("level_name_corrections", loaded)
         self.assertEqual(loaded["mute_at_percent"], 61)
 
+    def test_settings_read_source_picks_are_real_on_off_settings(self) -> None:
+        import re
+
+        html = (APP_DIR / "ui" / "index.html").read_text(encoding="utf-8")
+        panel = html[html.index('id="src-panel"'):html.index("OCR &amp; screen capture")]
+        picks = re.findall(r'data-source-key="([a-z_]+)" data-on="([a-z]+)" data-off="([a-z]+)"', panel)
+        self.assertEqual(
+            [k for k, _on, _off in picks],
+            ["memory_read_percent", "memory_read_level_id", "memory_read_level_name",
+             "memory_read_difficulty", "memory_read_stats", "memory_screen_fallback"],
+        )
+        for key, on, off in picks:
+            self.assertIsInstance(config.DEFAULT_CONFIG[key], bool)
+            self.assertIn(f'<option value="{on}">', panel)
+            self.assertIn(f'<option value="{off}">', panel)
+        with web_app() as (app, api):
+            api.set_setting("memory_read_percent", True)           # locked: refused
+            self.assertFalse(app.cfg["memory_read_percent"])
+            app.cfg["memory_reading_accepted"] = True
+            api.set_setting("memory_read_percent", True)            # "Game memory"
+            self.assertTrue(app.cfg["memory_read_percent"])
+            api.set_setting("memory_read_percent", False)           # "Screen (Windows OCR)"
+            self.assertFalse(app.cfg["memory_read_percent"])
+
     def test_a_wrong_value_in_config_json_falls_back_to_its_default(self) -> None:
         import json
         import tempfile

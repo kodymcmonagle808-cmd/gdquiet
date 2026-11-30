@@ -257,7 +257,9 @@ class RunTests(unittest.TestCase):
                     L.main(["--relaunch-after", "123"])
                     self.assertEqual(seen, [1])                      # "Install update": checks
 
-    def test_no_automatic_update_while_geometry_dash_is_running(self) -> None:
+    def test_opening_gd_quiet_always_checks_for_an_update(self) -> None:
+        # Even with Geometry Dash open: GD Quiet isn't running yet, so nothing is muted.
+        self.assertFalse(hasattr(L, "process_running"))
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             make_app(base / "app", "6.0.0")
@@ -266,29 +268,14 @@ class RunTests(unittest.TestCase):
                 patch.object(L, "data_dir", return_value=base),
                 patch.object(L, "launcher_dir", return_value=base),
                 patch.object(L, "app_is_running", return_value=False),
-                patch.object(L, "wait_for_exit"),
                 patch.object(L, "wants_update_checks", return_value=True),
-                patch.object(L, "process_running", return_value=True) as running,
                 patch.object(L, "fetch_releases", side_effect=lambda: seen.append(1) or []),
                 patch.object(L, "_show_window", lambda u: u.finished.wait(5)),
                 patch.object(L.subprocess, "Popen") as popen,
             ):
                 L.main([])
-                self.assertEqual(seen, [])                  # GD open: straight to GD Quiet
-                popen.assert_called_once()
-                L.main(["--relaunch-after", "123"])         # "Install update" (after the run)
-                self.assertEqual(seen, [1])
-                running.return_value = False
-                L.main([])                                  # GD closed: normal check
-                self.assertEqual(seen, [1, 1])
-
-    def test_game_process_name_follows_settings(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            settings = Path(tmp) / "config.json"
-            with patch.object(L, "settings_path", return_value=settings):
-                self.assertEqual(L.game_process_name(), "geometrydash.exe")
-                settings.write_text('{"target_process": "GeometryDash2.exe"}')
-                self.assertEqual(L.game_process_name(), "geometrydash2.exe")
+            self.assertEqual(seen, [1])
+            popen.assert_called_once()
 
     def test_main_starts_the_app_without_the_launchers_unpack_folder(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

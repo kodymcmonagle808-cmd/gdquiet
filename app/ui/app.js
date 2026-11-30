@@ -1370,6 +1370,16 @@
       const want = String((state.cfg || {})[sel.dataset.selectKey] || "normal");
       if (document.activeElement !== sel && sel.value !== want) sel.value = want;
     });
+    // Settings > Where GD Quiet reads from: the same settings as the Game memory tab.
+    $("src-lock").hidden = Boolean(mem.accepted);
+    document.querySelectorAll("#src-panel select[data-source-key]").forEach((sel) => {
+      sel.disabled = !mem.accepted;
+      // The fallback is its own setting; the others are only in use once memory is unlocked.
+      const gated = sel.dataset.sourceKey !== "memory_screen_fallback";
+      const on = (!gated || Boolean(mem.accepted)) && Boolean(cfg[sel.dataset.sourceKey]);
+      const want = on ? sel.dataset.on : sel.dataset.off;
+      if (document.activeElement !== sel && sel.value !== want) sel.value = want;
+    });
     $("mem-rescan-btn").disabled = !mem.accepted;
     $("mem-report-btn").disabled = !mem.accepted;
     renderMemoryLive(mem);
@@ -1990,6 +2000,13 @@
         flashSaved();
       });
     });
+    document.querySelectorAll("#src-panel select[data-source-key]").forEach((sel) => {
+      sel.addEventListener("change", async () => {
+        await mutate((a) => a.set_setting(sel.dataset.sourceKey, sel.value === sel.dataset.on));
+        flashSaved();
+      });
+    });
+    $("src-open-memory").addEventListener("click", () => showPage("memory"));
     $("release-stuck-btn").addEventListener("click", async () => {
       await mutate((a) => a.release_stuck_apps());
     });

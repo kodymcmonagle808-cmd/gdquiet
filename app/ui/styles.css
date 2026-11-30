@@ -504,6 +504,11 @@ h1 .beta-tag{font-size:10px;letter-spacing:.04em}
 .mem-version .sub-desc{display:block;font-size:11px;color:var(--faint);margin-top:2px}
 .mem-version .select-sm{width:100%;max-width:260px;margin-top:8px}
 .mem-sel{width:170px;flex:none}
+.src-sel{width:190px;flex:none}
+.src-sel select:disabled{opacity:.5;cursor:default}
+.src-lock{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid var(--line)}
+.src-lock .sub-desc{font-size:11px;color:var(--faint)}
+.src-lock .btn{flex:none}
 .mem-how .steps{gap:8px}
 .mem-how-note{margin-top:12px}
 .mem-tools{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 0 12px;font-size:12.5px;color:var(--ink);line-height:1.35}

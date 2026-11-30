@@ -892,6 +892,40 @@
             </div>
 
             <div class="panel-group">
+              <div class="panel-title">Where GD Quiet reads from</div>
+              <div class="panel pad-rows" id="src-panel">
+                <div class="src-lock" id="src-lock" hidden>
+                  <span class="sub-desc">Game memory is locked, so everything is read from the screen. Unlock it on the Game memory tab first (read its warning: records made with it may not be approved).</span>
+                  <button type="button" class="btn ghost sm" id="src-open-memory">Open Game memory</button>
+                </div>
+                <div class="togrow">
+                  <div><span>Percentage</span><span class="sub-desc">Where the % you mute at comes from. Game memory is exact; the screen works with any setup.</span></div>
+                  <div class="select-sm src-sel"><select class="inp" data-source-key="memory_read_percent" data-on="memory" data-off="screen" aria-label="Percentage"><option value="screen">Screen (Windows OCR)</option><option value="memory">Game memory</option></select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg></div>
+                </div>
+                <div class="togrow">
+                  <div><span>Level ID</span><span class="sub-desc">Levels are matched by ID. The screen reads it from the Eclipse level label.</span></div>
+                  <div class="select-sm src-sel"><select class="inp" data-source-key="memory_read_level_id" data-on="memory" data-off="screen" aria-label="Level ID"><option value="screen">Screen (Eclipse label)</option><option value="memory">Game memory</option></select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg></div>
+                </div>
+                <div class="togrow">
+                  <div><span>Level name</span><span class="sub-desc">The screen reads it from the Eclipse level label.</span></div>
+                  <div class="select-sm src-sel"><select class="inp" data-source-key="memory_read_level_name" data-on="memory" data-off="screen" aria-label="Level name"><option value="screen">Screen (Eclipse label)</option><option value="memory">Game memory</option></select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg></div>
+                </div>
+                <div class="togrow">
+                  <div><span>Stars and difficulty</span><span class="sub-desc">Only in game memory: the screen doesn't show them. Needs Level ID or Level name from game memory.</span></div>
+                  <div class="select-sm src-sel"><select class="inp" data-source-key="memory_read_difficulty" data-on="memory" data-off="off" aria-label="Stars and difficulty"><option value="memory">Game memory</option><option value="off">Off</option></select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg></div>
+                </div>
+                <div class="togrow">
+                  <div><span>Best % and attempts</span><span class="sub-desc">Geometry Dash's own numbers, or GD Quiet counting your runs itself.</span></div>
+                  <div class="select-sm src-sel"><select class="inp" data-source-key="memory_read_stats" data-on="memory" data-off="screen" aria-label="Best % and attempts"><option value="memory">From the game</option><option value="screen">Counted by GD Quiet</option></select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg></div>
+                </div>
+                <div class="togrow">
+                  <div><span>If game memory can't be read</span><span class="sub-desc">For example after a Geometry Dash update. Applies to the parts set to Game memory.</span></div>
+                  <div class="select-sm src-sel"><select class="inp" data-source-key="memory_screen_fallback" data-on="screen" data-off="off" aria-label="If game memory can't be read"><option value="screen">Read the screen instead</option><option value="off">Do nothing</option></select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel-group">
               <div class="panel-title">OCR &amp; screen capture</div>
               <div class="panel pad-rows">
                 <div class="togrow"><span>Enable screen percentage watching</span><button type="button" class="toggle" data-bool-key="watch_enabled" aria-label="Enable screen percentage watching"></button></div>

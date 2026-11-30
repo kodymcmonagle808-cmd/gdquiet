@@ -13,9 +13,9 @@ Quiet is opened, the launcher:
 3. Opens the app. With no internet (or GitHub down) it opens the installed one.
 
 With automatic update checks turned off in Settings, step 2 only happens when
-"Install update" is clicked in the app. It's also skipped while Geometry Dash
-is running, so opening GD Quiet mid-session never holds it up with a download;
-the app then offers the update instead.
+"Install update" is clicked in the app. It runs even while Geometry Dash is
+open: GD Quiet isn't running yet, so nothing is muted that an update could
+bring back.
 
 While an update downloads, a small window shows its progress; at 100% GD
 Quiet opens, and the window stays up until GD Quiet's own window appears.
@@ -147,49 +147,6 @@ def wants_betas() -> bool:
 def wants_update_checks() -> bool:
     """Settings > "Check for updates automatically" (on by default)."""
     return _setting("auto_check_updates", True)
-
-
-def game_process_name() -> str:
-    try:
-        name = json.loads(settings_path().read_text(encoding="utf-8")).get("target_process")
-    except Exception:
-        name = None
-    return str(name).strip().lower() if isinstance(name, str) and name.strip() else "geometrydash.exe"
-
-
-def process_running(name: str) -> bool:
-    """Is a process with this exe name running? (No psutil: the launcher stays small.)"""
-    try:
-        import ctypes
-        from ctypes import wintypes
-
-        class PROCESSENTRY32W(ctypes.Structure):
-            _fields_ = [
-                ("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
-                ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
-                ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
-                ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD),
-                ("szExeFile", ctypes.c_wchar * 260),
-            ]
-
-        k32 = ctypes.windll.kernel32
-        k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
-        snap = k32.CreateToolhelp32Snapshot(0x2, 0)   # TH32CS_SNAPPROCESS
-        if not snap or snap == wintypes.HANDLE(-1).value:
-            return False
-        try:
-            entry = PROCESSENTRY32W()
-            entry.dwSize = ctypes.sizeof(entry)
-            ok = k32.Process32FirstW(snap, ctypes.byref(entry))
-            while ok:
-                if entry.szExeFile.lower() == name.lower():
-                    return True
-                ok = k32.Process32NextW(snap, ctypes.byref(entry))
-        finally:
-            k32.CloseHandle(snap)
-    except Exception:
-        pass
-    return False
 
 
 # ---------------------------------------------------------------------------
@@ -657,11 +614,8 @@ def main(argv: list[str] | None = None) -> int:
         start_app(live, passthrough)
         return 0
 
-    # "Install update" in the app always updates. Otherwise only with automatic
-    # checks on, and never while Geometry Dash is running: GD Quiet starts
-    # straight away instead.
-    asked = bool(relaunch_after or target_tag)
-    check = asked or (wants_update_checks() and not process_running(game_process_name()))
+    # "Install update" in the app always updates; otherwise only with automatic checks on.
+    check = bool(relaunch_after or target_tag) or wants_update_checks()
     updater = Updater(
         base, launcher_dir() / "bundled", target_tag, check=check, launch=lambda: start_app(live, passthrough)
     )
