@@ -49,6 +49,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "level_label_enabled": True,
     "level_label_region": None,
     "level_auto_add": True,
+    # Levels tab: list startpos copies under the level they're a copy of (off until turned on).
+    "level_group_startpos": False,
     "level_only_mute": False,
     # Levels tab order: name, recent, best, attempts, difficulty or threshold
     # (favorites are always first).

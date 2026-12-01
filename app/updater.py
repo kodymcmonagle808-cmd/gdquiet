@@ -15,13 +15,9 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "6.4.0"
+APP_VERSION = "6.4.1"
 PATCH_NOTES = """
-- New: OBS auto-clips (Settings, off until you turn it on). GD Quiet tells OBS to save its Replay Buffer when you get a new best or complete a level, so you never miss the clip
-- New: each level can have its own Audio mixer levels. Pick the level at the top of the Audio mixer tab; they're only used while you play it, and they sync with your levels
-- New: steps before your mute %. On the Audio mixer tab, turn apps down bit by bit as you get further (for example 75% at 25%, then 45% at 38%) before the full mute
-- The Apps to mute list now refreshes by itself while you're looking at it
-- Fixed: if the % went unreadable for a moment during a fade, audio could blip back up
+- New: group startpos copies under their level on the Levels tab (a setting there, off until you turn it on). A level named like "Bloodbath Startpos" or "Bloodbath (SP)" goes under Bloodbath: click "2 startpos" to show or hide them
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

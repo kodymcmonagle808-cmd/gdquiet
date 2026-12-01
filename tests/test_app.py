@@ -3576,6 +3576,44 @@ class StagesLevelsClipsTests(unittest.TestCase):
             self.assertFalse(api.set_obs_password("")["obs_clips"]["has_password"])
 
 
+class StartposGroupTests(unittest.TestCase):
+    """Levels tab: startpos copies are listed under the level they're a copy of."""
+
+    def test_startpos_names_are_recognised(self) -> None:
+        for name in ("Bloodbath Startpos", "Bloodbath (start pos)", "Bloodbath SP", "[Start Position] Bloodbath",
+                     "bloodbath startpos copy", "Bloodbath start-pos", "BLOODBATH STARTPOSITIONS"):
+            self.assertEqual(profiles.startpos_base(name), "bloodbath", name)
+        for name in ("Bloodbath", "Spacial Rend", "Space Pirates", "Sp00ky", "Startpos", ""):
+            self.assertIsNone(profiles.startpos_base(name), name)
+
+    def test_copies_go_under_their_saved_level(self) -> None:
+        saved = {
+            "id:1": {"name": "Bloodbath", "attempts": 5},
+            "id:2": {"name": "Bloodbath Startpos"},
+            "id:3": {"name": "Bloodbath (SP)"},
+            "id:4": {"name": "Acu startpos"},        # Acu isn't saved: stays on its own
+            "id:5": {"name": "Sonic Wave"},
+            "id:6": {"name": "Sonic Wav startpos"},   # one letter off: still Sonic Wave's
+            "id:7": {"name": "Bloodbath", "attempts": 99},   # same name, played more
+        }
+        self.assertEqual(profiles.startpos_parents(saved), {"id:2": "id:7", "id:3": "id:7", "id:6": "id:5"})
+
+    def test_levels_state_says_where_each_copy_goes(self) -> None:
+        import web_ui
+
+        cfg = dict(config.DEFAULT_CONFIG, level_label_enabled=True, level_profiles={
+            "id:1": {"name": "Bloodbath", "level_id": "1"},
+            "id:2": {"name": "Bloodbath Startpos", "level_id": "2"},
+        })
+        with patch.object(web_ui.GDQuietWebApp, "_start_tray_icon"), web_app(cfg) as (_app, api):
+            rows = {r["key"]: r for r in api.get_state()["levels"]}
+            # Off until turned on: listed as before.
+            self.assertEqual((rows["id:2"]["parent"], rows["id:2"]["startpos"]), ("", False))
+            rows = {r["key"]: r for r in api.set_setting("level_group_startpos", True)["levels"]}
+        self.assertEqual((rows["id:2"]["parent"], rows["id:2"]["startpos"]), ("id:1", True))
+        self.assertEqual((rows["id:1"]["parent"], rows["id:1"]["startpos"]), ("", False))
+
+
 class BugFixTests(unittest.TestCase):
     def setUp(self) -> None:
         import web_ui

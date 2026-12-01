@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import re
 from typing import Any
 
 from screen_reader import level_ids_look_alike, level_name_similarity, normalize_level_name, split_level_id
@@ -230,3 +231,50 @@ def apply_level_profile(config: dict[str, Any], profile: dict[str, Any]) -> dict
         else:
             updated[key] = deepcopy(value)
     return updated
+
+
+# "Startpos" copies of a level: "Bloodbath Startpos", "Bloodbath (start pos)",
+# "Bloodbath SP", "[Start Position] Bloodbath"...
+_STARTPOS_RE = re.compile(
+    r"[(\[{]?\s*\b(?:start[\s_\-]*pos(?:ition)?s?|sp)\b\s*[)\]}]?", re.IGNORECASE
+)
+_COPY_WORDS_RE = re.compile(r"\b(?:copy|version|ver)\b", re.IGNORECASE)
+STARTPOS_NAME_CUTOFF = 0.88
+
+
+def startpos_base(name: str) -> str | None:
+    """For a startpos copy's name, the normalised name of the level it's a copy of
+    ("Bloodbath Startpos" -> "bloodbath"); None if the name isn't a startpos copy."""
+    text = str(name or "")
+    if not _STARTPOS_RE.search(text):
+        return None
+    base = normalize_level_name(_COPY_WORDS_RE.sub(" ", _STARTPOS_RE.sub(" ", text)))
+    return base or None
+
+
+def startpos_parents(profiles: dict[str, Any]) -> dict[str, str]:
+    """{startpos copy's key: key of the saved level it belongs under}.
+
+    A copy belongs under the saved level whose name is the copy's name without
+    "startpos" (an almost identical name counts too, for OCR misreads). Copies
+    whose level isn't saved aren't listed. With several same-named levels, the
+    most played one wins.
+    """
+    names = {k: str(p.get("name") or k) for k, p in profiles.items() if isinstance(p, dict)}
+    bases = {k: startpos_base(n) for k, n in names.items()}
+    regular = {k: normalize_level_name(n) for k, n in names.items() if bases[k] is None}
+    out: dict[str, str] = {}
+    for child, base in bases.items():
+        if not base:
+            continue
+        found = [k for k, norm in regular.items() if norm == base]
+        if not found and len(base) >= 5:
+            found = [k for k in regular if level_name_similarity(names[k], base) >= STARTPOS_NAME_CUTOFF]
+        if found:
+            def played(key: str) -> tuple[int, str]:
+                try:
+                    return int(profiles[key].get("gd_attempts") or profiles[key].get("attempts") or 0), key
+                except (TypeError, ValueError):
+                    return 0, key
+            out[child] = max(found, key=played)
+    return out

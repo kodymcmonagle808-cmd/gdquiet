@@ -1278,6 +1278,10 @@
     const src = diffIcons[difficulty];
     return src ? `<img class="${cls}" src="${escapeHtml(src)}" alt="${escapeHtml(label || "")}" title="${escapeHtml(label || "")}" />` : "";
   }
+  let openGroups = new Set(); // levels whose startpos copies are shown
+  try {
+    openGroups = new Set(JSON.parse(localStorage.getItem("gdq-open-startpos") || "[]"));
+  } catch (_) {}
   let editingAppsKey = null; // level whose app picker is open
   let appsDraft = new Set(); // apps ticked in the open picker
   let armedDeleteKey = null;
@@ -1459,6 +1463,22 @@
       (l) => chip(l) && (!query || l.name.toLowerCase().includes(query) || String(l.level_id || "").includes(query))
     );
     const levels = sortLevels(filtered, sortSel.value || how);
+    // Startpos copies go under the level they're a copy of (when it's in the list too).
+    const shownKeys = new Set(levels.map((l) => l.key));
+    const kids = {};
+    const top = [];
+    levels.forEach((l) => {
+      if (l.parent && shownKeys.has(l.parent)) (kids[l.parent] = kids[l.parent] || []).push(l);
+      else top.push(l);
+    });
+    const rows = [];
+    top.forEach((l) => {
+      const mine = kids[l.key] || [];
+      // Open when you chose to, while searching, or while you're playing one of them.
+      const open = mine.length > 0 && (openGroups.has(l.key) || Boolean(query) || mine.some((c) => c.active));
+      rows.push({ l, child: false, count: mine.length, open });
+      if (open) mine.forEach((c) => rows.push({ l: c, child: true, count: 0, open: false }));
+    });
     $("lvl-empty").hidden = allLevels.length > 0;
     $("lvl-nomatch").hidden = !(allLevels.length > 0 && levels.length === 0);
     // Only rebuild when something changed, and never while the user is typing in a row.
@@ -1466,14 +1486,18 @@
     const sig =
       JSON.stringify(levels) +
       "|" + armedDeleteKey + "|" + armedResetKey + "|" + query + "|" + levelFilter + "|" + (sortSel.value || how) + "|" + editingAppsKey + "|" + [...appsDraft].sort().join(",") +
-      "|" + targets.map((t) => t.process_name).join(",");
+      "|" + targets.map((t) => t.process_name).join(",") + "|" + [...openGroups].sort().join(",");
     const typing =
       document.activeElement && list.contains(document.activeElement) && document.activeElement.matches("input[data-level-threshold], input[data-level-until]");
     if (sig === levelsSignature || typing) return;
     levelsSignature = sig;
-    list.innerHTML = levels
-      .map((l) => {
+    list.innerHTML = rows
+      .map(({ l, child, count, open }) => {
         const key = escapeHtml(l.key);
+        const group = count
+          ? `<button type="button" class="lvl-group-btn${open ? " open" : ""}" data-level-group aria-expanded="${open}" title="${open ? "Hide" : "Show"} its startpos copies"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>${count} startpos</button>`
+          : "";
+        const spTag = l.startpos ? '<span class="lvl-sp-tag" title="A startpos copy of a level">Startpos</span>' : "";
         const armed = armedDeleteKey === l.key;
         const apps = !l.has_apps ? "Current apps" : l.app_count === 1 ? "1 app" : `${l.app_count} apps`;
         const idTxt = l.level_id ? `ID ${escapeHtml(l.level_id)} · ` : "No ID · ";
@@ -1498,9 +1522,9 @@
             : "";
         const face = l.difficulty ? faceImg(l.difficulty, "lvl-face", l.difficulty_name) : "";
         const fav = `<button type="button" class="lvl-fav${l.favorite ? " on" : ""}" data-level-fav aria-pressed="${l.favorite ? "true" : "false"}" title="${l.favorite ? "Remove from favorites" : "Favorite: keep at the top"}" aria-label="${l.favorite ? "Remove" : "Add"} ${escapeHtml(l.name)} ${l.favorite ? "from" : "to"} favorites"><svg viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" fill="none"><path d="M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z"/></svg></button>`;
-        return `<div class="lvl-row${l.enabled ? "" : " off"}${l.active ? " active" : ""}${l.favorite ? " fav" : ""}" data-key="${key}">
+        return `<div class="lvl-row${l.enabled ? "" : " off"}${l.active ? " active" : ""}${l.favorite ? " fav" : ""}${child ? " child" : ""}${open ? " group-open" : ""}" data-key="${key}">
           ${fav}${face}<div class="lvl-main">
-            <b title="${escapeHtml(l.name)}">${escapeHtml(l.name)}</b>
+            <b title="${escapeHtml(l.name)}">${spTag}<span class="lvl-name">${escapeHtml(l.name)}</span>${group}</b>
             <span>${l.active ? '<em>Playing now</em> · ' : ""}${diffTxt}${idTxt}<button type="button" class="lvl-apps-btn" data-level-apps title="Choose which apps this level mutes">${apps}</button></span>
             ${statsTxt}
           </div>
@@ -2302,6 +2326,15 @@
       const row = e.target.closest(".lvl-row");
       if (!row) return;
       const key = row.dataset.key;
+      if (e.target.closest("[data-level-group]")) {
+        if (openGroups.has(key)) openGroups.delete(key);
+        else openGroups.add(key);
+        try {
+          localStorage.setItem("gdq-open-startpos", JSON.stringify([...openGroups]));
+        } catch (_) {}
+        if (latestState) renderLevels(latestState.levels || []);
+        return;
+      }
       if (e.target.closest("[data-level-apps]")) {
         if (editingAppsKey === key) {
           editingAppsKey = null;

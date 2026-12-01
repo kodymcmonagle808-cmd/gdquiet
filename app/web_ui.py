@@ -45,6 +45,8 @@ from profiles import (
     profile_key,
     profile_mute_until,
     profile_threshold,
+    startpos_base,
+    startpos_parents,
 )
 from screen_reader import (
     ScreenPercentWatcher,
@@ -1911,6 +1913,9 @@ class GDQuietWebApp:
 
     def _levels_state(self, cfg_copy: dict[str, Any]) -> list[dict[str, Any]]:
         profiles = cfg_copy.get("level_profiles") or {}
+        # Startpos copies are listed under the level they're a copy of.
+        grouping = bool(cfg_copy.get("level_group_startpos", False))
+        parents = startpos_parents(profiles) if grouping else {}
         rows = []
         for key, profile in profiles.items():
             if not isinstance(profile, dict):
@@ -1932,6 +1937,8 @@ class GDQuietWebApp:
                     "difficulty": str(profile.get("difficulty") or ""),
                     "difficulty_name": DIFFICULTY_NAMES.get(str(profile.get("difficulty") or ""), ""),
                     "favorite": bool(profile.get("favorite", False)),
+                    "parent": parents.get(key, ""),
+                    "startpos": grouping and startpos_base(str(profile.get("name") or "")) is not None,
                     "mix": dict(profile.get("app_mute_volumes") or {})
                     if isinstance(profile.get("app_mute_volumes"), dict) else {},
                     "last_played": int(profile.get("last_played") or 0)
