@@ -15,14 +15,9 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "6.4.3"
+APP_VERSION = "6.4.4"
 PATCH_NOTES = """
-- Fixed: after the "Unmute again at" %, a death past your mute %, or 100%, apps came back only to your last step's volume instead of full volume
-- Fixed: dying during a step (before your mute %) now brings audio back right away, like dying past it (with "Restore audio as soon as you die" on)
-- Fixed: a sound that started during a step (a new video or tab) played at full volume until the next step
-- Fixed: a second OBS clip asked for while one was still saving was dropped; now it waits its turn
-- The OBS overlay preview only runs while the OBS tab is open
-- Copy diagnostics now includes the newer settings (steps, paused apps, auto-clips), never your OBS password
+- Fixed: at the very end of an update, the progress bar could jump back for a moment before reaching 100%. GD Quiet updates its launcher with the fix by itself
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

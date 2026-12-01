@@ -164,6 +164,35 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(updater.display_fraction(), 1.0)
         self.assertEqual(len(saved), 1)   # how long it took is remembered for next time
 
+    def test_bar_never_dips_back_at_the_end(self) -> None:
+        # The window reads display_fraction() from another thread at any moment,
+        # so every step at the end must keep the bar where it is or move it up.
+        make_app(self.base / "app", "6.0.0")
+        updater = L.Updater(self.base, self.base / "bundled", check=False, launch=lambda: None)
+        updater.shown = True
+        reads: list[float] = []
+        original = L.Updater.__setattr__
+
+        def spy(obj, name, value):
+            original(obj, name, value)
+            if obj is updater and name in ("fraction", "opening_since") and updater.launched:
+                reads.append(updater.display_fraction())
+
+        def opened_after_a_while(_proc, timeout_s=0):
+            assert updater.opening_since is not None
+            updater.opening_since -= 10.0      # GD Quiet took 10 s: the bar is near 99%
+            return True
+
+        with (
+            patch.object(L, "wait_for_app_window", opened_after_a_while),
+            patch.object(L.time, "sleep"),
+            patch.object(L, "save_open_time"),
+            patch.object(L.Updater, "__setattr__", spy),
+        ):
+            updater.run()
+        self.assertEqual(reads[-1], 1.0)
+        self.assertEqual(reads, sorted(reads), reads)   # never backwards (it used to dip to 88%)
+
     def test_open_time_is_remembered_and_averaged(self) -> None:
         self.assertEqual(L.read_open_time(self.base), L.DEFAULT_OPEN_S)
         L.save_open_time(self.base, 6.0)

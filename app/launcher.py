@@ -54,7 +54,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 # Raise this whenever this file changes: GD Quiet replaces an older launcher with the new one.
-LAUNCHER_VERSION = 2
+LAUNCHER_VERSION = 3
 
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=30"
@@ -540,8 +540,10 @@ class Updater:
                     opened = wait_for_app_window(proc)
                     if opened:
                         save_open_time(self.base, time.monotonic() - started)
-                    self.opening_since = None
+                    # 100% first, then stop the opening timer: the other order let the
+                    # window see the old 88% for a moment and dip back before filling.
                     self.fraction = 1.0
+                    self.opening_since = None
                     time.sleep(DONE_HOLD_S)   # let the full bar show before the window closes
         finally:
             self.finished.set()
