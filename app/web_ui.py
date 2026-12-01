@@ -27,7 +27,7 @@ from perf_monitor import PerformanceMonitor
 from run_tracker import DeathStats, RunTracker
 import autostart
 from level_sync import LevelSync
-from config import DEFAULT_CONFIG, app_data_dir, config_path, load_config, save_config
+from config import DEFAULT_CONFIG, app_data_dir, clean_app_volumes, config_path, load_config, save_config
 from discord_hotkey import DiscordDeafenController, GlobalHotkeyWatcher, send_hotkey
 from memory_reader import DIFFICULTIES, DIFFICULTY_NAMES, GD_VERSIONS, is_demon_difficulty
 from obs_overlay import OverlayServer
@@ -74,6 +74,8 @@ from updater import (
 from window_audio import (
     AudioController,
     MuteTarget,
+    _friendly_name,
+    app_peak_levels,
     list_mute_targets,
     list_open_window_processes,
     get_output_label,
@@ -282,6 +284,62 @@ def hotkey_problem(spec: Any, purpose: str) -> str:
 MEMORY_READ_KEYS = ("memory_read_percent", "memory_read_level_id", "memory_read_level_name")
 
 
+def _finite_pct(value: Any) -> float | None:
+    """`value` as a % from 0 to 100 (rounded to 3 places), or None if it isn't a real number.
+
+    float("nan") and float("inf") parse fine, and clamping NaN gives 100, so
+    they're refused here instead of quietly becoming a 100% threshold.
+    """
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if number != number or number in (float("inf"), float("-inf")):
+        return None
+    return round(max(0.0, min(100.0, number)), 3)
+
+
+def default_mute_level(cfg: dict[str, Any]) -> float | None:
+    """What apps without their own Audio mixer level do while muting:
+    None = mute, a number = turn down to that % (the Audio action setting)."""
+    if cfg.get("audio_mode") != "duck":
+        return None
+    return _finite_pct(cfg.get("ducking_volume", 20.0)) or 0.0
+
+
+def app_mute_level(cfg: dict[str, Any], app: str) -> float | None:
+    """One app's level while muting: its own mixer level if it has one (0 mutes), else the default."""
+    custom = (cfg.get("app_mute_volumes") or {}).get(str(app).lower())
+    pct = _finite_pct(custom) if custom is not None else None
+    if pct is None:
+        return default_mute_level(cfg)
+    return None if pct <= 0 else pct
+
+
+def mute_levels(cfg: dict[str, Any]) -> dict[str, float | None]:
+    """{app: level} for every selected app while muting. Apps at 100% are left out (untouched)."""
+    levels: dict[str, float | None] = {}
+    for app in cfg.get("selected_apps") or []:
+        name = str(app).lower()
+        level = app_mute_level(cfg, name)
+        if level is None or level < 100.0:
+            levels[name] = level
+    return levels
+
+
+def fade_levels(cfg: dict[str, Any], fade_volume: float) -> dict[str, float | None]:
+    """{app: volume} partway through a fade. `fade_volume` runs from 100 (start)
+    to 0 (the threshold); each app heads toward its own level."""
+    share = max(0.0, min(100.0, float(fade_volume))) / 100.0
+    levels: dict[str, float | None] = {}
+    for app, level in mute_levels(cfg).items():
+        end = 0.0 if level is None else level
+        levels[app] = round(end + share * (100.0 - end), 3)
+    return levels
+
+
 def _memory_level_on(cfg: dict[str, Any]) -> bool:
     """Level ID/name come from game memory (overruling the Eclipse label)."""
     return bool(
@@ -355,6 +413,9 @@ class GDQuietWebApp:
         self._pending_fade_volume: float | None = None
         self._force_reapply = False
         self._apply_stop = False
+        # True while the Audio mixer's "Preview" is playing the mute levels.
+        self._previewing = False
+        self._preview_id = 0
         self._apply_thread = threading.Thread(target=self._apply_worker, daemon=True)
         self._apply_thread.start()
 
@@ -875,6 +936,7 @@ class GDQuietWebApp:
             "footer_message": self._footer_message,
             "recording_test": self._recording_test,
             "recording": self._recording_state(),
+            "mixer": self._mixer_state(cfg_copy),
             "obs": {
                 "running": self.obs_overlay_server.running,
                 "url": self.obs_overlay_server.url,
@@ -902,8 +964,11 @@ class GDQuietWebApp:
 
     # ---- Settings & Controls ----
 
-    def set_threshold(self, pct: float) -> dict[str, Any]:
-        clamped = round(max(0.0, min(100.0, float(pct))), 3)
+    def set_threshold(self, pct: Any) -> dict[str, Any]:
+        clamped = _finite_pct(pct)
+        if clamped is None:
+            self._footer_message = "That needs to be a number."
+            return self.get_state()
         with self.cfg_lock:
             self.cfg["mute_at_percent"] = clamped
             self._sync_active_level_threshold(clamped)
@@ -925,6 +990,12 @@ class GDQuietWebApp:
                 return self.get_state()
         if key == "memory_gd_version" and value not in GD_VERSIONS:
             return self.get_state()
+        if key == "audio_mode" and value not in ("mute", "duck"):
+            return self.get_state()
+        if key == "fade_in_mode" and value not in ("off", "slow", "fast"):
+            return self.get_state()
+        if key == "app_mute_volumes":
+            value = clean_app_volumes(value)
         if key in ("memory_read_speed", "memory_level_speed") and value not in ("fast", "normal", "saver"):
             return self.get_state()
         if key == "levels_sort" and value not in ("name", "recent", "best", "attempts", "difficulty", "threshold"):
@@ -984,11 +1055,8 @@ class GDQuietWebApp:
             with self._apply_cond:
                 self._force_reapply = True
                 self._apply_cond.notify_all()
-        elif key == "ducking_volume":
-            if self.audio_ctrl.is_ducking:
-                with self._apply_cond:
-                    self._force_reapply = True
-                    self._apply_cond.notify_all()
+        elif key in ("ducking_volume", "app_mute_volumes"):
+            self._reapply_if_active()
         elif key == "discord_cooldown_ms":
             self.discord_ctrl.set_cooldown_ms(float(value))
         elif key == "test_duration_s":
@@ -1035,6 +1103,15 @@ class GDQuietWebApp:
                 self._level_test = None
 
         return self.get_state()
+
+    def _reapply_if_active(self) -> None:
+        """Use changed levels right away if GD Quiet is muting, fading or previewing now."""
+        if self._previewing:
+            self._apply_preview_levels()
+        elif self.current_want_mute or self._current_fade_volume is not None:
+            with self._apply_cond:
+                self._force_reapply = True
+                self._apply_cond.notify_all()
 
     def toggle_watching(self) -> dict[str, Any]:
         with self.cfg_lock:
@@ -1172,6 +1249,152 @@ class GDQuietWebApp:
         if self.audio_ctrl.has_active_effect:
             self.audio_ctrl.restore()
         return self.get_state()
+
+    # ---- Audio mixer ----
+
+    PREVIEW_S = 4.0
+
+    def _mixer_state(self, cfg: dict[str, Any]) -> dict[str, Any]:
+        """The Audio mixer tab: the default level and one channel per selected app."""
+        default = default_mute_level(cfg)
+        custom = cfg.get("app_mute_volumes") or {}
+        targets = {t.process_name.lower(): t for t in self._all_targets}
+        channels = []
+        for app in sorted({str(a).lower() for a in cfg.get("selected_apps") or []}):
+            target = targets.get(app)
+            level = app_mute_level(cfg, app)
+            channels.append({
+                "process_name": app,
+                "display_name": target.display_name if target else _friendly_name(app),
+                "icon_data_url": self._icon_cache.get(app),
+                "level": 0 if level is None else int(round(level)),
+                "custom": app in custom,
+                "open": target is not None,
+                "has_audio": bool(target and target.has_audio),
+            })
+        return {
+            "default": 0 if default is None else int(round(default)),
+            "default_mode": "mute" if default is None else "duck",
+            "channels": channels,
+            "keep_recordings": bool(self.audio_ctrl.route_mode),
+            "engaged": bool(self.current_want_mute),
+            "fading": self._current_fade_volume is not None,
+            "previewing": bool(self._previewing),
+        }
+
+    def set_app_mute_volume(self, app: str, value: Any) -> dict[str, Any]:
+        """One app's level while muting (0 mutes it, 100 leaves it alone). An empty
+        value (or None) takes its own level away, so it follows the default again."""
+        name = str(app or "").strip().lower()
+        if not name:
+            return self.get_state()
+        with self.cfg_lock:
+            levels = dict(self.cfg.get("app_mute_volumes") or {})
+            if value is None or str(value).strip() == "":
+                levels.pop(name, None)
+            else:
+                pct = _finite_pct(value)
+                if pct is None:
+                    self._footer_message = "That needs to be a number."
+                    return self.get_state()
+                levels[name] = int(round(pct))
+            self.cfg["app_mute_volumes"] = levels
+        self._save_cfg()
+        log().info("Mixer: %s set to %s", name, levels.get(name, "default"))
+        self._reapply_if_active()
+        return self.get_state()
+
+    def set_default_mute_volume(self, value: Any) -> dict[str, Any]:
+        """The default level for apps without their own: 0 means Mute (the Audio
+        action), above 0 means Duck to that %. Same as Settings > Audio action."""
+        pct = _finite_pct(value)
+        if pct is None:
+            self._footer_message = "That needs to be a number."
+            return self.get_state()
+        level = int(round(pct))
+        with self.cfg_lock:
+            if level <= 0:
+                self.cfg["audio_mode"] = "mute"
+            else:
+                self.cfg["audio_mode"] = "duck"
+                self.cfg["ducking_volume"] = float(level)
+        self._save_cfg()
+        log().info("Mixer: default set to %s", "mute" if level <= 0 else f"{level}%")
+        self._reapply_if_active()
+        return self.get_state()
+
+    def reset_app_mute_volumes(self) -> dict[str, Any]:
+        """Every app follows the default level again."""
+        with self.cfg_lock:
+            self.cfg["app_mute_volumes"] = {}
+        self._save_cfg()
+        log().info("Mixer: every app back to the default level")
+        self._footer_message = "Every app follows the default level again."
+        self._reapply_if_active()
+        return self.get_state()
+
+    def _apply_preview_levels(self) -> None:
+        with self.cfg_lock:
+            levels = mute_levels(self.cfg)
+        with self.apply_lock:
+            if self._previewing and not self.current_want_mute and self._current_fade_volume is None:
+                if levels:
+                    self.audio_ctrl.apply_levels(levels)
+                else:
+                    self.audio_ctrl.restore()
+
+    def preview_mixer(self) -> dict[str, Any]:
+        """Play the mute levels for a few seconds, so you can hear them before a run.
+        Discord isn't deafened. A real mute (you passed your %) takes over at once."""
+        if self.current_want_mute or self._current_fade_volume is not None:
+            self._footer_message = "GD Quiet is muting right now: that's what it sounds like."
+            return self.get_state()
+        with self.cfg_lock:
+            if not self.cfg.get("selected_apps"):
+                self._footer_message = "Pick some apps on the Apps to mute tab first."
+                return self.get_state()
+        self._preview_id += 1
+        preview_id = self._preview_id
+        self._previewing = True
+        self._apply_preview_levels()
+
+        def finish() -> None:
+            end = time.monotonic() + self.PREVIEW_S
+            while time.monotonic() < end:
+                if not self._previewing or self._preview_id != preview_id or self._closing:
+                    return   # stopped, restarted, or a real mute took over
+                time.sleep(0.05)
+            with self.apply_lock:
+                if not self._previewing or self._preview_id != preview_id:
+                    return
+                self._previewing = False
+                if not self.current_want_mute and self._current_fade_volume is None:
+                    self.audio_ctrl.restore()
+
+        threading.Thread(target=finish, daemon=True).start()
+        return self.get_state()
+
+    def stop_mixer_preview(self) -> dict[str, Any]:
+        with self.apply_lock:
+            if self._previewing:
+                self._previewing = False
+                if not self.current_want_mute and self._current_fade_volume is None:
+                    self.audio_ctrl.restore()
+        return self.get_state()
+
+    def get_mixer_meters(self) -> dict[str, Any]:
+        """How loud each selected app is playing right now (0-1), for the mixer's meters."""
+        with self.cfg_lock:
+            apps = [str(a).lower() for a in self.cfg.get("selected_apps") or []]
+        try:
+            peaks = app_peak_levels(apps)
+        except Exception:
+            peaks = {}
+        return {
+            "peaks": peaks,
+            "engaged": bool(self.current_want_mute),
+            "previewing": bool(self._previewing),
+        }
 
     # ---- Capture & Region ----
 
@@ -1414,12 +1637,9 @@ class GDQuietWebApp:
         if value is None or str(value).strip() == "":
             pct: float | None = None
         else:
-            try:
-                pct = round(max(0.0, min(100.0, float(value))), 3)
-            except (TypeError, ValueError):
+            pct = _finite_pct(value)
+            if pct is None:
                 self._footer_message = "That needs to be a number."
-                return self.get_state()
-            if pct != pct:
                 return self.get_state()
         with self.cfg_lock:
             table = dict(self.cfg.get("level_difficulty_start_pct") or {})
@@ -1694,10 +1914,9 @@ class GDQuietWebApp:
             if isinstance(existing, dict):
                 profile = {**existing, "name": level_name, "level_id": lid}
             if threshold not in (None, ""):
-                try:
-                    profile["mute_at_percent"] = round(max(0.0, min(100.0, float(threshold))), 3)
-                except (TypeError, ValueError):
-                    pass
+                pct = _finite_pct(threshold)
+                if pct is not None:
+                    profile["mute_at_percent"] = pct
             profiles[key] = profile
             self.cfg["level_profiles"] = profiles
         self._save_cfg()
@@ -1726,9 +1945,9 @@ class GDQuietWebApp:
         if threshold is None or str(threshold).strip() == "":
             pct: float | None = None
         else:
-            try:
-                pct = round(max(0.0, min(100.0, float(threshold))), 3)
-            except (TypeError, ValueError):
+            pct = _finite_pct(threshold)
+            if pct is None:
+                self._footer_message = "That needs to be a number."
                 return self.get_state()
         log().info("Level %s %% set to %s", key, pct)
         with self.cfg_lock:
@@ -1752,11 +1971,11 @@ class GDQuietWebApp:
         if value is None or str(value).strip() == "":
             pct: float | None = None
         else:
-            try:
-                pct = round(max(0.0, min(100.0, float(value))), 3)
-            except (TypeError, ValueError):
+            pct = _finite_pct(value)
+            if pct is None:
+                self._footer_message = "That needs to be a number."
                 return self.get_state()
-            if pct != pct or pct <= 0 or pct >= 100:
+            if pct <= 0 or pct >= 100:
                 pct = None
         with self.cfg_lock:
             profiles = dict(self.cfg.get("level_profiles") or {})
@@ -1959,10 +2178,10 @@ class GDQuietWebApp:
                 self.test_session.stop()
                 stopped_early = True
             else:
-                if not self.cfg.get("watch_enabled", True):
-                    with self.cfg_lock:
+                with self.cfg_lock:
+                    if not self.cfg.get("watch_enabled", True):
                         self.cfg["watch_enabled"] = True
-                    need_enable_watch = True
+                        need_enable_watch = True
                 self.test_session.start()
 
         if stopped_early:
@@ -2262,7 +2481,6 @@ class GDQuietWebApp:
             fade_mode = str(self.cfg.get("fade_in_mode", "off"))
             threshold = float(self.cfg.get("mute_at_percent", 50.0))
             audio_mode = str(self.cfg.get("audio_mode", "mute"))
-            ducking_volume = float(self.cfg.get("ducking_volume", 20.0))
 
         self._follow_runs(reading)
         level_ok = self._level_allows_mute() and self._run_allows_mute()
@@ -2273,12 +2491,10 @@ class GDQuietWebApp:
         )
         fade_volume = None
         if self._tray_audio_override is None and not testing and watch_enabled and level_ok and not effective_mute:
-            fade_volume = fade_volume_for_percent(
-                reading.percent,
-                threshold,
-                fade_mode,
-                ducking_volume if audio_mode == "duck" else 0.0,
-            )
+            # How far into the fade we are (100 at its start, 0 at the threshold).
+            # The apply worker turns that into each app's own volume, so every
+            # app fades toward its Audio mixer level.
+            fade_volume = fade_volume_for_percent(reading.percent, threshold, fade_mode, 0.0)
 
         now_m = time.monotonic()
         if reading.percent is not None:
@@ -2547,7 +2763,8 @@ class GDQuietWebApp:
                 # when we moved them back: try again now they may have started.
                 try:
                     route = self.audio_ctrl.route
-                    if not self.current_want_mute and self._current_fade_volume is None and route.has_pending_unroute:
+                    quiet = not self.current_want_mute and self._current_fade_volume is None and not self._previewing
+                    if quiet and route.has_pending_unroute:
                         with self.apply_lock:
                             route.retry_pending_unroute()
                 except Exception:
@@ -2559,7 +2776,6 @@ class GDQuietWebApp:
             with self._apply_cond:
                 want_mute = self._pending_mute
                 fade_volume = self._pending_fade_volume
-                force_reapply = self._force_reapply
                 self._pending_mute = None
                 self._force_reapply = False
 
@@ -2568,24 +2784,25 @@ class GDQuietWebApp:
                 fade_volume = self._current_fade_volume
 
             with self.cfg_lock:
-                apps = list(self.cfg.get("selected_apps") or [])
                 hk = self.cfg.get("deafen_hotkey")
                 auto_deaf = bool(self.cfg.get("auto_deafen", False))
-                audio_mode = str(self.cfg.get("audio_mode", "mute"))
-                duck_vol = float(self.cfg.get("ducking_volume", 20.0))
+                if want_mute:
+                    levels = mute_levels(self.cfg)
+                elif fade_volume is not None:
+                    levels = fade_levels(self.cfg, fade_volume)
+                else:
+                    levels = {}
 
             with self.apply_lock:
-                if want_mute:
-                    if audio_mode == "duck":
-                        self.audio_ctrl.set_duck_volume(apps, duck_vol, force=force_reapply)
-                    else:
-                        self.audio_ctrl.apply(apps, True, force=force_reapply)
-                elif fade_volume is not None:
-                    self.audio_ctrl.set_duck_volume(apps, fade_volume, force=force_reapply)
+                self._previewing = False   # a real mute or restore ends a mixer preview
+                if levels:
+                    self.audio_ctrl.apply_levels(levels)
                 else:
                     self.audio_ctrl.restore()
-                if not force_reapply:
-                    self.discord_ctrl.set_deafened(want_mute, hk, auto_deaf)
+                # Always: it only presses the hotkey when Discord's state has to change.
+                # Skipping it on a re-apply lost a deafen or undeafen whenever one was
+                # waiting at the same moment (Discord then stayed deafened after a death).
+                self.discord_ctrl.set_deafened(want_mute, hk, auto_deaf)
             if want_mute and getattr(self.audio_ctrl, "route_mode", False):
                 self._remember_routed_apps(self.audio_ctrl.route.routed_apps)
 
@@ -2722,7 +2939,7 @@ class GDQuietWebApp:
         has moved before; the button (`everything`) checks every running app.
         """
         targets = self._recording_targets()
-        if not targets or self.current_want_mute or self._current_fade_volume is not None:
+        if not targets or self.current_want_mute or self._current_fade_volume is not None or self._previewing:
             return []
         with self.cfg_lock:
             apps = {str(a).lower() for a in (self.cfg.get("selected_apps") or [])}
@@ -3024,12 +3241,20 @@ class GDQuietWebApp:
             overlay_info = bool(self.cfg.get("overlay_level_info", True))
         with self.reading_lock:
             reading = self._latest_reading
+        with self.test_lock:
+            testing = bool(self.test_session.active)
+        apps_muted = bool(self.audio_ctrl.is_muted)
+        ducking = bool(self.audio_ctrl.is_ducking)
+        deafened = bool(self.discord_ctrl.deafened_by_us)
         return {
             "watching": watching,
+            "testing": testing,
             "percent": reading.percent if reading is not None else None,
             "threshold": threshold,
-            "muted": bool(self.current_want_mute or self.audio_ctrl.is_muted or self.discord_ctrl.deafened_by_us),
-            "ducking": bool(self.audio_ctrl.is_ducking),
+            "muted": bool(self.current_want_mute or apps_muted or deafened),
+            "ducking": ducking,
+            # Only turned down (the Audio mixer or Duck): say so instead of "Muted".
+            "state_word": "Ducked" if ducking and not apps_muted and not deafened else "Muted",
             "level": split_level_id(self._active_level_name)[0] if self._active_level_name else "",
             "best": self._overlay_best(),
             "attempts": self._overlay_attempts() if overlay_info else None,
@@ -3490,7 +3715,7 @@ class WebApi:
     def window_close(self) -> None:
         self._app.window_close()
 
-    def set_threshold(self, pct: float) -> dict[str, Any]:
+    def set_threshold(self, pct: Any) -> dict[str, Any]:
         return self._app.set_threshold(pct)
 
     def set_setting(self, key: str, value: Any) -> dict[str, Any]:
@@ -3561,6 +3786,24 @@ class WebApi:
 
     def clear_selected_apps(self) -> dict[str, Any]:
         return self._app.clear_selected_apps()
+
+    def set_app_mute_volume(self, app: str, value: Any) -> dict[str, Any]:
+        return self._app.set_app_mute_volume(app, value)
+
+    def set_default_mute_volume(self, value: Any) -> dict[str, Any]:
+        return self._app.set_default_mute_volume(value)
+
+    def reset_app_mute_volumes(self) -> dict[str, Any]:
+        return self._app.reset_app_mute_volumes()
+
+    def preview_mixer(self) -> dict[str, Any]:
+        return self._app.preview_mixer()
+
+    def stop_mixer_preview(self) -> dict[str, Any]:
+        return self._app.stop_mixer_preview()
+
+    def get_mixer_meters(self) -> dict[str, Any]:
+        return self._app.get_mixer_meters()
 
     def toggle_screen_test(self) -> dict[str, Any]:
         return self._app.toggle_screen_test()

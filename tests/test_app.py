@@ -3344,6 +3344,195 @@ class MuteZoneTests(unittest.TestCase):
             self.assertEqual(app.cfg["levels_filter"], "demons")
 
 
+class AudioMixerTests(unittest.TestCase):
+    """The Audio mixer tab: each app's own volume while GD Quiet is muting."""
+
+    def setUp(self) -> None:
+        import web_ui
+
+        tray = patch.object(web_ui.GDQuietWebApp, "_start_tray_icon")
+        tray.start()
+        self.addCleanup(tray.stop)
+
+    def test_levels_follow_the_default_unless_an_app_has_its_own(self) -> None:
+        import web_ui
+
+        cfg = dict(config.DEFAULT_CONFIG, selected_apps=["spotify.exe", "chrome.exe", "discord.exe"],
+                   app_mute_volumes={"chrome.exe": 35, "discord.exe": 100})
+        # Mute is the default action: spotify is muted, chrome turned down, discord left alone.
+        self.assertEqual(web_ui.mute_levels(cfg), {"spotify.exe": None, "chrome.exe": 35.0})
+        cfg["audio_mode"], cfg["ducking_volume"] = "duck", 20.0
+        self.assertEqual(web_ui.mute_levels(cfg), {"spotify.exe": 20.0, "chrome.exe": 35.0})
+        # 0 always mutes, even when the default is Duck.
+        cfg["app_mute_volumes"] = {"chrome.exe": 0}
+        self.assertEqual(web_ui.mute_levels(cfg)["chrome.exe"], None)
+
+    def test_fade_heads_toward_each_apps_own_level(self) -> None:
+        import web_ui
+
+        cfg = dict(config.DEFAULT_CONFIG, selected_apps=["spotify.exe", "chrome.exe"],
+                   app_mute_volumes={"chrome.exe": 40})
+        self.assertEqual(web_ui.fade_levels(cfg, 100.0), {"spotify.exe": 100.0, "chrome.exe": 100.0})
+        self.assertEqual(web_ui.fade_levels(cfg, 50.0), {"spotify.exe": 50.0, "chrome.exe": 70.0})
+        self.assertEqual(web_ui.fade_levels(cfg, 0.0), {"spotify.exe": 0.0, "chrome.exe": 40.0})
+
+    def test_controller_mutes_some_apps_and_turns_others_down(self) -> None:
+        spotify = FakeSession("spotify.exe", 1, volume=0.9)
+        chrome = FakeSession("chrome.exe", 2, volume=0.8)
+        obs = FakeSession("obs64.exe", 3, volume=0.5)
+        ctrl = window_audio.AudioMuteController()
+        with patch.object(window_audio.AudioUtilities, "GetAllSessions", return_value=[spotify, chrome, obs]):
+            ctrl.apply_levels({"spotify.exe": None, "chrome.exe": 30.0})
+            self.assertEqual(spotify.SimpleAudioVolume.muted, 1)
+            self.assertAlmostEqual(chrome.SimpleAudioVolume.volume, 0.3)
+            self.assertEqual(obs.SimpleAudioVolume.volume, 0.5)
+            # Levels swap mid-mute: each app comes back from the old one first.
+            ctrl.apply_levels({"spotify.exe": 50.0, "chrome.exe": None})
+            self.assertEqual(spotify.SimpleAudioVolume.muted, 0)
+            self.assertAlmostEqual(spotify.SimpleAudioVolume.volume, 0.5)
+            self.assertEqual(chrome.SimpleAudioVolume.muted, 1)
+            self.assertAlmostEqual(chrome.SimpleAudioVolume.volume, 0.8)
+            ctrl.restore()
+        self.assertEqual((spotify.SimpleAudioVolume.muted, spotify.SimpleAudioVolume.volume), (0, 0.9))
+        self.assertEqual((chrome.SimpleAudioVolume.muted, chrome.SimpleAudioVolume.volume), (0, 0.8))
+        self.assertFalse(ctrl.has_active_effect)
+
+    def test_recording_mode_only_moves_muted_apps(self) -> None:
+        audio = window_audio.AudioController()
+        audio.route_mode = True
+        with (
+            patch.object(audio.route, "apply") as route_apply,
+            patch.object(audio.apps, "apply_levels") as apps_apply,
+        ):
+            audio.apply_levels({"spotify.exe": None, "chrome.exe": 30.0})
+        route_apply.assert_called_once_with(["spotify.exe"])
+        apps_apply.assert_called_once_with({"chrome.exe": 30.0})
+
+    def test_api_saves_levels_and_reapplies_while_muting(self) -> None:
+        cfg = dict(config.DEFAULT_CONFIG, selected_apps=["spotify.exe"])
+        with web_app(cfg) as (app, api):
+            st = api.set_app_mute_volume("Spotify.exe", 42.4)
+            self.assertEqual(st["cfg"]["app_mute_volumes"], {"spotify.exe": 42})
+            channel = st["mixer"]["channels"][0]
+            self.assertEqual((channel["process_name"], channel["level"], channel["custom"]), ("spotify.exe", 42, True))
+            self.assertIsNone(api.set_app_mute_volume("spotify.exe", "nan")["cfg"]["app_mute_volumes"].get("x"))
+            self.assertEqual(app.cfg["app_mute_volumes"], {"spotify.exe": 42})
+
+            applied: list[dict] = []
+            app.audio_ctrl.apply_levels = fake(lambda levels: applied.append(dict(levels)))
+            app._apply_mute_state(True)
+            self.assertTrue(wait_until(lambda: applied == [{"spotify.exe": 42.0}]))
+            api.set_app_mute_volume("spotify.exe", 10)
+            self.assertTrue(wait_until(lambda: applied[-1:] == [{"spotify.exe": 10.0}]))
+            st = api.set_app_mute_volume("spotify.exe", None)   # back to the default (mute)
+            self.assertEqual(st["mixer"]["channels"][0]["custom"], False)
+            self.assertTrue(wait_until(lambda: applied[-1:] == [{"spotify.exe": None}]))
+            app._apply_mute_state(False)
+
+    def test_default_strip_is_the_audio_action(self) -> None:
+        with web_app() as (_app, api):
+            st = api.set_default_mute_volume(25)
+            self.assertEqual((st["cfg"]["audio_mode"], st["cfg"]["ducking_volume"]), ("duck", 25.0))
+            self.assertEqual((st["mixer"]["default"], st["mixer"]["default_mode"]), (25, "duck"))
+            st = api.set_default_mute_volume(0)
+            self.assertEqual(st["cfg"]["audio_mode"], "mute")
+            self.assertEqual(st["mixer"]["default_mode"], "mute")
+            st = api.reset_app_mute_volumes()
+            self.assertEqual(st["cfg"]["app_mute_volumes"], {})
+
+    def test_preview_plays_the_levels_then_restores_without_deafening(self) -> None:
+        cfg = dict(config.DEFAULT_CONFIG, selected_apps=["spotify.exe"], app_mute_volumes={"spotify.exe": 30})
+        with web_app(cfg) as (app, api):
+            applied: list[dict] = []
+            restored: list[bool] = []
+            app.audio_ctrl.apply_levels = fake(lambda levels: applied.append(dict(levels)))
+            app.audio_ctrl.restore = fake(lambda: restored.append(True))
+            app.discord_ctrl.set_deafened = fake(lambda *a: self.fail("a preview must not touch Discord"))
+            app.PREVIEW_S = 0.2
+            st = api.preview_mixer()
+            self.assertTrue(st["mixer"]["previewing"])
+            self.assertEqual(applied, [{"spotify.exe": 30.0}])
+            self.assertTrue(wait_until(lambda: not app._previewing and restored))
+            app.discord_ctrl.set_deafened = fake(lambda *a: None)
+
+    def test_saved_levels_are_cleaned_when_loaded(self) -> None:
+        data = dict(config.DEFAULT_CONFIG, app_mute_volumes={"Spotify.exe": "55", "bad.exe": "x", "": 3,
+                                                              "loud.exe": 250, "nan.exe": float("nan"), "b.exe": True})
+        config.fix_setting_types(data)
+        self.assertEqual(data["app_mute_volumes"], {"spotify.exe": 55, "loud.exe": 100})
+
+    def test_mixer_tab_is_wired(self) -> None:
+        repo_root = Path(__file__).resolve().parent.parent
+        html = (repo_root / "app" / "ui" / "index.html").read_text(encoding="utf-8")
+        js = (repo_root / "app" / "ui" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('data-page="mixer"', html)
+        self.assertIn('id="view-mixer"', html)
+        import web_ui
+
+        for name in ("set_app_mute_volume", "set_default_mute_volume", "reset_app_mute_volumes",
+                     "preview_mixer", "stop_mixer_preview", "get_mixer_meters"):
+            self.assertIn(name, js)
+            self.assertTrue(callable(getattr(web_ui.WebApi, name)))
+
+
+class BugFixTests(unittest.TestCase):
+    def setUp(self) -> None:
+        import web_ui
+
+        tray = patch.object(web_ui.GDQuietWebApp, "_start_tray_icon")
+        tray.start()
+        self.addCleanup(tray.stop)
+
+    def test_undeafen_is_not_lost_when_it_meets_a_reapply(self) -> None:
+        # A re-apply (re-enforce tick, app list change) waiting at the same moment as
+        # a death used to skip the undeafen, leaving Discord deafened.
+        with web_app(dict(config.DEFAULT_CONFIG, auto_deafen=True, deafen_hotkey={"vk": 0x7B, "label": "F12"})) as (app, _api):
+            calls: list[bool] = []
+            app.discord_ctrl.set_deafened = fake(lambda want, *_a: calls.append(bool(want)))
+            app.audio_ctrl.apply_levels = fake(lambda levels: None)
+            app.audio_ctrl.restore = fake(lambda: None)
+            with app._apply_cond:   # hold the worker so both requests are waiting together
+                app._apply_mute_state(True, force_reapply=True)
+                app._apply_mute_state(False)
+            self.assertTrue(wait_until(lambda: calls[-1:] == [False]))
+
+    def test_threshold_refuses_nan_and_infinity(self) -> None:
+        with web_app() as (_app, api):
+            api.set_threshold(64)
+            for bad in (float("nan"), float("inf"), "abc"):
+                self.assertEqual(api.set_threshold(bad)["cfg"]["mute_at_percent"], 64.0)
+
+    def test_setting_rejects_unknown_audio_and_fade_modes(self) -> None:
+        with web_app() as (_app, api):
+            self.assertEqual(api.set_setting("audio_mode", "loud")["cfg"]["audio_mode"], "mute")
+            self.assertEqual(api.set_setting("fade_in_mode", "turbo")["cfg"]["fade_in_mode"], "off")
+
+    def test_overlay_says_ducked_and_reports_the_screen_test(self) -> None:
+        with web_app() as (app, api):
+            status = app._get_obs_overlay_status()
+            self.assertIn("testing", status)
+            self.assertFalse(status["testing"])
+            api.toggle_screen_test()
+            self.assertTrue(app._get_obs_overlay_status()["testing"])
+            api.toggle_screen_test()
+            with patch.object(type(app.audio_ctrl), "is_ducking", new=property(lambda _s: True)):
+                self.assertEqual(app._get_obs_overlay_status()["state_word"], "Ducked")
+
+    def test_chart_tooltip_is_outside_every_page(self) -> None:
+        # Inside a page it was hidden with that page, so the Levels tab's
+        # "Where you die" chart never showed its tooltip.
+        html = (Path(__file__).resolve().parent.parent / "app" / "ui" / "index.html").read_text(encoding="utf-8")
+        self.assertGreater(html.index('id="perf-tip"'), html.index("</main>"))
+
+    def test_every_css_variable_used_is_defined(self) -> None:
+        import re
+
+        css = (Path(__file__).resolve().parent.parent / "app" / "ui" / "styles.css").read_text(encoding="utf-8")
+        defined = set(re.findall(r"(--[\w-]+)\s*:", css))
+        used = set(re.findall(r"var\((--[\w-]+)", css))
+        self.assertEqual(used - defined, set())
+
+
 class DiagnosticsTests(unittest.TestCase):
     def test_report_has_audio_section_and_hides_the_home_folder(self) -> None:
         import diagnostics

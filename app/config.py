@@ -91,6 +91,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "level_profiles": {},
     "audio_mode": "mute",
     "ducking_volume": 20.0,
+    # Audio mixer tab: how loud each app is while GD Quiet is muting, {app.exe: 0-100}.
+    # 0 mutes it, 100 leaves it alone; apps not listed follow the Audio action above.
+    "app_mute_volumes": {},
     # Mute/duck your output device instead of apps, so recordings keep the audio.
     "keep_audio_in_recordings": True,
     # True once the user has switched the setting above themselves.
@@ -207,6 +210,25 @@ def _fix_level(profile: dict[str, Any]) -> dict[str, Any]:
     return fixed
 
 
+def clean_app_volumes(raw: Any) -> dict[str, int]:
+    """The Audio mixer's {app.exe: 0-100} levels, with anything unusable dropped."""
+    out: dict[str, int] = {}
+    if not isinstance(raw, dict):
+        return out
+    for name, value in raw.items():
+        app = str(name or "").strip().lower()
+        if not app or isinstance(value, bool):
+            continue
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            continue
+        if number != number or number in (float("inf"), float("-inf")):
+            continue
+        out[app] = int(round(max(0.0, min(100.0, number))))
+    return out
+
+
 def fix_setting_types(data: dict[str, Any]) -> list[str]:
     """Put back the default for any setting whose saved value is the wrong type
     (a hand-edited or damaged config.json), so one bad value can't stop GD Quiet
@@ -222,6 +244,8 @@ def fix_setting_types(data: dict[str, Any]) -> list[str]:
             reset.append(key)
     if isinstance(data.get("selected_apps"), list):
         data["selected_apps"] = [a for a in data["selected_apps"] if isinstance(a, str) and a.strip()]
+    if isinstance(data.get("app_mute_volumes"), dict):
+        data["app_mute_volumes"] = clean_app_volumes(data["app_mute_volumes"])
     if isinstance(data.get("level_profiles"), dict):
         data["level_profiles"] = {
             str(k): _fix_level(v) for k, v in data["level_profiles"].items() if isinstance(v, dict)

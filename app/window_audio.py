@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from ctypes import wintypes
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 import comtypes
 import psutil
@@ -249,7 +249,6 @@ class AudioMuteController:
         self._lock = threading.Lock()
         self._muted_sessions: set[tuple[str, int, str]] = set()
         self._ducked_sessions: dict[tuple[str, int, str], float] = {}
-        self._active_mode: str | None = None
         self._is_muted = False
         self._marker_path = marker_path
         self._marker_state: Any = None
@@ -400,8 +399,25 @@ class AudioMuteController:
         duck_to: float | None = None,
         force: bool = False,
     ) -> None:
-        selected = {p.lower().strip() for p in selected_processes if p and p.strip()}
-        selected -= EXCLUDED_PROCESSES
+        """Mute (or, with `duck_to`, turn down to that %) every selected app."""
+        if not mute:
+            self.apply_levels({})
+            return
+        self.apply_levels({p: duck_to for p in selected_processes if p})
+
+    def apply_levels(self, levels: Mapping[str, float | None]) -> None:
+        """Give each app its own level while GD Quiet is muting.
+
+        `levels` maps an app (exe name) to None to mute it, or to a volume
+        (0-100) to turn it down to. Apps not in `levels` are put back the way
+        they were. An app already at or below its level is left alone, and so
+        is an app you muted yourself.
+        """
+        wanted: dict[str, float | None] = {}
+        for name, level in levels.items():
+            key = str(name or "").lower().strip()
+            if key and key not in EXCLUDED_PROCESSES:
+                wanted[key] = None if level is None else max(0.0, min(1.0, float(level) / 100.0))
 
         with self._lock:
             with com_scope():
@@ -410,49 +426,50 @@ class AudioMuteController:
                 except Exception:
                     return
 
-                mode = "duck" if duck_to is not None else "mute"
-                target_volume = max(0.0, min(1.0, float(duck_to or 0.0) / 100.0))
-                if mute and self._active_mode not in (None, mode):
+                if not wanted:
                     self._restore_sessions(sessions)
-                self._active_mode = mode if mute else None
+                    self._is_muted = bool(self._muted_sessions)
+                    self._write_marker()
+                    return
 
-                if mute:
-                    for session in sessions:
-                        try:
-                            if not session.Process:
-                                continue
-                            proc_name = session.Process.name().lower()
-                            pid = int(session.Process.pid)
-                            key = self._session_key(session, proc_name, pid)
-                            vol = session.SimpleAudioVolume
-
-                            if proc_name in selected:
-                                if mode == "duck":
-                                    if int(vol.GetMute()):
-                                        continue
-                                    original = self._ducked_sessions.get(key)
-                                    current = float(vol.GetMasterVolume())
-                                    if original is None and current > target_volume:
-                                        self._ducked_sessions[key] = current
-                                        vol.SetMasterVolume(target_volume, None)
-                                    elif original is not None:
-                                        vol.SetMasterVolume(min(original, target_volume), None)
-                                else:
-                                    if key in self._ducked_sessions:
-                                        original = self._ducked_sessions[key]
-                                        vol.SetMasterVolume(original, None)
-                                        self._ducked_sessions.pop(key)
-                                    if int(vol.GetMute()) == 0:
-                                        vol.SetMute(1, None)
-                                        self._muted_sessions.add(key)
-                            else:
-                                self._restore_session(key, vol)
-                        except Exception:
+                for session in sessions:
+                    try:
+                        if not session.Process:
                             continue
-                    self._is_muted = bool(self._muted_sessions)
-                else:
-                    self._restore_sessions(sessions)
-                    self._is_muted = bool(self._muted_sessions)
+                        proc_name = session.Process.name().lower()
+                        pid = int(session.Process.pid)
+                        key = self._session_key(session, proc_name, pid)
+                        vol = session.SimpleAudioVolume
+
+                        if proc_name not in wanted:
+                            self._restore_session(key, vol)
+                            continue
+                        target_volume = wanted[proc_name]
+                        if target_volume is not None:
+                            # Turn down. A mute of ours from before (the level changed) comes off first.
+                            if key in self._muted_sessions:
+                                vol.SetMute(0, None)
+                                self._muted_sessions.discard(key)
+                            if int(vol.GetMute()):
+                                continue  # muted by you: leave it
+                            original = self._ducked_sessions.get(key)
+                            current = float(vol.GetMasterVolume())
+                            if original is None and current > target_volume:
+                                self._ducked_sessions[key] = current
+                                vol.SetMasterVolume(target_volume, None)
+                            elif original is not None:
+                                vol.SetMasterVolume(min(original, target_volume), None)
+                        else:
+                            if key in self._ducked_sessions:
+                                original = self._ducked_sessions[key]
+                                vol.SetMasterVolume(original, None)
+                                self._ducked_sessions.pop(key)
+                            if int(vol.GetMute()) == 0:
+                                vol.SetMute(1, None)
+                                self._muted_sessions.add(key)
+                    except Exception:
+                        continue
+                self._is_muted = bool(self._muted_sessions)
                 self._write_marker()
 
     def _restore_session(self, key: tuple[str, int, str], volume: Any) -> None:
@@ -893,6 +910,33 @@ def _session_peak(session: Any) -> float:
         return 0.0
 
 
+def app_peak_levels(names: Iterable[str]) -> dict[str, float]:
+    """How loud each of these apps is playing right now (0-1, after its volume),
+    for the Audio mixer's meters. Apps with no sound playing are left out. Read-only."""
+    wanted = {str(n).lower() for n in names if n}
+    peaks: dict[str, float] = {}
+    if not wanted:
+        return peaks
+    with com_scope():
+        try:
+            sessions = AudioUtilities.GetAllSessions()
+        except Exception:
+            return peaks
+        for session in sessions:
+            try:
+                if not session.Process:
+                    continue
+                name = session.Process.name().lower()
+                if name not in wanted:
+                    continue
+                peak = _session_peak(session)
+                if peak > peaks.get(name, 0.0):
+                    peaks[name] = round(max(0.0, min(1.0, peak)), 4)
+            except Exception:
+                continue
+    return peaks
+
+
 class AppRouteController:
     """Moves the selected apps to a recording output while muted.
 
@@ -1206,6 +1250,40 @@ class AudioController:
 
     def set_duck_volume(self, selected_processes: Iterable[str], volume_percent: float, force: bool = False) -> None:
         self.apply(selected_processes, True, duck_to=volume_percent, force=force)
+
+    def apply_levels(self, levels: Mapping[str, float | None]) -> None:
+        """Mute some apps and turn others down, each to its own level (the Audio
+        mixer tab). None mutes an app; a number (0-100) turns it down to that %.
+
+        With "Keep audio in recordings", muted apps move to the recording output
+        as usual; apps that are only turned down stay where they are.
+        """
+        if not levels:
+            self.restore()
+            return
+        muted = [app for app, level in levels.items() if level is None]
+        lowered = {app: level for app, level in levels.items() if level is not None}
+        if self.device_mode:
+            # The older whole-device mode has one level: mute if anything mutes.
+            if self.apps.has_active_effect:
+                self.apps.restore()
+            if self.route.has_active_effect:
+                self.route.restore()
+            if muted:
+                self.device.mute()
+            else:
+                self.device.duck(min(lowered.values()))
+            return
+        if self.device.has_active_effect:
+            self.device.restore()
+        if self.route_mode and muted:
+            self.route.apply(muted)
+            # Apps that were turned down (a fade, say) and now move are put back first.
+            self.apps.apply_levels(lowered)
+            return
+        if self.route.has_active_effect:
+            self.route.restore()
+        self.apps.apply_levels(levels)
 
     def restore(self) -> None:
         self.apps.restore()

@@ -15,11 +15,16 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "6.2.1"
+APP_VERSION = "6.3.0"
 PATCH_NOTES = """
-- Fixed: an unusual reply from GitHub could make the update check fail instead of just skipping that file
-- Fixed: the FPS counter on the Processing tab could hit an error if Geometry Dash reset while it was being read
-- Behind the scenes: cleaned up the code so it checks clean in VS Code, and removed unused code-signing steps from the release build
+- New: Audio mixer tab. Give every app its own volume for when GD Quiet mutes: 0% mutes it, 100% leaves it alone, anything between turns it down. Drag the faders, watch each app's live level, and press Preview to hear it before a run
+- Fade before threshold now fades each app toward its own mixer level
+- Fixed: Discord could stay deafened after a death if a re-mute happened at the same moment
+- Fixed: the "Where you die" chart on the Levels tab never showed its tooltip
+- Fixed: the Processing tab's tooltip and table header were see-through
+- Fixed: the OBS overlay said "Muted" while apps were only turned down, and never showed "Screen test running"
+- Fixed: typing something that isn't a number (like "nan") into a % box could set it to 100%
+- Fixed: the Discord deafen setup steps were pushed out of line
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

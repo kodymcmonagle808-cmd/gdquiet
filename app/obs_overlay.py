@@ -145,7 +145,7 @@ async function refresh(){
     byId('watch-text').textContent=data.testing?'Screen test running':(watching?'Watching %':'Watching paused');
     const state=byId('state');
     state.className='state'+(data.muted?' muted':(!watching?' paused':''));
-    byId('state-text').textContent=data.muted?'Muted':(!watching?'Paused':'Clear');
+    byId('state-text').textContent=data.muted?(typeof data.state_word==='string'&&data.state_word?data.state_word:'Muted'):(!watching?'Paused':'Clear');
     byId('error').style.display='none';
   }catch(error){
     byId('error').textContent='GD Quiet is not responding. Check that the OBS overlay is enabled in the app.';

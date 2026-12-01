@@ -37,6 +37,11 @@
         <span id="nav-apps-label">Apps to mute</span>
         <span class="badge" id="nav-apps-badge">0</span>
       </button>
+      <button type="button" data-page="mixer" id="nav-mixer">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M3.5 2.5v11M8 2.5v11M12.5 2.5v11"/><rect x="2" y="8.6" width="3" height="2.4" rx=".6" fill="currentColor"/><rect x="6.5" y="4.2" width="3" height="2.4" rx=".6" fill="currentColor"/><rect x="11" y="10.4" width="3" height="2.4" rx=".6" fill="currentColor"/></svg>
+        <span>Audio mixer</span>
+        <span class="nav-live" id="nav-mixer-live" hidden></span>
+      </button>
       <button type="button" data-page="deafen">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M2.5 9.5V8a5.5 5.5 0 0 1 11 0v1.5"/><rect x="1.8" y="9" width="2.4" height="4.2" rx="1"/><rect x="11.8" y="9" width="2.4" height="4.2" rx="1"/></svg>
         <span>Discord deafen</span>
@@ -180,6 +185,7 @@
             <div class="panel-title">Current setup</div>
             <div class="panel">
               <button type="button" class="kv" data-nav="apps"><span>Apps to mute</span><b id="ov-setup-apps">0 selected</b></button>
+              <button type="button" class="kv" data-nav="mixer"><span>Audio mixer</span><b id="ov-setup-mixer">Default: Mute</b></button>
               <button type="button" class="kv" data-nav="deafen"><span>Discord deafen</span><b id="ov-setup-deafen">Off</b></button>
               <button type="button" class="kv" data-nav="capture"><span>Capture source</span><b id="ov-setup-capture">Auto · geometrydash.exe</b></button>
               <div class="kv static">
@@ -276,6 +282,60 @@
         </div>
 
         <div class="foot-note" id="apps-lead">Geometry Dash is always excluded and will never be muted.</div>
+      </section>
+
+      <!-- ==================== AUDIO MIXER ==================== -->
+      <section class="view" id="view-mixer">
+        <div class="page-head">
+          <div class="head-meta">
+            <h1>Audio mixer</h1>
+            <span class="head-sub">How loud each app plays while GD Quiet is muting</span>
+          </div>
+          <span class="saved"><span class="saved-txt">Saved</span></span>
+        </div>
+
+        <div class="mix-bar" id="mix-bar">
+          <span class="mix-state" id="mix-state"><span class="mix-dot"></span><span id="mix-state-txt">Standing by</span></span>
+          <span class="mix-hint" id="mix-hint">Drag a fader. 0% mutes the app, 100% leaves it alone.</span>
+          <div class="mix-actions">
+            <button type="button" class="btn primary sm" id="mix-preview-btn" title="Hear these levels for 4 seconds (Discord isn't deafened)">
+              <svg viewBox="0 0 16 16" width="11" height="11" fill="currentColor" aria-hidden="true"><path d="M4.5 2.8v10.4L13 8z"/></svg>
+              <span id="mix-preview-txt">Preview</span>
+            </button>
+            <button type="button" class="btn ghost sm" id="mix-reset-btn" title="Every app follows the default level again">Reset all</button>
+          </div>
+        </div>
+
+        <div class="mixer" id="mixer">
+          <div class="mix-console" id="mix-console" role="group" aria-label="Volume of each app while muted"></div>
+          <div class="mix-empty" id="mix-empty" hidden>
+            <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M10 8v32M24 8v32M38 8v32"/><rect x="5" y="24" width="10" height="7" rx="2" fill="var(--surface)"/><rect x="19" y="13" width="10" height="7" rx="2" fill="var(--surface)"/><rect x="33" y="29" width="10" height="7" rx="2" fill="var(--surface)"/></svg>
+            <b>No apps to mix yet</b>
+            <p>Pick the apps GD Quiet should quiet down, then come back to set how loud each one gets.</p>
+            <button type="button" class="btn primary sm" data-nav="apps">Choose apps</button>
+          </div>
+        </div>
+
+        <div class="mix-notes">
+          <div class="mix-note">
+            <span class="mix-note-ico mute">0</span>
+            <div><b>0% mutes</b><p>The app goes silent. With <i>Keep audio in recordings</i> on, OBS still records it.</p></div>
+          </div>
+          <div class="mix-note">
+            <span class="mix-note-ico mid">50</span>
+            <div><b>1 to 99% turns it down</b><p>You still hear it, just quieter. Handy for music or a call you want to keep.</p></div>
+          </div>
+          <div class="mix-note">
+            <span class="mix-note-ico full">100</span>
+            <div><b>100% leaves it alone</b><p>That app keeps playing at full volume, but Discord deafen still works.</p></div>
+          </div>
+          <div class="mix-note">
+            <span class="mix-note-ico def">
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M6.5 9.5l3-3M5.2 7.6L3.8 9a2.5 2.5 0 0 0 3.5 3.5l1.4-1.4M10.8 8.4L12.2 7a2.5 2.5 0 0 0-3.5-3.5L7.3 4.9"/></svg>
+            </span>
+            <div><b>Default</b><p>Apps you haven't moved follow it. It's the same as Settings &rsaquo; Audio action. Double-click a fader to put it back.</p></div>
+          </div>
+        </div>
       </section>
 
       <!-- ==================== DISCORD AUTO-DEAFEN ==================== -->
@@ -678,7 +738,6 @@
             </div>
           </div>
         </div>
-        <div class="perf-tip" id="perf-tip" role="tooltip" hidden></div>
       </section>
 
       <section class="view" id="view-levels">
@@ -822,7 +881,7 @@
                 <div class="setrow" title="Mute zone: audio comes back once you reach this %. 0 keeps it muted to the end. Each level can set its own on the Levels tab."><span class="l">Unmute again at (0 = off)</span><div class="val"><input class="inp" data-num-key="mute_until_percent" /><span class="unit">%</span></div><button type="button" class="apply" data-apply-key="mute_until_percent">Apply</button></div>
                 <div class="setrow"><span class="l">Audio action</span><div class="val"><div class="select-sm"><select class="inp" id="set-audio-mode"><option value="mute">Mute</option><option value="duck">Duck</option></select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg></div></div><button type="button" class="apply" id="set-apply-audio-mode">Apply</button></div>
                 <div class="setrow"><span class="l">Fade before threshold</span><div class="val"><div class="select-sm"><select class="inp" id="set-fade-mode"><option value="off">Off</option><option value="slow">Slow (15%)</option><option value="fast">Fast (5%)</option></select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg></div></div><button type="button" class="apply" id="set-apply-fade-mode">Apply</button></div>
-                <div class="setrow"><span class="l">Ducked app volume</span><div class="val"><input class="inp" data-num-key="ducking_volume" /><span class="unit">%</span></div><button type="button" class="apply" data-apply-key="ducking_volume">Apply</button></div>
+                <div class="setrow"><span class="l">Ducked app volume<span class="sub-desc">Each app can have its own level on the <button type="button" class="link-btn" data-nav="mixer">Audio mixer</button> tab.</span></span><div class="val"><input class="inp" data-num-key="ducking_volume" /><span class="unit">%</span></div><button type="button" class="apply" data-apply-key="ducking_volume">Apply</button></div>
                 <div class="setrow"><span class="l">Restore delay after death / exit</span><div class="val"><input class="inp" data-num-key="missing_timeout_s" /><span class="unit">sec</span></div><button type="button" class="apply" data-apply-key="missing_timeout_s">Apply</button></div>
                 <div class="setrow"><span class="l">Re-enforce interval (new streams)</span><div class="val"><input class="inp" data-num-key="remute_interval_s" /><span class="unit">sec</span></div><button type="button" class="apply" data-apply-key="remute_interval_s">Apply</button></div>
 
@@ -993,6 +1052,9 @@
     </main>
   </div>
 </div>
+
+<!-- Chart tooltip (Processing and Levels tabs): outside the pages so it shows on either. -->
+<div class="perf-tip" id="perf-tip" role="tooltip" hidden></div>
 
 <script src="app.js"></script>
 </body>

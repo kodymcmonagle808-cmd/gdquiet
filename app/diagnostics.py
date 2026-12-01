@@ -113,6 +113,7 @@ _CONFIG_KEYS = (
     "auto_deafen", "level_label_enabled", "level_label_region", "level_auto_add",
     "level_only_mute", "obs_overlay_enabled", "auto_check_updates", "mute_until_percent",
     "memory_reading_accepted", "memory_gd_version", "level_demons_only", "mute_only_full_runs",
+    "app_mute_volumes",
 )
 
 
