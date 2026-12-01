@@ -195,9 +195,9 @@ def fetch_remote(base_url: str, api_key: str, token: str, user_id: str) -> tuple
     if not rows:
         return {}, {}, False
     row = rows[0] or {}
-    levels = row.get("levels") if isinstance(row.get("levels"), dict) else {}
-    deleted = row.get("deleted") if isinstance(row.get("deleted"), dict) else {}
-    return levels, deleted, True
+    levels = row.get("levels")
+    deleted = row.get("deleted")
+    return (levels if isinstance(levels, dict) else {}), (deleted if isinstance(deleted, dict) else {}), True
 
 
 def push_remote(base_url: str, api_key: str, token: str, user_id: str, levels: dict, deleted: dict) -> None:

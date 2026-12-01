@@ -2,18 +2,16 @@
 
 **GD Quiet releases are not code-signed yet.** Windows may show a SmartScreen
 warning ("Windows protected your PC") the first time you run the installer;
-click **More info**, then **Run anyway**. We plan to reapply to the
-[SignPath Foundation](https://signpath.org/) open-source program once the
-project is more widely used.
+click **More info**, then **Run anyway**. Each new installer is submitted to
+Microsoft for review so the warning goes away sooner.
 
-## What will be signed
+## What would be signed
 
-Once signing is set up, the installer, `GDQuiet-Setup.exe`, will be signed.
+If signing is set up later, the installer, `GDQuiet-Setup.exe`, will be signed.
 Since 6.0.0 it is a permanent installer that only changes when the launcher
 does; app updates are downloaded by the launcher. It is built from this repository's source by the
 [Build and Release](.github/workflows/release.yml) GitHub Actions workflow when
-a version tag is pushed, then submitted for signing. Nothing built outside that
-workflow will be signed.
+a version tag is pushed. Nothing built outside that workflow would be signed.
 
 ## Team roles
 
@@ -24,7 +22,7 @@ GD Quiet is maintained by a single developer, who holds every role:
 | Committers and reviewers | [kodymcmonagle808-cmd](https://github.com/kodymcmonagle808-cmd) |
 | Approvers | [kodymcmonagle808-cmd](https://github.com/kodymcmonagle808-cmd) |
 
-Once signing is set up, every signing request will be approved manually before
+If signing is set up, every signing request will be approved manually before
 the release is published. All team members use multi-factor authentication for
 GitHub.
 

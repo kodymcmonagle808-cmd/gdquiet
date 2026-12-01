@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import sys
 import unittest
 from pathlib import Path
@@ -9,6 +8,7 @@ from unittest.mock import patch
 APP_DIR = Path(__file__).resolve().parent.parent / "app"
 sys.path.insert(0, str(APP_DIR))
 import _isolation  # noqa: E402,F401  (temp APPDATA, no log file, no game access)
+from _helpers import some  # noqa: E402
 
 import memory_reader as mr  # noqa: E402
 import screen_reader as sr  # noqa: E402
@@ -260,10 +260,10 @@ class DifficultyTests(unittest.TestCase):
         )
 
     def test_memory_label_carries_stars_and_difficulty(self) -> None:
-        label = sr.memory_level_label("Bloodbath", 10565740, True, True, 10, "extreme_demon")
+        label = some(sr.memory_level_label("Bloodbath", 10565740, True, True, 10, "extreme_demon"))
         self.assertEqual(label, "Bloodbath (10565740)")
         self.assertEqual((label.stars, label.difficulty), (10, "extreme_demon"))
-        later = sr.memory_level_label("Bloodbath", 10565740, True, True, None, None)
+        later = some(sr.memory_level_label("Bloodbath", 10565740, True, True, None, None))
         self.assertNotEqual(label.key, later.key)   # found later: posted again
 
 
@@ -311,7 +311,7 @@ class OlderVersionTests(unittest.TestCase):
             name_off = 0x100
             struct.pack_into("<iii", raw, name_off - 12 - gap, 1000, 986, 14)
             raw[name_off:name_off + layout.string_size] = self.inline32(b"Clubstep", pad)
-            found = mr.find_level_layout(bytes(raw), layout=layout)
+            found = some(mr.find_level_layout(bytes(raw), layout=layout))
             self.assertEqual(found, (name_off, name_off - 12 - gap), (pad, gap))
             self.assertEqual(
                 mr.level_from_raw(bytes(raw), found[0], layout=layout, id_offset=found[1]), mr.LevelInfo("Clubstep", 14)
@@ -384,10 +384,10 @@ class OlderVersionTests(unittest.TestCase):
         self.assertEqual(search.call_count, 1)   # once, not 20 times
 
     def test_memory_labels_keep_exact_names_with_brackets(self) -> None:
-        label = sr.memory_level_label("Bloodbath (2019)", 0, use_name=True, use_id=True)
+        label = some(sr.memory_level_label("Bloodbath (2019)", 0, use_name=True, use_id=True))
         self.assertEqual(label, "Bloodbath (2019)")
         self.assertEqual((label.level_name, label.level_id), ("Bloodbath (2019)", None))
-        label = sr.memory_level_label("Bloodbath (2019)", 10565740, use_name=True, use_id=True)
+        label = some(sr.memory_level_label("Bloodbath (2019)", 10565740, use_name=True, use_id=True))
         self.assertEqual(label, "Bloodbath (2019) (10565740)")
         self.assertEqual((label.level_name, label.level_id), ("Bloodbath (2019)", "10565740"))
 
@@ -406,8 +406,8 @@ class OlderVersionTests(unittest.TestCase):
         self.assertIn("PlayLayer ", report)
 
     def test_local_levels_are_flagged(self) -> None:
-        self.assertTrue(sr.memory_level_label("My level", 0, True, True).local)
-        self.assertFalse(sr.memory_level_label("Bloodbath", 10565740, True, True).local)
+        self.assertTrue(some(sr.memory_level_label("My level", 0, True, True)).local)
+        self.assertFalse(some(sr.memory_level_label("Bloodbath", 10565740, True, True)).local)
 
     def test_watcher_rebuilds_the_reader_when_the_version_changes(self) -> None:
         watcher = sr.ScreenPercentWatcher(get_settings=dict, on_reading=lambda _r: None)

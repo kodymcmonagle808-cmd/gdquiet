@@ -52,7 +52,7 @@ def _draw_capsule(
     x1: float,
     y1: float,
     width: float,
-    fill: tuple[int, int, int, int],
+    fill: int | tuple[int, ...],   # a number for grayscale masks
 ) -> None:
     dx = x1 - x0
     dy = y1 - y0

@@ -540,7 +540,8 @@ def _output_device_by_id(device_id: str) -> Any | None:
         enumerator = comtypes.CoCreateInstance(
             CLSID_MMDeviceEnumerator, IMMDeviceEnumerator, comtypes.CLSCTX_INPROC_SERVER
         )
-        return AudioUtilities.CreateDevice(enumerator.GetDevice(device_id))
+        # GetDevice is a COM method comtypes adds at runtime, so type checkers can't see it.
+        return AudioUtilities.CreateDevice(enumerator.GetDevice(device_id))  # pyright: ignore[reportAttributeAccessIssue]
     except Exception:
         return None
 
@@ -1281,16 +1282,16 @@ class _IAudioCaptureClient(comtypes.IUnknown):
     _iid_ = comtypes.GUID("{C8ADBD64-E71E-48A0-A4DE-185C395CD317}")
     _methods_ = [
         comtypes.COMMETHOD(
-            [], comtypes.HRESULT, "GetBuffer",
+            [], ctypes.HRESULT, "GetBuffer",
             (["out"], ctypes.POINTER(ctypes.POINTER(ctypes.c_ubyte)), "ppData"),
             (["out"], ctypes.POINTER(ctypes.c_uint32), "pNumFramesToRead"),
             (["out"], ctypes.POINTER(ctypes.c_uint32), "pdwFlags"),
             (["out"], ctypes.POINTER(ctypes.c_uint64), "pu64DevicePosition"),
             (["out"], ctypes.POINTER(ctypes.c_uint64), "pu64QPCPosition"),
         ),
-        comtypes.COMMETHOD([], comtypes.HRESULT, "ReleaseBuffer", (["in"], ctypes.c_uint32, "NumFramesRead")),
+        comtypes.COMMETHOD([], ctypes.HRESULT, "ReleaseBuffer", (["in"], ctypes.c_uint32, "NumFramesRead")),
         comtypes.COMMETHOD(
-            [], comtypes.HRESULT, "GetNextPacketSize",
+            [], ctypes.HRESULT, "GetNextPacketSize",
             (["out"], ctypes.POINTER(ctypes.c_uint32), "pNumFramesInNextPacket"),
         ),
     ]

@@ -14,6 +14,7 @@ from unittest.mock import patch
 APP_DIR = Path(__file__).resolve().parent.parent / "app"
 sys.path.insert(0, str(APP_DIR))
 import _isolation  # noqa: E402,F401  (temp APPDATA, no log file, no game access)
+from _helpers import some  # noqa: E402
 
 import launcher as L  # noqa: E402
 
@@ -38,7 +39,7 @@ def make_app(folder: Path, version: str) -> Path:
 
 
 def release(tag: str, prerelease: bool = False, digest: str = "sha256:" + "a" * 64, with_app: bool = True) -> dict:
-    assets = [{"name": "GDQuiet-Setup.exe", "browser_download_url": L.DOWNLOAD_PREFIX + f"{tag}/GDQuiet-Setup.exe"}]
+    assets: list[dict] = [{"name": "GDQuiet-Setup.exe", "browser_download_url": L.DOWNLOAD_PREFIX + f"{tag}/GDQuiet-Setup.exe"}]
     if with_app:
         assets.append({"name": L.APP_ASSET, "digest": digest, "size": 10,
                        "browser_download_url": L.DOWNLOAD_PREFIX + f"{tag}/{L.APP_ASSET}"})
@@ -59,18 +60,18 @@ class PickReleaseTests(unittest.TestCase):
                 release("v6.0.0"), release("v5.5.1", with_app=False)]
 
     def test_newest_stable_with_the_app_file(self) -> None:
-        pick = L.pick_release(self.RELEASES, "6.0.0", betas=False)
+        pick = some(L.pick_release(self.RELEASES, "6.0.0", betas=False))
         self.assertEqual(pick["version"], "6.0.1")
         self.assertEqual(pick["sha256"], "a" * 64)
 
     def test_betas_only_when_switched_on(self) -> None:
-        self.assertEqual(L.pick_release(self.RELEASES, "6.0.0", betas=True)["version"], "6.0.2-beta.1")
+        self.assertEqual(some(L.pick_release(self.RELEASES, "6.0.0", betas=True))["version"], "6.0.2-beta.1")
 
     def test_nothing_when_up_to_date(self) -> None:
         self.assertIsNone(L.pick_release(self.RELEASES, "6.0.1", betas=False))
 
     def test_target_tag_allows_going_back(self) -> None:
-        self.assertEqual(L.pick_release(self.RELEASES, "6.0.2-beta.1", False, target_tag="v6.0.1")["version"], "6.0.1")
+        self.assertEqual(some(L.pick_release(self.RELEASES, "6.0.2-beta.1", False, target_tag="v6.0.1"))["version"], "6.0.1")
         self.assertIsNone(L.pick_release(self.RELEASES, "6.0.1", False, target_tag="v5.5.1"))   # no app file
 
     def test_no_checksum_or_foreign_url_means_no_install(self) -> None:
@@ -90,7 +91,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(self.payload)
 
-    def log_message(self, *_a):
+    def log_message(self, format, *args):   # quiet test server
         pass
 
 

@@ -9,6 +9,7 @@ from unittest.mock import patch
 APP_DIR = Path(__file__).resolve().parent.parent / "app"
 sys.path.insert(0, str(APP_DIR))
 import _isolation  # noqa: E402,F401  (temp APPDATA, no log file, no game access)
+from _helpers import some  # noqa: E402
 
 import run_tracker as rt  # noqa: E402
 
@@ -73,7 +74,7 @@ class DeathStatsTests(unittest.TestCase):
             for pct in [10] * 5 + [30] * 10 + [47.5] * 12 + [60] * 3:
                 stats.add("id:14", "Clubstep", pct)
             stats.add("id:14", "Clubstep", 100.0)        # completions aren't deaths
-            s = stats.summary("id:14")
+            s = some(stats.summary("id:14"))
             self.assertEqual(s["total"], 30)
             self.assertEqual(s["spots"][0], {"from": 46, "to": 48, "deaths": 12})
             self.assertEqual(s["suggested"], 48)          # 3 in 4 runs die before 48%
@@ -87,7 +88,7 @@ class DeathStatsTests(unittest.TestCase):
         stats = rt.DeathStats(Path(tempfile.gettempdir()) / "unused-deaths.json")
         for pct in (5, 6, 7):
             stats.add("id:1", "A", pct)
-        self.assertIsNone(stats.summary("id:1")["suggested"])
+        self.assertIsNone(some(stats.summary("id:1"))["suggested"])
 
 
 class AutostartTests(unittest.TestCase):

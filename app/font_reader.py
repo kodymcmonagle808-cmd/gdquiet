@@ -90,8 +90,8 @@ class FontPercentReader:
             masks: dict[str, Image.Image] = {}
             for ch, f in chars.items():
                 glyph = atlas.crop((f["x"], f["y"], f["x"] + f["width"], f["y"] + f["height"]))
-                lum = glyph.convert("L").point(lambda v: 255 if v > _FILL_LUM else 0)
-                alpha = glyph.getchannel("A").point(lambda v: 255 if v > _FILL_ALPHA else 0)
+                lum = glyph.convert("L").point([255 if v > _FILL_LUM else 0 for v in range(256)])
+                alpha = glyph.getchannel("A").point([255 if v > _FILL_ALPHA else 0 for v in range(256)])
                 fill = ImageChops.multiply(lum, alpha)
                 box = fill.getbbox()
                 if box:
@@ -122,7 +122,7 @@ class FontPercentReader:
     @staticmethod
     def _pieces(ink: Image.Image) -> list[_Piece]:
         """Split the text into characters by gaps between their fills."""
-        binary = ink.point(lambda v: 255 if v < 128 else 0)  # 255 = text fill
+        binary = ink.point([255 if v < 128 else 0 for v in range(256)])  # 255 = text fill
         columns = binary.resize((binary.width, 1), Image.Resampling.BOX).tobytes()
         spans: list[tuple[int, int]] = []
         start = None

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import os
 import sys
 import tempfile
 import threading
@@ -16,6 +15,7 @@ from unittest.mock import patch
 APP_DIR = Path(__file__).resolve().parent.parent / "app"
 sys.path.insert(0, str(APP_DIR))
 import _isolation  # noqa: E402,F401  (temp APPDATA, no log file, no game access)
+from _helpers import some  # noqa: E402
 
 import auth  # noqa: E402
 
@@ -87,7 +87,7 @@ class AuthTests(unittest.TestCase):
         auth.save_session(self.session_path, session)
         raw = self.session_path.read_bytes()
         self.assertNotIn(b"refresh-1", raw)
-        self.assertEqual(auth.load_session(self.session_path)["refresh_token"], "refresh-1")
+        self.assertEqual(some(auth.load_session(self.session_path))["refresh_token"], "refresh-1")
         self.session_path.write_bytes(b"garbage")
         self.assertIsNone(auth.load_session(self.session_path))
 
@@ -168,7 +168,7 @@ class AuthTests(unittest.TestCase):
         with patch.object(auth, "refresh_session", return_value=refreshed):
             ctl.load()
             self.assertTrue(wait_for(lambda: ctl.access_token() == "access-2"))
-        self.assertEqual(auth.load_session(self.session_path)["access_token"], "access-2")
+        self.assertEqual(some(auth.load_session(self.session_path))["access_token"], "access-2")
 
         auth.save_session(self.session_path, fake_session(expires_in=-10))
         ctl = auth.DiscordAuth(self.session_path)

@@ -70,7 +70,7 @@ def install_crash_logging() -> None:
             "Crash in thread %s: %s",
             getattr(args.thread, "name", "?"),
             args.exc_value,
-            exc_info=(args.exc_type, args.exc_value, args.exc_traceback),
+            exc_info=args.exc_value,
         )
 
     def main_hook(exc_type, exc_value, tb) -> None:

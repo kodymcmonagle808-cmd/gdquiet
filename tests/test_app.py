@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ctypes
+import email.message
 import os
 import sys
 import tempfile
@@ -15,6 +16,7 @@ from PIL import Image, ImageDraw, ImageFont
 APP_DIR = Path(__file__).resolve().parent.parent / "app"
 sys.path.insert(0, str(APP_DIR))
 import _isolation  # noqa: E402,F401  (temp APPDATA, no log file, no game access)
+from _helpers import fake, some  # noqa: E402
 
 import common  # noqa: E402
 import config  # noqa: E402
@@ -259,7 +261,7 @@ class GDQuietTests(unittest.TestCase):
         cfg = dict(config.DEFAULT_CONFIG, fade_in_mode="slow", mute_at_percent=50.0, audio_mode="mute")
         with web_app(cfg) as (app, _api):
             requests: list[tuple[bool, float | None]] = []
-            app._apply_mute_state = lambda muted, **kw: requests.append((muted, kw.get("fade_volume")))
+            app._apply_mute_state = fake(lambda muted, **kw: requests.append((muted, kw.get("fade_volume"))))
             app._on_screen_reading(reading(42.5, False))
             app._on_screen_reading(reading(50.0, True))
             self.assertEqual(requests, [(False, 50.0), (True, None)])
@@ -523,9 +525,9 @@ class GDQuietTests(unittest.TestCase):
 
     def test_level_label_region_defaults_to_left_30_percent(self) -> None:
         with patch.object(screen_reader, "find_window_client_rect", return_value=(100, 50, 1920, 1080)):
-            rect, _label = screen_reader.compute_region_rect(
+            rect, _label = some(screen_reader.compute_region_rect(
                 screen_reader.DEFAULT_LEVEL_LABEL_REGION, "geometrydash.exe"
-            )
+            ))
         self.assertEqual(rect, {"left": 100, "top": 50, "width": 576, "height": 1080})
 
     def test_level_name_tracker_requires_stable_candidate_and_ignores_gaps(self) -> None:
@@ -953,16 +955,14 @@ class GDQuietTests(unittest.TestCase):
         only_setup = updater._select_exe_asset(
             [{"name": "GDQuiet-Setup.exe", "browser_download_url": "https://example.com/setup.exe"}]
         )
-        self.assertIsNotNone(only_setup)
-        self.assertEqual(only_setup["name"], "GDQuiet-Setup.exe")
+        self.assertEqual(some(only_setup)["name"], "GDQuiet-Setup.exe")
         chosen = updater._select_exe_asset(
             [
                 {"name": "GDQuiet.exe", "browser_download_url": "https://example.com/GDQuiet.exe"},
                 {"name": "GDQuiet-Setup.exe", "browser_download_url": "https://example.com/setup.exe"},
             ]
         )
-        self.assertIsNotNone(chosen)
-        self.assertEqual(chosen["name"], "GDQuiet-Setup.exe")
+        self.assertEqual(some(chosen)["name"], "GDQuiet-Setup.exe")
 
         payload = b"MZ" + b"\x90" * 512
         sha = hashlib.sha256(payload).hexdigest()
@@ -1262,11 +1262,11 @@ class GDQuietTests(unittest.TestCase):
                 pass
 
         with web_app() as (app, _api):
-            fake = FakeAudioController()
-            app.audio_ctrl = fake
+            audio = FakeAudioController()
+            app.audio_ctrl = fake(audio)
             app._apply_mute_state(False)
-            self.assertTrue(wait_until(lambda: not fake.is_muted))
-            self.assertEqual(fake.attempts, 2)
+            self.assertTrue(wait_until(lambda: not audio.is_muted))
+            self.assertEqual(audio.attempts, 2)
 
     def test_web_ui_has_no_presets_and_wires_actions(self) -> None:
         import web_ui
@@ -1467,7 +1467,7 @@ class GDQuietTests(unittest.TestCase):
             patch.object(screen_reader.ScreenPercentWatcher, "_run", lambda self: None),
         ):
             orig_wait = watcher._stop.wait
-            watcher._stop.wait = lambda t=None: orig_wait(0.01)
+            watcher._stop.wait = fake(lambda t=None: orig_wait(0.01))
             watcher.start()
             try:
                 self.assertTrue(got.wait(5.0))
@@ -1487,12 +1487,12 @@ class GDQuietTests(unittest.TestCase):
             patch.object(screen_reader, "region_shows_process", return_value=False),
         ):
             name, raw, status = screen_reader.ScreenPercentWatcher._scan_level_label(
-                None, None, None, "geometrydash.exe"
+                fake(None), fake(None), None, "geometrydash.exe"
             )
         self.assertEqual((name, raw, status), (None, None, "covered"))
         with patch.object(screen_reader, "compute_region_rect", return_value=(None, "Waiting")):
             self.assertEqual(
-                screen_reader.ScreenPercentWatcher._scan_level_label(None, None, None, "geometrydash.exe"),
+                screen_reader.ScreenPercentWatcher._scan_level_label(fake(None), fake(None), None, "geometrydash.exe"),
                 (None, None, "no_window"),
             )
 
@@ -1832,12 +1832,13 @@ class GDQuietTests(unittest.TestCase):
             area, prefer_y = screen_reader.level_label_scan_area(box, "geometrydash.exe")
             # A tall band around the box (±302 px at 1080p), at least 35% of the width.
             self.assertEqual(area, {"left": 5, "top": 15, "width": 672, "height": 604})
-            self.assertAlmostEqual(prefer_y, 287 + 61 / 2 - 15, delta=1)
+            self.assertAlmostEqual(some(prefer_y), 287 + 61 / 2 - 15, delta=1)
             # Near the top/bottom the band stays inside the window.
             low = {**box, "ry": 0.95}
             area, prefer_y = screen_reader.level_label_scan_area(low, "geometrydash.exe")
+            area = some(area)
             self.assertEqual(area["top"] + area["height"], 1080)
-            self.assertGreater(prefer_y, 500)
+            self.assertGreater(some(prefer_y), 500)
             # No custom box: the default left 30%, top-most label wins.
             area, prefer_y = screen_reader.level_label_scan_area(None, "geometrydash.exe")
             self.assertEqual(area, {"left": 0, "top": 0, "width": 576, "height": 1080})
@@ -1865,7 +1866,7 @@ class GDQuietTests(unittest.TestCase):
 
         area = {"left": 0, "top": 0, "width": 100, "height": 400}
         with patch.object(screen_reader, "point_shows_process", side_effect=lambda x, y, *_a: y < 300):
-            lines, img = screen_reader.read_level_label_lines(FakeSct(), FakeOcr(), area, "geometrydash.exe")
+            lines, img = screen_reader.read_level_label_lines(FakeSct(), fake(FakeOcr()), area, "geometrydash.exe")
         self.assertEqual([l.text for l in lines], ["clubstep startpos (5)"])
         self.assertIsInstance(img, Image.Image)
 
@@ -1945,7 +1946,7 @@ class GDQuietTests(unittest.TestCase):
         cfg = dict(config.DEFAULT_CONFIG, level_label_enabled=True, level_only_mute=True, mute_at_percent=50.0)
         with web_app(cfg) as (app, api):
             requests: list[bool] = []
-            app._apply_mute_state = lambda muted, **_kw: (requests.append(muted), setattr(app, "current_want_mute", muted))
+            app._apply_mute_state = fake(lambda muted, **_kw: (requests.append(muted), setattr(app, "current_want_mute", muted)))
             api.add_level("Stereo Madness", 30, "1")
             api.add_level("Off level", 30, "3")
             api.set_level_enabled("id:3", False)
@@ -2097,6 +2098,7 @@ class GDQuietTests(unittest.TestCase):
         ):
             region, label, problem = screen_reader.find_level_label_box("geometrydash.exe")
         self.assertEqual((label, problem), ("Back On Track (2)", ""))
+        region = some(region)
         self.assertEqual(region["kind"], "window_rel")
         # Box starts just left/above the label and is wider than the text.
         self.assertAlmostEqual(region["rx"] * 1920, 3, delta=1)
@@ -2389,7 +2391,7 @@ class GDQuietTests(unittest.TestCase):
             11: "",                                                   # chrome: default
             33: r"\\?\SWD#MMDEVAPI#REC#{e6327cad-dcec-4949-ae8a-991e976a79d2}",   # spotify: stuck
         }
-        policy.get_app_output = lambda pid: assigned.get(pid)
+        fake(policy).get_app_output = lambda pid: assigned.get(pid)
         procs = [SimpleNamespace(info={"name": n, "pid": p}) for n, p in
                  (("chrome.exe", 11), ("spotify.exe", 33), ("vlc.exe", 44))]
         assigned[44] = r"\\?\SWD#MMDEVAPI#OTHER#{e6327cad}"          # vlc: the user's own choice
@@ -2426,8 +2428,8 @@ class GDQuietTests(unittest.TestCase):
     def test_audio_controller_route_mode_and_web_settings(self) -> None:
         ctl = window_audio.AudioController()
         calls = []
-        ctl.route.apply = lambda sel: calls.append(("route", sorted(sel)))
-        ctl.apps.apply = lambda sel, mute, duck_to=None, force=False: calls.append(("apps", duck_to))
+        ctl.route.apply = fake(lambda sel: calls.append(("route", sorted(sel))))
+        ctl.apps.apply = fake(lambda sel, mute, duck_to=None, force=False: calls.append(("apps", duck_to)))
         ctl.route_mode = True
         ctl.apply(["chrome.exe"], True)
         ctl.apply(["chrome.exe"], True, duck_to=20.0)  # ducking can't be routed: duck the apps
@@ -2492,11 +2494,11 @@ class GDQuietTests(unittest.TestCase):
             try:
                 api = web_ui.WebApi(app)
                 self.assertEqual(api.get_live(), {"percent": None})
-                app._latest_reading = SimpleNamespace(percent=35.12)
+                app._latest_reading = fake(SimpleNamespace(percent=35.12))
                 self.assertEqual(api.get_live(), {"percent": 35.12})
                 # A one-frame gap keeps the last value instead of flashing "--".
                 app._last_percent_seen_at, app._last_percent_value = time.monotonic(), 35.12
-                app._latest_reading = SimpleNamespace(percent=None)
+                app._latest_reading = fake(SimpleNamespace(percent=None))
                 self.assertEqual(api.get_live(), {"percent": 35.12})
                 app._last_percent_seen_at = time.monotonic() - 5
                 self.assertEqual(api.get_live(), {"percent": None})   # really gone: show "--"
@@ -2592,7 +2594,7 @@ class GDQuietTests(unittest.TestCase):
 
         # Verify HTTP 403 rate-limit fallback for stable releases
         http_403 = urllib.error.HTTPError(
-            updater.RELEASES_API_URL, 403, "rate limit exceeded", {}, None
+            updater.RELEASES_API_URL, 403, "rate limit exceeded", email.message.Message(), None
         )
         web_json = json.dumps({"tag_name": "v4.3.2"}).encode()
         with patch("urllib.request.urlopen", side_effect=[http_403, FakeResp(web_json)]):
@@ -2743,12 +2745,14 @@ class UnmuteOnDeathTests(unittest.TestCase):
     def test_off_by_default_in_the_debouncer_and_ignored_until_learned(self) -> None:
         deb = screen_reader.PercentStateDebouncer()
         t = 100.0
+        out = None
         for _ in range(100):  # a constant % (no movement learned): never counts as a death
             out = deb.update(60.0, threshold=50.0, unmute_at_100=True, now=t, unmute_on_death=True)
             t += 0.016
         self.assertEqual(out, (True, True))
         deb = screen_reader.PercentStateDebouncer()
         _out, t, pct = self.play(deb, 45.0, 0.05, 200, t0=100.0)
+        out = None
         for _ in range(60):  # setting off: the old behaviour, muted until the respawn
             out = deb.update(pct, threshold=50.0, unmute_at_100=True, now=t)
             t += 0.016
@@ -3057,7 +3061,7 @@ class RobustnessTests(unittest.TestCase):
         )
         with web_app(cfg) as (app, api):
             app._active_level_key, app._active_level_name = "id:14", "Clubstep (14)"
-            app.watcher.in_level = None
+            fake(app.watcher).in_level = None
             # No apps are selected, so muting changes nothing on this PC; current_want_mute
             # is GD Quiet's own decision.
             with patch("ctypes.windll.user32.MessageBeep"):
@@ -3068,7 +3072,7 @@ class RobustnessTests(unittest.TestCase):
                 app._on_screen_reading(reading(0.0, False))
                 app._on_screen_reading(reading(0.0, False))
                 self.assertIn("New best on Clubstep (14): 60%", app._alert["text"])
-                self.assertEqual(app.deaths.summary("id:14")["total"], 1)
+                self.assertEqual(some(app.deaths.summary("id:14"))["total"], 1)
                 # Practice: die at 70%, respawn at a checkpoint at 55%: past 50% but not muted.
                 for i in range(141):
                     app._on_screen_reading(reading(i * 0.5, i * 0.5 >= 50))
@@ -3078,7 +3082,7 @@ class RobustnessTests(unittest.TestCase):
                 self.assertFalse(app._run_allows_mute())
                 app._on_screen_reading(reading(55.2, True))
                 self.assertFalse(app.current_want_mute)
-                self.assertEqual(app.deaths.summary("id:14")["total"], 2)   # 60% and 70%
+                self.assertEqual(some(app.deaths.summary("id:14"))["total"], 2)   # 60% and 70%
                 # The option off: practice mutes like before.
                 api.set_setting("mute_only_full_runs", False)
                 self.assertTrue(app._run_allows_mute())
@@ -3169,8 +3173,8 @@ class RobustnessTests(unittest.TestCase):
 
             # Search again and the memory report.
             api.rescan_memory()
-            app.watcher.request_memory_rescan.assert_called_once()
-            app.watcher.memory_report.return_value = ["% reader: ok - Reading", "  found: ..."]
+            fake(app.watcher).request_memory_rescan.assert_called_once()
+            fake(app.watcher).memory_report.return_value = ["% reader: ok - Reading", "  found: ..."]
             report = api.get_memory_report()
             self.assertIn("memory report", report)
             self.assertIn("memory_read_speed: 'fast'", report)
@@ -3211,7 +3215,7 @@ class RobustnessTests(unittest.TestCase):
         import web_ui
 
         with web_app() as (app, _api):
-            app.watcher = SimpleNamespace(in_level=True)
+            app.watcher = fake(SimpleNamespace(in_level=True))
             app.current_want_mute = True                     # mid-run, muted
             with (
                 patch.object(web_ui, "launcher_path", return_value=Path("C:/GD Quiet/GDQuiet.exe")),

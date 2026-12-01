@@ -264,7 +264,7 @@ class _CallbackHandler(BaseHTTPRequestHandler):
         self.wfile.write(page)
         type(self).result = params
 
-    def log_message(self, *_args: Any) -> None:
+    def log_message(self, format: str, *args: Any) -> None:   # quiet: no request logging
         pass
 
 

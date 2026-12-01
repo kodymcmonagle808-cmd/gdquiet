@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import sys
 import tempfile
 import unittest
@@ -10,6 +9,7 @@ from unittest.mock import patch
 APP_DIR = Path(__file__).resolve().parent.parent / "app"
 sys.path.insert(0, str(APP_DIR))
 import _isolation  # noqa: E402,F401  (temp APPDATA, no log file, no game access)
+from _helpers import fake  # noqa: E402
 
 import level_sync  # noqa: E402
 from level_sync import fingerprint, merge_levels  # noqa: E402
@@ -105,7 +105,7 @@ class MergeTests(unittest.TestCase):
 
     def test_bad_remote_data_is_ignored(self) -> None:
         remote = {"id:1": "not a dict", "id:2": {**lvl("B", 5), "updated_at": "garbage"}}
-        levels, _d, _s = merge_levels({}, {}, {}, remote, {"id:3": "x"}, now=1.0)
+        levels, _d, _s = merge_levels({}, {}, {}, remote, fake({"id:3": "x"}), now=1.0)   # a damaged deletion time
         self.assertEqual(list(levels), ["id:2"])
 
 
@@ -151,7 +151,7 @@ class LevelSyncTests(unittest.TestCase):
             store["profiles"] = new
             return True
 
-        sync = level_sync.LevelSync(FakeAuth(), state_dir or Path(self.tmp.name), lambda: store["profiles"], replace)
+        sync = level_sync.LevelSync(fake(FakeAuth()), state_dir or Path(self.tmp.name), lambda: store["profiles"], replace)
         return sync, store
 
     def test_two_pcs_converge(self) -> None:
@@ -189,11 +189,11 @@ class LevelSyncTests(unittest.TestCase):
 
     def test_signed_out_and_errors_are_reported(self) -> None:
         sync, _store = self.make_pc({})
-        sync._auth = FakeAuth(signed_in=False)
+        sync._auth = fake(FakeAuth(signed_in=False))
         self.assertFalse(sync.sync_once())
         self.assertEqual(sync.to_state()["status"], "signed_out")
 
-        sync._auth = FakeAuth()
+        sync._auth = fake(FakeAuth())
         with patch.object(level_sync, "fetch_remote", side_effect=level_sync.SyncError("Can't reach Supabase: offline")):
             self.assertFalse(sync.sync_once())
         st = sync.to_state()

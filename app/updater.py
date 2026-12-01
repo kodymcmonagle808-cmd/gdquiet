@@ -15,10 +15,11 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "6.2.0"
+APP_VERSION = "6.2.1"
 PATCH_NOTES = """
-- New in Settings: "Where GD Quiet reads from". Pick the screen (Windows OCR) or game memory for the %, the level ID and the level name, plus where stars, difficulty, best % and attempts come from, and what happens if game memory can't be read. Game memory still has to be unlocked on the Game memory tab first
-- Opening GD Quiet now always installs a waiting update first, even while Geometry Dash is open (nothing is muted yet, so it can't cut your audio mid-run)
+- Fixed: an unusual reply from GitHub could make the update check fail instead of just skipping that file
+- Fixed: the FPS counter on the Processing tab could hit an error if Geometry Dash reset while it was being read
+- Behind the scenes: cleaned up the code so it checks clean in VS Code, and removed unused code-signing steps from the release build
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
@@ -104,6 +105,18 @@ def is_newer_version(latest: str, current: str) -> bool:
 def is_prerelease_version(version_str: str) -> bool:
     _, pre = _version_parts(version_str)
     return pre is not None
+
+
+def _as_int(value: object) -> int:
+    """A whole number from GitHub's reply, or 0 if it isn't one."""
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, (int, float, str)):
+        try:
+            return int(value)
+        except (TypeError, ValueError, OverflowError):
+            return 0
+    return 0
 
 
 def _is_installer_asset_name(name: str) -> bool:
@@ -302,7 +315,8 @@ def check_for_update(
     release_url = str(data.get("html_url") or RELEASES_PAGE_URL)
     release_notes = str(data.get("body") or "").strip()
 
-    assets = data.get("assets") if isinstance(data.get("assets"), list) else []
+    raw_assets = data.get("assets")
+    assets = raw_assets if isinstance(raw_assets, list) else []
     asset = _select_exe_asset([a for a in assets if isinstance(a, dict)])
     if asset is None:
         return UpdateInfo(
@@ -320,7 +334,7 @@ def check_for_update(
 
     download_url = str(asset.get("browser_download_url") or "")
     asset_name = str(asset.get("name") or "GDQuiet-Setup.exe")
-    size_bytes = int(asset.get("size") or 0)
+    size_bytes = _as_int(asset.get("size"))
     digest = str(asset.get("digest") or "").strip()
     sha256 = digest[7:].strip().lower() if digest.lower().startswith("sha256:") else ""
 

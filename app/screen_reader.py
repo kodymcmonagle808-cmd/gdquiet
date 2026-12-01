@@ -205,7 +205,7 @@ def level_label_scan_area(
     label line closest to the middle of the box.
     """
     custom = isinstance(region, dict) and bool(region.get("kind"))
-    reg = region if custom else DEFAULT_LEVEL_LABEL_REGION
+    reg = region if custom and isinstance(region, dict) else DEFAULT_LEVEL_LABEL_REGION
     resolved = compute_region_rect(reg, target_process)
     if resolved is None or resolved[0] is None:
         return None, None
@@ -382,7 +382,8 @@ def _prepare_ocr_gray(
     if img.width < 4 or img.height < 4:
         return None, None
     ink = _extract_ink(img, luma_fallback=luma_fallback)
-    if ink.getextrema()[0] >= 245:
+    lowest = ink.getextrema()[0]   # a grayscale image: (min, max)
+    if isinstance(lowest, (int, float)) and lowest >= 245:
         return None, None
     bbox = ink.point(_DARK_INK_MASK).getbbox()
     if bbox is None:

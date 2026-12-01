@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import random
 import sys
 import tempfile
@@ -10,6 +9,7 @@ from pathlib import Path
 APP_DIR = Path(__file__).resolve().parent.parent / "app"
 sys.path.insert(0, str(APP_DIR))
 import _isolation  # noqa: E402,F401  (temp APPDATA, no log file, no game access)
+from _helpers import some  # noqa: E402
 
 from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 
@@ -51,7 +51,7 @@ class FontReaderTests(unittest.TestCase):
             text = f"{rng.uniform(0, 100):.2f}%"
             found = reader.read(ink(frame(text, bg=(rng.randint(10, 90), rng.randint(40, 160), 180))))
             self.assertIsNotNone(found, text)
-            self.assertEqual(found[0], text)
+            self.assertEqual(some(found)[0], text)
 
     def test_unsure_or_unknown_text_is_not_read(self) -> None:
         reader = fr.FontPercentReader()

@@ -7,8 +7,7 @@ on:
 jobs:
   app:
     runs-on: windows-latest
-    # Room for the manual SignPath approval (GitHub caps jobs at 6 hours).
-    timeout-minutes: 300
+    timeout-minutes: 60
     outputs:
       build_installer: ${{ steps.inst.outputs.build }}
       fingerprint: ${{ steps.inst.outputs.fingerprint }}
@@ -95,41 +94,6 @@ jobs:
           $notes = python -c "import sys; sys.path.insert(0, 'app'); from updater import PATCH_NOTES; print(PATCH_NOTES)"
           $notes | Out-File -FilePath dist/patch_notes.txt -Encoding utf8
 
-      # ---- Code signing (SignPath Foundation, free for open source) ----
-      # Runs only once the SIGNPATH_ORGANIZATION_ID repository variable and the
-      # SIGNPATH_API_TOKEN secret are set; until then releases stay unsigned.
-      # Only the downloaded installer is signed: SmartScreen checks downloaded
-      # files, and GDQuiet.exe is unpacked by the installer, not downloaded.
-      # Each signing request waits for a manual approval in SignPath.
-      - name: Upload unsigned installer for signing
-        id: unsigned
-        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' && steps.inst.outputs.build == 'true' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: unsigned-setup
-          path: dist/GDQuiet-Setup.exe
-      - name: Sign installer with SignPath
-        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' && steps.inst.outputs.build == 'true' }}
-        uses: signpath/github-action-submit-signing-request@v2
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'gdquiet' }}
-          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
-          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
-          wait-for-completion-timeout-in-seconds: 14400
-          output-artifact-directory: signed
-      - name: Use signed installer
-        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' && steps.inst.outputs.build == 'true' }}
-        shell: pwsh
-        run: |
-          $signed = Get-ChildItem -Path signed -Recurse -Filter GDQuiet-Setup.exe | Select-Object -First 1
-          if (-not $signed) { throw "SignPath did not return GDQuiet-Setup.exe" }
-          $sig = Get-AuthenticodeSignature $signed.FullName
-          Write-Host "Signature: $($sig.Status) by $($sig.SignerCertificate.Subject)"
-          if ($sig.Status -ne 'Valid') { throw "Signed installer failed verification: $($sig.Status)" }
-          Copy-Item $signed.FullName dist/GDQuiet-Setup.exe -Force
-
       - uses: actions/upload-artifact@v7
         with:
           name: app
@@ -191,8 +155,6 @@ jobs:
           PY
       - name: Build release body
         shell: bash
-        env:
-          SIGNED: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
         run: |
           NOTES=""
           if [ -f out/patch_notes.txt ]; then
@@ -209,10 +171,8 @@ jobs:
             echo ""
             echo "### Install GD Quiet"
             echo "Download and run **\`GDQuiet-Setup.exe\`** (always at https://github.com/${{ github.repository }}/releases/download/installer/GDQuiet-Setup.exe). It's the same installer every time: GD Quiet updates itself whenever you open it, so you only ever need it once."
-            if [ "$SIGNED" != "true" ]; then
-              echo ""
-              echo "If Windows shows **\"Windows protected your PC\"**, click **More info**, then **Run anyway**. The installer isn't code-signed yet, so Windows doesn't recognise it."
-            fi
+            echo ""
+            echo "If Windows shows **\"Windows protected your PC\"**, click **More info**, then **Run anyway**. The installer isn't code-signed yet, so Windows doesn't recognise it."
             # Below the install steps, so no version of the in-app update banner
             # shows it (they all cut the notes off there). GD Quiet 4.9.8 and newer
             # build the list themselves, only when versions were skipped.
@@ -231,7 +191,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           FP: ${{ needs.app.outputs.fingerprint }}
-          SIGNED: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
         run: |
           {
             echo "## Download GD Quiet"
@@ -239,10 +198,8 @@ jobs:
             echo "Download **\`GDQuiet-Setup.exe\`** below and run it."
             echo ""
             echo "This installer never changes: GD Quiet checks for updates and installs them every time you open it, so you only need to download this once. Each version's patch notes are on the [releases page](https://github.com/$REPO/releases)."
-            if [ "$SIGNED" != "true" ]; then
-              echo ""
-              echo "If Windows shows **\"Windows protected your PC\"**, click **More info**, then **Run anyway**."
-            fi
+            echo ""
+            echo "If Windows shows **\"Windows protected your PC\"**, click **More info**, then **Run anyway**."
             echo ""
             echo "<!-- launcher-fingerprint: $FP -->"
           } > out/installer_body.md

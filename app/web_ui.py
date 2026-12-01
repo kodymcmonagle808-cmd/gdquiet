@@ -605,8 +605,9 @@ class GDQuietWebApp:
             pystray.MenuItem("Exit", lambda _i, _item: self._exit_from_tray()),
         )
         try:
-            self.tray_icon = pystray.Icon("gdquiet", tray_img, "GD Quiet", menu)
-            threading.Thread(target=self.tray_icon.run, daemon=True).start()
+            icon = pystray.Icon("gdquiet", tray_img, "GD Quiet", menu)
+            self.tray_icon = icon
+            threading.Thread(target=icon.run, daemon=True).start()
         except Exception:
             self.tray_icon = None
 
@@ -2076,6 +2077,8 @@ class GDQuietWebApp:
                     ),
                     wanted,
                 )
+        if not key:
+            return
         stars = getattr(label, "stars", None)
         difficulty = getattr(label, "difficulty", None)
         self._remember_difficulty(key, stars, difficulty)
@@ -2880,10 +2883,11 @@ class GDQuietWebApp:
     def rescan_memory(self) -> dict[str, Any]:
         """"Search again": find everything in Geometry Dash's memory from scratch."""
         watcher = getattr(self, "watcher", None)
-        try:
-            watcher.request_memory_rescan()
-        except Exception:
-            pass
+        if watcher is not None:
+            try:
+                watcher.request_memory_rescan()
+            except Exception:
+                pass
         self.perf.request_rescan()
         log().info("Game memory: searching again")
         self._footer_message = "Searching Geometry Dash's memory again..."
@@ -2898,6 +2902,8 @@ class GDQuietWebApp:
         lines.append("")
         watcher = getattr(self, "watcher", None)
         try:
+            if watcher is None:
+                raise RuntimeError("not started")
             lines += [str(line) for line in watcher.memory_report()]
         except Exception as exc:
             lines.append(f"(readers unavailable: {exc})")

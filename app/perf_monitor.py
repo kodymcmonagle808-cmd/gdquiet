@@ -160,12 +160,15 @@ class FrameCounter:
             if not self._locate():
                 self._failed_at = time.monotonic()
                 return None
+        director = self._director
+        if director is None:
+            return None
         r = self.reader
-        if not r._ensure_process() or r._qword(self._director) != self._vtable:
+        if not r._ensure_process() or r._qword(director) != self._vtable:
             self._director = None
             self._failed_at = 0.0
             return None
-        raw = r._read(self._director + (self._offset or 0), 4)
+        raw = r._read(director + (self._offset or 0), 4)
         return struct.unpack("<I", raw)[0] if raw and len(raw) == 4 else None
 
 
@@ -185,7 +188,7 @@ def measure_ping(host: str = PING_HOST, port: int = PING_PORT, timeout: float = 
     try:
         address = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)[0][4]
         start = time.perf_counter()
-        with socket.create_connection(address[:2], timeout=timeout):
+        with socket.create_connection((str(address[0]), int(address[1])), timeout=timeout):
             pass
         return round((time.perf_counter() - start) * 1000.0, 1)
     except OSError:
@@ -271,7 +274,7 @@ class PerformanceStats:
         levels.sort(key=lambda r: (r["lag_pct"] or 0.0, r["spikes"]), reverse=True)
         return {
             "current_fps": round(self.current_fps, 1) if self.current_fps is not None else None,
-            "target_fps": round(self.target_fps(), 1) if self.target_fps() is not None else None,
+            "target_fps": round(target, 1) if (target := self.target_fps()) is not None else None,
             "history": [[round(t - now, 2), round(fps, 1), playing] for t, fps, playing in self.history],
             "session": self.summary(self.session),
             "levels": levels,
@@ -322,10 +325,11 @@ class PerformanceMonitor:
         counter = self._counter
         if counter is None:
             return [f"FPS counter: {self._status} {self._message}".rstrip()]
-        found = counter._director is not None
+        director = counter._director
+        found = director is not None
         return [
             f"FPS counter: {'found' if found else 'not found'} ({self._status}) {counter.message}".rstrip(),
-            f"  director {hex(counter._director) if found else '-'}, frames at +"
+            f"  director {hex(director) if director is not None else '-'}, frames at +"
             f"{hex(counter._offset) if counter._offset is not None else '-'}",
         ]
 

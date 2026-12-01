@@ -215,7 +215,7 @@ class OverlayServer:
         class Handler(BaseHTTPRequestHandler):
             server_version = "GDQuietOverlay"
 
-            def log_message(self, _format: str, *_args: Any) -> None:
+            def log_message(self, format: str, *args: Any) -> None:   # quiet: no request logging
                 return
 
             def _send(self, status: int, body: bytes, content_type: str) -> None:

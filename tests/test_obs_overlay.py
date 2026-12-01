@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 import sys
 import unittest
 from pathlib import Path
@@ -11,6 +10,7 @@ from urllib.request import Request, urlopen
 APP_DIR = Path(__file__).resolve().parent.parent / "app"
 sys.path.insert(0, str(APP_DIR))
 import _isolation  # noqa: E402,F401  (temp APPDATA, no log file, no game access)
+from _helpers import some  # noqa: E402
 
 from obs_overlay import OverlayServer  # noqa: E402
 import config  # noqa: E402
@@ -54,7 +54,7 @@ class ObsOverlayTests(unittest.TestCase):
             status = json.loads(response.read())
         self.assertEqual(status["percent"], 47.5)
         self.assertEqual(status["threshold"], 60.0)
-        self.assertEqual(self.server._server.server_address[0], "127.0.0.1")
+        self.assertEqual(some(self.server._server).server_address[0], "127.0.0.1")
 
     def test_accepts_valid_watch_and_threshold_controls(self) -> None:
         for payload in (
