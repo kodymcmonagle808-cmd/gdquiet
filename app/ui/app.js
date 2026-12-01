@@ -1048,7 +1048,9 @@
     $("ov-off").hidden = running;
     frame.hidden = !running;
     $("ov-preview-hint").textContent = running ? "Live: this is what OBS shows" : "";
-    const want = running ? `${obs.url}?preview=1` : "";
+    // Only load the preview while the OBS tab is open (it polls the overlay twice a second).
+    const visible = $("view-obs").classList.contains("on");
+    const want = running && visible ? `${obs.url}?preview=1` : "";
     if (frame.dataset.src !== want) {
       frame.dataset.src = want;
       frame.src = want || "about:blank";
@@ -1122,6 +1124,7 @@
     if (page === "processing") perfLoop();
     if (page === "mixer") mixerLoop();
     if (page === "obs") requestAnimationFrame(ovScale);
+    if (latestState) renderOverlay(latestState); // load or unload the preview right away
     clearTimeout(appsRefreshTimer);
     if (page === "apps" || page === "mixer") appsRefreshTimer = setTimeout(appsRefreshLoop, 1500);
 

@@ -1228,6 +1228,8 @@ class ScreenReading:
     level_detection_error: str | None = None
     consecutive_missed_reads: int = 0
     level_label_raw: str | None = None
+    # The % has stopped moving (you died or paused): from the debouncer.
+    stalled: bool = False
 
 
 class ScreenTestSession:
@@ -1982,6 +1984,7 @@ class ScreenPercentWatcher:
                                     level_detection_error=level_detection_error,
                                     consecutive_missed_reads=consecutive_missed_reads,
                                     level_label_raw=level_label_raw,
+                                    stalled=self._debouncer.stalled,
                                 )
                             )
                             memory_wait = MEMORY_READ_WAIT_S.get(str(cfg.get("memory_read_speed") or "normal"), play_wait_s)
@@ -2124,6 +2127,7 @@ class ScreenPercentWatcher:
                             level_detection_error=level_detection_error,
                             consecutive_missed_reads=consecutive_missed_reads,
                             level_label_raw=level_label_raw,
+                            stalled=self._debouncer.stalled,
                         )
                     )
                     self._stop.wait(play_wait_s if is_playing else idle_wait_s)

@@ -360,6 +360,9 @@ def stage_volume_for(percent: float | None, threshold: float, stages: Any) -> fl
         if at is None or vol is None or at >= threshold or percent < at:
             continue
         volume = vol   # stages are sorted by "at": the last one reached wins
+    if percent >= threshold:
+        # Past the mute %: the mute (or, after the mute zone, dying or 100%, full volume) takes over.
+        return None
     return volume if volume is not None and volume < 100.0 else None
 
 
@@ -2657,6 +2660,7 @@ class GDQuietWebApp:
         with self.cfg_lock:
             watch_enabled = bool(self.cfg.get("watch_enabled", True))
             remute_interval_s = max(0.1, min(5.0, float(self.cfg.get("remute_interval_s", 0.4))))
+            unmute_on_death = bool(self.cfg.get("unmute_on_death", True))
             sound_feedback = bool(self.cfg.get("sound_feedback", False))
             fade_mode = str(self.cfg.get("fade_in_mode", "off"))
             stages = list(self.cfg.get("mute_stages") or [])
@@ -2683,6 +2687,9 @@ class GDQuietWebApp:
                 # The % went unreadable for a moment mid-run: keep apps where they
                 # are instead of letting audio blip back up.
                 stage_volume, fade_volume = self._current_stage, self._current_fade_volume
+            if unmute_on_death and reading.stalled:
+                # Died (the % stopped) before the mute %: audio comes back now, like it does past it.
+                stage_volume = fade_volume = None
 
         now_m = time.monotonic()
         if reading.percent is not None:
@@ -2720,6 +2727,11 @@ class GDQuietWebApp:
         elif effective_mute and (now_m - self._last_audio_enforce_at) >= remute_interval_s:
             self._last_audio_enforce_at = now_m
             self._apply_mute_state(True, force_reapply=True)
+        elif stage_volume is not None and (now_m - self._last_audio_enforce_at) >= remute_interval_s:
+            # A step holds one volume for a while: re-apply it now and then too, so a
+            # sound that starts mid-step (a new video or tab) is turned down as well.
+            self._last_audio_enforce_at = now_m
+            self._apply_mute_state(False, force_reapply=True, fade_volume=fade_volume, stage_volume=stage_volume)
 
         self._track_stats(reading, testing)
 

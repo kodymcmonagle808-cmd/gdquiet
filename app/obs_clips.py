@@ -262,6 +262,7 @@ class ObsClipper:
         self._log = log
         self._lock = threading.Lock()
         self._busy = False
+        self._queue: list[tuple[float, str, str | None, str | None]] = []
         self.status: dict[str, Any] = {"ok": None, "message": "", "at": 0.0}
 
     def _set(self, ok: bool | None, message: str) -> None:
@@ -302,57 +303,70 @@ class ObsClipper:
         except ObsError:
             return ""   # none saved yet this OBS session
 
+    MAX_QUEUED = 3
+
     def save_clip(
         self, reason: str, delay_s: float = CLIP_DELAY_S, rename_to: str | None = None, folder: str | None = None,
     ) -> bool:
-        """Save a clip in the background. False if one is already being saved.
+        """Save a clip in the background. Clips asked for while one is still being
+        saved wait their turn (up to MAX_QUEUED); False if the queue is full.
 
         With `rename_to`, the saved file gets that name (its date and time are
         added, and the extension kept); with `folder`, it goes into that
         sub-folder of OBS's recording folder.
         """
         with self._lock:
-            if self._busy:
+            if len(self._queue) >= self.MAX_QUEUED:
                 return False
+            # The delay counts from now, not from when the clip before it finishes.
+            self._queue.append((time.monotonic() + max(0.0, delay_s), reason, rename_to, folder))
+            if self._busy:
+                return True
             self._busy = True
 
-        def work() -> None:
-            try:
-                time.sleep(max(0.0, delay_s))
-                with self._open() as obs:
-                    if not obs.request("GetReplayBufferStatus").get("outputActive"):
-                        obs.request("StartReplayBuffer")
-                        self._set(False, f"Missed the {reason} clip: OBS's Replay Buffer was off. It's on now, so the next one saves.")
-                        return
-                    before = self._last_replay(obs) if rename_to else ""
-                    obs.request("SaveReplayBuffer")
-                    if not rename_to:
-                        self._set(True, f"Saved a clip: {reason}.")
-                        return
-                    # OBS writes the file after answering: wait until it reports the new one.
-                    saved = ""
-                    end = time.monotonic() + 15.0
-                    while time.monotonic() < end:
-                        saved = self._last_replay(obs)
-                        if saved and saved != before:
-                            break
-                        time.sleep(0.3)
-                    if not saved or saved == before:
-                        self._set(True, f"Saved a clip: {reason} (OBS didn't say where, so it keeps OBS's name).")
-                        return
-                stamp = time.strftime("%Y-%m-%d %H-%M")
-                try:
-                    final = rename_clip(saved, f"{rename_to} {stamp}", folder)
-                    self._set(True, f"Saved a clip: {final.name}")
-                except OSError as exc:
-                    self._set(True, f"Saved a clip: {reason}, but couldn't rename it ({exc}).")
-            except ObsError as exc:
-                self._set(False, f"Couldn't save the {reason} clip. {exc}")
-            except Exception as exc:   # never let a clip break anything else
-                self._set(False, f"Couldn't save the {reason} clip: {exc}")
-            finally:
+        def drain() -> None:
+            while True:
                 with self._lock:
-                    self._busy = False
+                    if not self._queue:
+                        self._busy = False
+                        return
+                    due, reason, rename_to, folder = self._queue.pop(0)
+                time.sleep(max(0.0, due - time.monotonic()))
+                self._save_one(reason, rename_to, folder)
 
-        threading.Thread(target=work, daemon=True, name="GDQuiet-OBS-Clip").start()
+        threading.Thread(target=drain, daemon=True, name="GDQuiet-OBS-Clip").start()
         return True
+
+    def _save_one(self, reason: str, rename_to: str | None, folder: str | None) -> None:
+        try:
+            with self._open() as obs:
+                if not obs.request("GetReplayBufferStatus").get("outputActive"):
+                    obs.request("StartReplayBuffer")
+                    self._set(False, f"Missed the {reason} clip: OBS's Replay Buffer was off. It's on now, so the next one saves.")
+                    return
+                before = self._last_replay(obs) if rename_to else ""
+                obs.request("SaveReplayBuffer")
+                if not rename_to:
+                    self._set(True, f"Saved a clip: {reason}.")
+                    return
+                # OBS writes the file after answering: wait until it reports the new one.
+                saved = ""
+                end = time.monotonic() + 15.0
+                while time.monotonic() < end:
+                    saved = self._last_replay(obs)
+                    if saved and saved != before:
+                        break
+                    time.sleep(0.3)
+            if not saved or saved == before:
+                self._set(True, f"Saved a clip: {reason} (OBS didn't say where, so it keeps OBS's name).")
+                return
+            stamp = time.strftime("%Y-%m-%d %H-%M")
+            try:
+                final = rename_clip(saved, f"{rename_to} {stamp}", folder)
+                self._set(True, f"Saved a clip: {final.name}")
+            except OSError as exc:
+                self._set(True, f"Saved a clip: {reason}, but couldn't rename it ({exc}).")
+        except ObsError as exc:
+            self._set(False, f"Couldn't save the {reason} clip. {exc}")
+        except Exception as exc:   # never let a clip break anything else
+            self._set(False, f"Couldn't save the {reason} clip: {exc}")

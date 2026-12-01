@@ -113,7 +113,8 @@ _CONFIG_KEYS = (
     "auto_deafen", "level_label_enabled", "level_label_region", "level_auto_add",
     "level_only_mute", "obs_overlay_enabled", "auto_check_updates", "mute_until_percent",
     "memory_reading_accepted", "memory_gd_version", "level_demons_only", "mute_only_full_runs",
-    "app_mute_volumes",
+    "app_mute_volumes", "mute_stages", "pause_apps", "obs_clip_enabled", "obs_clip_rename", "obs_clip_folders",
+    "obs_ws_port", "level_group_startpos", "overlay_style",
 )
 
 

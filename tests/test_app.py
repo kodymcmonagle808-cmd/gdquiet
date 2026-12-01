@@ -3492,7 +3492,9 @@ class StagesLevelsClipsTests(unittest.TestCase):
         self.assertIsNone(web_ui.stage_volume_for(20.0, 50.0, stages))
         self.assertEqual(web_ui.stage_volume_for(30.0, 50.0, stages), 70.0)
         self.assertEqual(web_ui.stage_volume_for(47.0, 50.0, stages), 40.0)
-        self.assertEqual(web_ui.stage_volume_for(85.0, 50.0, stages), 40.0)   # 80 is past the threshold
+        # Past the mute % steps no longer apply: after the mute zone, a death or 100%, audio is fully back.
+        self.assertIsNone(web_ui.stage_volume_for(85.0, 50.0, stages))
+        self.assertIsNone(web_ui.stage_volume_for(50.0, 50.0, stages))
         self.assertIsNone(web_ui.stage_volume_for(None, 50.0, stages))
 
     def test_stages_never_go_below_an_apps_own_level(self) -> None:
@@ -3620,6 +3622,80 @@ class StartposGroupTests(unittest.TestCase):
             rows = {r["key"]: r for r in api.set_setting("level_group_startpos", True)["levels"]}
         self.assertEqual((rows["id:2"]["parent"], rows["id:2"]["startpos"]), ("id:1", True))
         self.assertEqual((rows["id:1"]["parent"], rows["id:1"]["startpos"]), ("", False))
+
+
+class DeepReviewTests(unittest.TestCase):
+    """Bugs from the v6.4.3 review: steps after the mute %, steps on death, steps re-applied, clip queue."""
+
+    def setUp(self) -> None:
+        import web_ui
+
+        tray = patch.object(web_ui.GDQuietWebApp, "_start_tray_icon")
+        tray.start()
+        self.addCleanup(tray.stop)
+
+    def _calls(self, cfg_extra: dict, frames: list) -> list:
+        cfg = dict(config.DEFAULT_CONFIG, mute_at_percent=50.0, **cfg_extra)
+        with web_app(cfg) as (app, _api):
+            calls: list = []
+
+            def record(muted, force_reapply=False, fade_volume=None, stage_volume=None):
+                calls.append((muted, stage_volume, force_reapply))
+                app.current_want_mute = muted   # what the real one keeps track of
+                app._current_fade_volume = None if muted else fade_volume
+                app._current_stage = None if muted else stage_volume
+
+            app._apply_mute_state = fake(record)
+            for pct, should, kw in frames:
+                app._on_screen_reading(reading(pct, should, **kw))
+        return calls
+
+    def test_audio_is_fully_back_after_the_mute_zone(self) -> None:
+        calls = self._calls({"mute_until_percent": 80.0, "mute_stages": [{"at": 30, "volume": 60}]},
+                            [(55.0, True, {}), (85.0, False, {})])
+        self.assertEqual(calls[-1][:2], (False, None))   # it used to come back at only 60%
+
+    def test_a_death_during_a_step_brings_audio_back(self) -> None:
+        calls = self._calls({"mute_stages": [{"at": 30, "volume": 60}]},
+                            [(35.0, False, {}), (35.0, False, {"stalled": True})])
+        self.assertEqual(calls, [(False, 60.0, False), (False, None, False)])
+        # Without "restore as soon as you die", the step stays until the respawn.
+        calls = self._calls({"mute_stages": [{"at": 30, "volume": 60}], "unmute_on_death": False},
+                            [(35.0, False, {}), (35.0, False, {"stalled": True})])
+        self.assertEqual(calls, [(False, 60.0, False)])
+
+    def test_a_step_is_reapplied_for_sounds_that_start_during_it(self) -> None:
+        import web_ui
+
+        cfg = dict(config.DEFAULT_CONFIG, mute_at_percent=50.0, remute_interval_s=0.1,
+                   mute_stages=[{"at": 30, "volume": 60}])
+        with web_app(cfg) as (app, _api):
+            calls: list = []
+            app._apply_mute_state = fake(lambda muted, **kw: calls.append((muted, kw.get("stage_volume"), kw.get("force_reapply", False))))
+            app._on_screen_reading(reading(35.0, False))
+            app._current_stage = 60.0   # what _apply_mute_state would have stored
+            web_ui.time.sleep(0.15)
+            app._on_screen_reading(reading(35.5, False))
+        self.assertEqual(calls[-1], (False, 60.0, True))
+
+    def test_clips_wait_their_turn_instead_of_being_dropped(self) -> None:
+        import obs_clips
+
+        clipper = obs_clips.ObsClipper(lambda: (1, ""))
+        done: list[str] = []
+        clipper._save_one = fake(lambda reason, rename_to, folder: (web_app and done.append(reason)))
+        self.assertTrue(clipper.save_clip("first", delay_s=0.05))
+        self.assertTrue(clipper.save_clip("second", delay_s=0))
+        self.assertTrue(wait_until(lambda: done == ["first", "second"]))
+        self.assertTrue(wait_until(lambda: not clipper._busy))
+
+    def test_diagnostics_list_the_new_settings_but_not_the_obs_password(self) -> None:
+        import diagnostics
+
+        cfg = dict(config.DEFAULT_CONFIG, mute_stages=[{"at": 30, "volume": 60}], obs_ws_password_enc="SECRETBLOB")
+        text = diagnostics.build_report("9.9.9", cfg, {}, {})
+        self.assertIn("mute_stages: [{'at': 30, 'volume': 60}]", text)
+        self.assertNotIn("SECRETBLOB", text)
 
 
 class BugFixTests(unittest.TestCase):
