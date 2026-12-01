@@ -298,5 +298,46 @@ class RunTests(unittest.TestCase):
             self.assertNotIn("_PYI_ARCHIVE_FILE", kwargs["env"])
 
 
+class HandOffTests(unittest.TestCase):
+    """Opening the app directly (a taskbar pin) goes through the launcher, so it updates."""
+
+    def _run(self, env: dict, launcher: Path | None = Path("C:/GD Quiet/GDQuiet.exe"), packaged: bool = True):
+        import gdquiet
+        import updater
+
+        with (
+            patch.dict("os.environ", env, clear=True),
+            patch.object(updater, "is_packaged_executable", return_value=packaged),
+            patch.object(updater, "launcher_path", return_value=launcher),
+            patch.object(gdquiet.subprocess, "Popen") as popen,
+            patch.object(gdquiet.sys, "argv", ["GDQuietApp.exe", "--autostart"]),
+        ):
+            handed = gdquiet.hand_off_to_launcher()
+        return handed, popen
+
+    def test_direct_start_hands_off_to_the_launcher_with_its_arguments(self) -> None:
+        handed, popen = self._run({"PATH": "x", "_PYI_APPLICATION_HOME_DIR": "y"})
+        self.assertTrue(handed)
+        args, kwargs = popen.call_args
+        self.assertEqual(args[0], [str(Path("C:/GD Quiet/GDQuiet.exe")), "--autostart"])
+        self.assertEqual(kwargs["env"].get("GDQUIET_HANDOFF"), "1")
+        self.assertNotIn("_PYI_APPLICATION_HOME_DIR", kwargs["env"])
+
+    def test_no_hand_off_when_opened_by_the_launcher_or_it_could_loop(self) -> None:
+        for env in ({"GDQUIET_LAUNCHER": "C:/GD Quiet/GDQuiet.exe"}, {"GDQUIET_LAUNCHER": ""}, {"GDQUIET_HANDOFF": "1"}):
+            handed, popen = self._run(env)
+            self.assertFalse(handed, env)
+            popen.assert_not_called()
+
+    def test_no_hand_off_without_a_launcher_or_from_source(self) -> None:
+        self.assertFalse(self._run({}, launcher=None)[0])
+        self.assertFalse(self._run({}, packaged=False)[0])
+
+    def test_launcher_sets_the_variable_the_app_checks(self) -> None:
+        with patch.object(L.subprocess, "Popen") as popen:
+            L.start_app(Path("C:/x"), [])
+        self.assertIn("GDQUIET_LAUNCHER", popen.call_args.kwargs["env"])
+
+
 if __name__ == "__main__":
     unittest.main()
