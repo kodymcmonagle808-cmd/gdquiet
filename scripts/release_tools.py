@@ -42,20 +42,40 @@ def fingerprint() -> str:
     return h.hexdigest()[:20]
 
 
+def launcher_version() -> int:
+    """LAUNCHER_VERSION from app/launcher.py."""
+    import re
+
+    match = re.search(r"^LAUNCHER_VERSION = (\d+)", (ROOT / "app" / "launcher.py").read_text(encoding="utf-8"), re.M)
+    if not match:
+        raise SystemExit("app/launcher.py has no LAUNCHER_VERSION")
+    return int(match.group(1))
+
+
 def package(version: str) -> None:
+    """dist/GDQuiet-App.zip and dist/bundled/: the app, its version, and (so GD
+    Quiet can update the launcher itself) launcher/GDQuiet.exe with its version."""
     dist = ROOT / "dist"
     exe = dist / "GDQuietApp.exe"
+    launcher = dist / "launcher" / "GDQuiet.exe"
     if not exe.is_file():
         raise SystemExit("dist/GDQuietApp.exe is missing")
+    if not launcher.is_file():
+        raise SystemExit("dist/launcher/GDQuiet.exe is missing (build the launcher first)")
+    lver = str(launcher_version())
     with zipfile.ZipFile(dist / "GDQuiet-App.zip", "w", zipfile.ZIP_DEFLATED) as zf:
         zf.write(exe, "GDQuietApp.exe")
         zf.writestr("version.txt", version)
+        zf.write(launcher, "launcher/GDQuiet.exe")
+        zf.writestr("launcher/version.txt", lver)
     bundled = dist / "bundled"
     shutil.rmtree(bundled, ignore_errors=True)
-    bundled.mkdir(parents=True)
+    (bundled / "launcher").mkdir(parents=True)
     shutil.copy2(exe, bundled / "GDQuietApp.exe")
     (bundled / "version.txt").write_text(version, encoding="utf-8")
-    print(f"Packaged GD Quiet {version}")
+    shutil.copy2(launcher, bundled / "launcher" / "GDQuiet.exe")
+    (bundled / "launcher" / "version.txt").write_text(lver, encoding="utf-8")
+    print(f"Packaged GD Quiet {version} (launcher {lver})")
 
 
 if __name__ == "__main__":

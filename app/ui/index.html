@@ -63,6 +63,10 @@
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 12.5l3.5-4 3 2.5 5.5-7"/><path d="M1.5 14.5h13"/></svg>
         <span>Processing</span>
       </button>
+      <button type="button" data-page="obs" id="nav-obs">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="6.2"/><circle cx="8" cy="8" r="2.4" fill="currentColor" stroke="none"/></svg>
+        <span>OBS</span>
+      </button>
       <button type="button" data-page="settings">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"/></svg>
         <span>Settings</span>
@@ -757,6 +761,114 @@
         </div>
       </section>
 
+      <!-- ==================== OBS ==================== -->
+      <section class="view" id="view-obs">
+        <div class="page-head">
+          <div class="head-meta">
+            <h1>OBS</h1>
+            <span class="head-sub">An overlay for your stream and clips of your best runs</span>
+          </div>
+          <span class="saved"><span class="saved-txt">Saved</span></span>
+        </div>
+
+        <div class="cols-cap">
+          <div class="stack">
+          <div class="panel-group">
+            <div class="panel-head-row">
+              <div class="panel-title">Overlay</div>
+              <span class="okbadge off" id="obs-status-badge"><span class="dot"></span><span id="obs-status-txt">Stopped</span></span>
+            </div>
+            <div class="panel pad">
+              <div class="urlrow">
+                <input class="inp" id="obs-url-input" value="" readonly aria-label="Browser source URL" />
+                <button type="button" class="btn ghost sm" id="obs-copy-btn">Copy URL</button>
+                <button type="button" class="btn ghost sm" id="obs-toggle-btn">Enable OBS overlay</button>
+                <button type="button" class="btn ghost sm" id="obs-preview-btn">Preview</button>
+              </div>
+            </div>
+          </div>
+
+            <div class="panel-group">
+              <div class="panel-head-row">
+                <div class="panel-title">Look</div>
+                <button type="button" class="btn ghost sm" id="ov-reset-btn">Reset look</button>
+              </div>
+              <div class="panel pad ov-look" id="ov-look">
+                <div class="ov-row">
+                  <span class="ov-label">Size</span>
+                  <div class="seg" id="ov-size" role="group" aria-label="Overlay size">
+                    <button type="button" data-size="full">Full <small>560 &times; 300</small></button>
+                    <button type="button" data-size="compact">Compact <small>360 &times; 150</small></button>
+                  </div>
+                </div>
+                <div class="ov-row">
+                  <span class="ov-label">Color</span>
+                  <div class="ov-swatches"><button type="button" class="ov-swatch" data-accent="#82d1e0" style="--sw:#82d1e0" title="Teal" aria-label="Teal"></button><button type="button" class="ov-swatch" data-accent="#4fb06d" style="--sw:#4fb06d" title="Green" aria-label="Green"></button><button type="button" class="ov-swatch" data-accent="#d9a441" style="--sw:#d9a441" title="Gold" aria-label="Gold"></button><button type="button" class="ov-swatch" data-accent="#d9625d" style="--sw:#d9625d" title="Red" aria-label="Red"></button><button type="button" class="ov-swatch" data-accent="#a78bfa" style="--sw:#a78bfa" title="Purple" aria-label="Purple"></button><button type="button" class="ov-swatch" data-accent="#f472b6" style="--sw:#f472b6" title="Pink" aria-label="Pink"></button><button type="button" class="ov-swatch" data-accent="#eceff4" style="--sw:#eceff4" title="White" aria-label="White"></button><label class="ov-swatch custom" title="Pick any color"><input type="color" id="ov-accent" aria-label="Overlay color" /></label></div>
+                </div>
+                <div class="ov-row">
+                  <span class="ov-label">Background</span>
+                  <input type="range" id="ov-bg" min="0" max="100" value="100" aria-label="Background opacity" />
+                  <span class="ov-bg-val" id="ov-bg-val">100%</span>
+                </div>
+                <div class="ov-label ov-show-label">Show</div>
+                <div class="ov-parts"><label class="ov-part"><input type="checkbox" data-ov-part="show_percent" /> <span>Percent</span></label><label class="ov-part"><input type="checkbox" data-ov-part="show_bar" /> <span>Progress bar</span></label><label class="ov-part"><input type="checkbox" data-ov-part="show_level" /> <span>Level name</span></label><label class="ov-part"><input type="checkbox" data-ov-part="show_difficulty" /> <span>Difficulty</span></label><label class="ov-part"><input type="checkbox" data-ov-part="show_best" /> <span>Best %</span></label><label class="ov-part"><input type="checkbox" data-ov-part="show_attempts" /> <span>Attempts</span></label><label class="ov-part"><input type="checkbox" data-ov-part="show_state" /> <span>Muted / clear state</span></label><label class="ov-part"><input type="checkbox" data-ov-part="show_threshold" /> <span>Threshold</span></label><label class="ov-part"><input type="checkbox" data-ov-part="show_controls" /> <span>Buttons (pause, threshold)</span></label></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="stack">
+            <div class="panel-group">
+              <div class="panel-head-row">
+                <div class="panel-title">Preview</div>
+                <span class="ov-hint" id="ov-preview-hint">Live: this is what OBS shows</span>
+              </div>
+              <div class="panel pad">
+                <div class="ov-stage" id="ov-stage">
+                  <iframe id="ov-frame" title="OBS overlay preview" tabindex="-1" hidden></iframe>
+                  <div class="ov-off" id="ov-off">
+                    <b>The overlay is off</b>
+                    <p>Turn it on to see the preview here and use it in OBS.</p>
+                    <button type="button" class="btn primary sm" id="ov-start-btn">Turn on the overlay</button>
+                  </div>
+                </div>
+                <p class="cap-note ov-howto">In OBS: <b>Sources</b> &rsaquo; <b>+</b> &rsaquo; <b>Browser</b>, paste the URL, and set the size shown under Size. Right-click it &rsaquo; <b>Interact</b> to use its buttons.</p>
+              </div>
+            </div>
+
+          <div class="panel-group">
+            <div class="panel-head-row">
+              <div class="panel-title">Auto-clips</div>
+              <span class="okbadge off" id="clip-badge"><span class="dot"></span><span id="clip-badge-txt">Off</span></span>
+            </div>
+            <div class="panel pad-rows clip-panel" id="clip-panel">
+              <div class="togrow">
+                <div><span>Save a clip automatically</span><span class="sub-desc">GD Quiet asks OBS to save its Replay Buffer (the last part of your recording, kept in memory) when something good happens, so you never miss it. Off until you turn it on.</span></div>
+                <button type="button" class="toggle" data-bool-key="obs_clip_enabled" aria-label="Save OBS clips automatically"></button>
+              </div>
+              <div class="clip-opts" id="clip-opts">
+                <div class="togrow"><span>On a new best</span><button type="button" class="toggle" data-bool-key="obs_clip_on_best" aria-label="Save a clip on a new best"></button></div>
+                <div class="togrow"><span>When you complete a level</span><button type="button" class="toggle" data-bool-key="obs_clip_on_complete" aria-label="Save a clip when you complete a level"></button></div>
+                <div class="togrow">
+                  <div><span>Name clips after the run</span><span class="sub-desc">Renames OBS's file to something like <code>Bloodbath 87% new best 2026-12-01 16-22.mkv</code>, in OBS's recording folder.</span></div>
+                  <button type="button" class="toggle" data-bool-key="obs_clip_rename" aria-label="Name clips after the run"></button>
+                </div>
+                <div class="togrow" id="clip-folders-row">
+                  <div><span>A folder for each level</span><span class="sub-desc">Puts each level's clips in its own folder there, like <code>Bloodbath\</code>.</span></div>
+                  <button type="button" class="toggle" data-bool-key="obs_clip_folders" aria-label="A folder for each level"></button>
+                </div>
+                <div class="setrow clip-row"><span class="l">OBS WebSocket port<span class="sub-desc">OBS: Tools &rsaquo; WebSocket Server Settings &rsaquo; Enable WebSocket server. The port is shown there (4455 unless you changed it).</span></span><div class="val"><input class="inp" data-num-key="obs_ws_port" inputmode="numeric" /></div><button type="button" class="apply" data-apply-key="obs_ws_port">Apply</button></div>
+                <div class="setrow clip-row"><span class="l">OBS WebSocket password<span class="sub-desc" id="clip-pass-desc">From Show Connect Info in the same window. Saved encrypted to your Windows account.</span></span><div class="val"><input class="inp clip-pass" id="clip-pass" type="password" autocomplete="off" placeholder="Not set" aria-label="OBS WebSocket password" /></div><button type="button" class="apply" id="clip-pass-btn">Save</button></div>
+                <div class="clip-test">
+                  <div class="clip-test-text"><span>Also turn on OBS's Replay Buffer</span><span class="sub-desc">OBS: Settings &rsaquo; Output &rsaquo; Replay Buffer. Test connects to OBS and starts the Replay Buffer if it's off.</span><span class="sub-desc clip-status" id="clip-status"></span></div>
+                  <button type="button" class="btn ghost sm" id="clip-test-btn">Test connection</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          </div>
+        </div>
+      </section>
+
       <section class="view" id="view-levels">
         <div class="page-head">
           <h1>Levels</h1>
@@ -1043,40 +1155,10 @@
 
         <div class="stack settings-wide">
           <div class="panel-group">
-            <div class="panel-head-row">
-              <div class="panel-title">OBS Studio overlay (560 &times; 300 browser source)</div>
-              <span class="okbadge off" id="obs-status-badge"><span class="dot"></span><span id="obs-status-txt">Stopped</span></span>
-            </div>
-            <div class="panel pad">
-              <div class="urlrow">
-                <input class="inp" id="obs-url-input" value="" readonly aria-label="Browser source URL" />
-                <button type="button" class="btn ghost sm" id="obs-copy-btn">Copy URL</button>
-                <button type="button" class="btn ghost sm" id="obs-toggle-btn">Enable OBS overlay</button>
-                <button type="button" class="btn ghost sm" id="obs-preview-btn">Preview</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="panel-group">
-            <div class="panel-head-row">
-              <div class="panel-title">OBS auto-clips</div>
-              <span class="okbadge off" id="clip-badge"><span class="dot"></span><span id="clip-badge-txt">Off</span></span>
-            </div>
-            <div class="panel pad-rows clip-panel" id="clip-panel">
-              <div class="togrow">
-                <div><span>Save a clip automatically</span><span class="sub-desc">GD Quiet asks OBS to save its Replay Buffer (the last part of your recording, kept in memory) when something good happens, so you never miss it. Off until you turn it on.</span></div>
-                <button type="button" class="toggle" data-bool-key="obs_clip_enabled" aria-label="Save OBS clips automatically"></button>
-              </div>
-              <div class="clip-opts" id="clip-opts">
-                <div class="togrow"><span>On a new best</span><button type="button" class="toggle" data-bool-key="obs_clip_on_best" aria-label="Save a clip on a new best"></button></div>
-                <div class="togrow"><span>When you complete a level</span><button type="button" class="toggle" data-bool-key="obs_clip_on_complete" aria-label="Save a clip when you complete a level"></button></div>
-                <div class="setrow clip-row"><span class="l">OBS WebSocket port<span class="sub-desc">OBS: Tools &rsaquo; WebSocket Server Settings &rsaquo; Enable WebSocket server. The port is shown there (4455 unless you changed it).</span></span><div class="val"><input class="inp" data-num-key="obs_ws_port" inputmode="numeric" /></div><button type="button" class="apply" data-apply-key="obs_ws_port">Apply</button></div>
-                <div class="setrow clip-row"><span class="l">OBS WebSocket password<span class="sub-desc" id="clip-pass-desc">From Show Connect Info in the same window. Saved encrypted to your Windows account.</span></span><div class="val"><input class="inp clip-pass" id="clip-pass" type="password" autocomplete="off" placeholder="Not set" aria-label="OBS WebSocket password" /></div><button type="button" class="apply" id="clip-pass-btn">Save</button></div>
-                <div class="clip-test">
-                  <div class="clip-test-text"><span>Also turn on OBS's Replay Buffer</span><span class="sub-desc">OBS: Settings &rsaquo; Output &rsaquo; Replay Buffer. Test connects to OBS and starts the Replay Buffer if it's off.</span><span class="sub-desc clip-status" id="clip-status"></span></div>
-                  <button type="button" class="btn ghost sm" id="clip-test-btn">Test connection</button>
-                </div>
-              </div>
+            <div class="panel-title">OBS</div>
+            <div class="panel pad obs-moved">
+              <span>The OBS overlay, its look, and auto-clips are on the OBS tab now.</span>
+              <button type="button" class="btn ghost sm" data-nav="obs">Open OBS tab</button>
             </div>
           </div>
 

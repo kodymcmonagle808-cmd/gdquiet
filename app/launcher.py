@@ -17,8 +17,13 @@ With automatic update checks turned off in Settings, step 2 only happens when
 open: GD Quiet isn't running yet, so nothing is muted that an update could
 bring back.
 
-While an update downloads, a small window shows its progress; at 100% GD
-Quiet opens, and the window stays up until GD Quiet's own window appears.
+While an update downloads, a small window shows its progress. The bar keeps
+going while GD Quiet starts up (timed from how long it took last time) and
+reaches 100% the moment GD Quiet's own window appears, then closes.
+
+GD Quiet (6.4.2+) updates this launcher itself: each app update carries the
+newest launcher, and the app swaps it in once this has closed. So a fix here
+reaches everyone, not only people who run a new installer.
 
 The app lives in %LOCALAPPDATA%\\GDQuiet\\app, which is always writable even if
 GD Quiet was installed somewhere that needs admin rights.
@@ -48,6 +53,9 @@ import zipfile
 from pathlib import Path
 from typing import Any, Callable
 
+# Raise this whenever this file changes: GD Quiet replaces an older launcher with the new one.
+LAUNCHER_VERSION = 2
+
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=30"
 DOWNLOAD_PREFIX = f"https://github.com/{GITHUB_REPO}/releases/download/"
@@ -61,8 +69,16 @@ DOWNLOAD_TIMEOUT_S = 30.0
 SHOW_WINDOW_AFTER_S = 0.7   # only show "Checking for updates" if it takes a while
 MAX_APP_BYTES = 300 * 1024 * 1024
 APP_WINDOW_TITLE = "GD Quiet"   # the app's main window
-APP_OPEN_WAIT_S = 12.0
+APP_OPEN_WAIT_S = 20.0
 FAILED_NOTICE_S = 2.5
+# Share of the bar for each step: download up to DOWNLOADED, installing up to
+# INSTALLED, then OPEN_START..100% while GD Quiet starts.
+DOWNLOADED = 0.80
+INSTALLED = 0.86
+OPEN_START = 0.88
+OPEN_TIME_FILE = "open_seconds.txt"
+DEFAULT_OPEN_S = 4.0
+DONE_HOLD_S = 0.25   # show 100% for a moment before the window closes
 
 _VERSION_RE = re.compile(r"^[vV]?(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?$")
 
@@ -368,19 +384,41 @@ def app_window_open() -> bool:
         return True
 
 
-def wait_for_app_window(proc: Any, timeout_s: float = APP_OPEN_WAIT_S) -> None:
+def wait_for_app_window(proc: Any, timeout_s: float = APP_OPEN_WAIT_S) -> bool:
     """Keep the launcher window up until GD Quiet's window exists, so there's
-    no gap with nothing on screen while it starts."""
+    no gap with nothing on screen while it starts. True if the window appeared."""
     end = time.monotonic() + timeout_s
     while time.monotonic() < end:
         if app_window_open():
-            return
+            return True
         try:
             if proc is not None and proc.poll() is not None:
-                return   # it closed (or handed over to a copy already running)
+                return False   # it closed (or handed over to a copy already running)
         except Exception:
-            return
-        time.sleep(0.1)
+            return False
+        time.sleep(0.05)
+    return False
+
+
+def read_open_time(base: Path) -> float:
+    """How long GD Quiet usually takes to open on this PC (seconds), for the progress bar."""
+    try:
+        value = float((base / OPEN_TIME_FILE).read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return DEFAULT_OPEN_S
+    return max(0.5, min(30.0, value)) if value == value else DEFAULT_OPEN_S
+
+
+def save_open_time(base: Path, seconds: float) -> None:
+    """Remember how long opening took (averaged with before, so one slow start doesn't skew it)."""
+    if not 0.2 <= seconds <= 60.0:
+        return
+    blended = 0.6 * read_open_time(base) + 0.4 * seconds if (base / OPEN_TIME_FILE).is_file() else seconds
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+        (base / OPEN_TIME_FILE).write_text(f"{blended:.2f}", encoding="utf-8")
+    except OSError:
+        pass
 
 
 def remember_launcher(base: Path) -> None:
@@ -438,18 +476,29 @@ class Updater:
         self.launched = False
         self.finished = threading.Event()
         self.problem = ""
+        self.opening_since: float | None = None   # when GD Quiet was started
+        self.expected_open_s = read_open_time(base)
 
     def _progress(self, done: int, total: int) -> None:
         self.done, self.total = done, total
         if total > 0:
-            self.fraction = 0.95 * min(1.0, done / total)
+            self.fraction = DOWNLOADED * min(1.0, done / total)
             self.detail = f"{_mb(done)} of {_mb(total)}"
         else:
             self.detail = f"{_mb(done)} downloaded"
 
     def _unpacking(self) -> None:
-        self.fraction = 0.97
+        self.fraction = INSTALLED
         self.detail = "Installing"
+
+    def display_fraction(self, now: float | None = None) -> float:
+        """Where the bar should be. While GD Quiet starts it moves from OPEN_START
+        toward 99% over the usual opening time, and 100% only once it's open."""
+        if self.opening_since is None:
+            return self.fraction
+        elapsed = (time.monotonic() if now is None else now) - self.opening_since
+        share = min(1.0, max(0.0, elapsed) / max(0.5, self.expected_open_s))
+        return min(0.99, OPEN_START + (0.99 - OPEN_START) * share)
 
     def run(self) -> None:
         try:
@@ -480,13 +529,20 @@ class Updater:
                     self.status = f"Couldn't update. Opening {version} instead"
                     self.detail = ""
                     time.sleep(FAILED_NOTICE_S)
-                self.fraction = 1.0
                 self.status = "Opening GD Quiet"
                 self.detail = ""
+                self.fraction = OPEN_START
+                started = time.monotonic()
+                self.opening_since = started
                 proc = self.launch()
                 self.launched = True
                 if self.shown:
-                    wait_for_app_window(proc)
+                    opened = wait_for_app_window(proc)
+                    if opened:
+                        save_open_time(self.base, time.monotonic() - started)
+                    self.opening_since = None
+                    self.fraction = 1.0
+                    time.sleep(DONE_HOLD_S)   # let the full bar show before the window closes
         finally:
             self.finished.set()
 
@@ -579,13 +635,15 @@ def _show_window(updater: Updater) -> None:
             updater.shown = True
         status.config(text=updater.status, fg=warn if updater.failed else muted)
         detail.config(text=updater.detail)
-        # Ease toward the real progress so the bar fills smoothly.
-        target = updater.fraction
-        shown_fraction[0] += (target - shown_fraction[0]) * 0.35
-        if target - shown_fraction[0] < 0.002:
+        # Ease toward the real progress so the bar fills smoothly (fast enough
+        # that it's at 100% when GD Quiet opens, not catching up afterwards).
+        target = updater.display_fraction()
+        shown_fraction[0] += (target - shown_fraction[0]) * 0.5
+        if abs(target - shown_fraction[0]) < 0.004:
             shown_fraction[0] = target
         bar.coords(fill, 0, 0, bar_w * shown_fraction[0], bar_h)
-        percent.config(text=f"{int(shown_fraction[0] * 100)}%" if updater.downloading and not updater.failed else "")
+        showing = (updater.downloading or updater.opening_since is not None or shown_fraction[0] >= 1.0)
+        percent.config(text=f"{int(shown_fraction[0] * 100)}%" if showing and not updater.failed else "")
         root.after(30, tick)
 
     root.after(30, tick)

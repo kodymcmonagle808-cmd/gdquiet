@@ -15,9 +15,14 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "6.4.1"
+APP_VERSION = "6.4.2"
 PATCH_NOTES = """
-- New: group startpos copies under their level on the Levels tab (a setting there, off until you turn it on). A level named like "Bloodbath Startpos" or "Bloodbath (SP)" goes under Bloodbath: click "2 startpos" to show or hide them
+- New: pause music instead of muting it. On the Audio mixer, press an app's pause button: past your %, its music (Spotify, YouTube in Chrome...) is paused, then plays again after the run, so you don't miss part of the song
+- New: OBS tab. The overlay, its look and auto-clips are all there now, with a live preview of the overlay
+- New: customize the OBS overlay: full or compact size, its color, background see-through, and which parts it shows
+- New: clips are named after the run, like "Bloodbath 87% new best 2026-12-01 16-22.mkv", with an option for a folder per level
+- Fixed: the update window jumped to 100% and then sat there until GD Quiet opened. It now keeps going while GD Quiet starts and hits 100% right as it opens
+- GD Quiet now keeps its launcher (the update window) up to date by itself
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
@@ -666,3 +671,54 @@ def restart_through_launcher(launcher: Path, current_pid: int, target_tag: str =
         creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
         close_fds=True,
     )
+
+
+# ---- Keeping the launcher up to date ----
+#
+# The launcher (GDQuiet.exe, what every shortcut opens) comes from the
+# installer, which never changes. Each app update also carries the newest
+# launcher in its "launcher" folder; GD Quiet copies it over the installed one
+# once that has closed, and notes its version next to it.
+
+LAUNCHER_FOLDER = "launcher"
+LAUNCHER_EXE = "GDQuiet.exe"
+LAUNCHER_MARKER = "launcher_version.txt"
+
+
+def _read_int(path: Path, default: int) -> int:
+    try:
+        return int(path.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return default
+
+
+def update_installed_launcher(launcher: Path, app_dir: Path) -> str:
+    """Replace `launcher` with the newer one shipped in `app_dir`/launcher.
+
+    Returns "updated", "current" (nothing newer), "busy" (it's running: try
+    again later) or "missing" (no launcher in this app build). Launchers from
+    before this existed have no version file next to them and count as version 1.
+    """
+    src_dir = app_dir / LAUNCHER_FOLDER
+    src = src_dir / LAUNCHER_EXE
+    if not src.is_file() or launcher.name.lower() != LAUNCHER_EXE.lower() or not launcher.is_file():
+        return "missing"
+    shipped = _read_int(src_dir / "version.txt", 0)
+    installed = _read_int(launcher.parent / LAUNCHER_MARKER, 1)
+    if shipped <= installed:
+        return "current"
+    with src.open("rb") as fh:
+        if fh.read(2) != b"MZ":
+            return "missing"
+    staged = launcher.with_name(launcher.name + ".new")
+    try:
+        staged.write_bytes(src.read_bytes())
+        os.replace(staged, launcher)
+    except PermissionError:
+        try:
+            staged.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return "busy"
+    (launcher.parent / LAUNCHER_MARKER).write_text(str(shipped), encoding="utf-8")
+    return "updated"

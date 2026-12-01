@@ -132,8 +132,46 @@ class InstallTests(unittest.TestCase):
                             launch=lambda: at_launch.append((updater.fraction, updater.status, L.read_version(self.base / "app"))))
         with patch.object(L, "fetch_releases", return_value=[]), patch.object(L, "pick_release", return_value=update):
             updater.run()
-        self.assertEqual(at_launch, [(1.0, "Opening GD Quiet", "6.0.1")])   # opened once, at 100%, updated
+        # Opened once, updated, with the bar not yet full: 100% is when GD Quiet's window shows.
+        self.assertEqual(at_launch, [(L.OPEN_START, "Opening GD Quiet", "6.0.1")])
         self.assertTrue(updater.launched and updater.downloading and not updater.failed)
+
+    def test_bar_fills_while_gd_quiet_starts_and_is_full_once_it_opens(self) -> None:
+        make_app(self.base / "app", "6.0.0")
+        updater = L.Updater(self.base, self.base / "bundled", check=False, launch=lambda: None)
+        updater.shown = True
+        updater.expected_open_s = 4.0
+        seen = []
+
+        def opens(_proc, timeout_s=0):
+            start = updater.opening_since
+            assert start is not None
+            seen.append(updater.display_fraction(now=start))
+            seen.append(updater.display_fraction(now=start + 2.0))
+            seen.append(updater.display_fraction(now=start + 60.0))
+            return True
+
+        saved = []
+        with (
+            patch.object(L, "wait_for_app_window", opens),
+            patch.object(L.time, "sleep"),
+            patch.object(L, "save_open_time", lambda base, secs: saved.append(secs)),
+        ):
+            updater.run()
+        self.assertAlmostEqual(seen[0], L.OPEN_START)
+        self.assertTrue(L.OPEN_START < seen[1] < 0.99)
+        self.assertEqual(seen[2], 0.99)              # never 100% before the window is there
+        self.assertEqual(updater.display_fraction(), 1.0)
+        self.assertEqual(len(saved), 1)   # how long it took is remembered for next time
+
+    def test_open_time_is_remembered_and_averaged(self) -> None:
+        self.assertEqual(L.read_open_time(self.base), L.DEFAULT_OPEN_S)
+        L.save_open_time(self.base, 6.0)
+        self.assertEqual(L.read_open_time(self.base), 6.0)
+        L.save_open_time(self.base, 1.0)
+        self.assertAlmostEqual(L.read_open_time(self.base), 4.0)
+        L.save_open_time(self.base, 500.0)          # nonsense: ignored
+        self.assertAlmostEqual(L.read_open_time(self.base), 4.0)
 
     def test_a_failed_update_says_so_and_opens_the_installed_version(self) -> None:
         make_app(self.base / "app", "6.0.0")

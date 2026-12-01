@@ -1,7 +1,7 @@
 {
   "include": ["app", "tests", "scripts"],
   "exclude": ["**/node_modules", "**/__pycache__", "build", "dist"],
-  "extraPaths": ["app", "tests"],
+  "extraPaths": ["app", "tests", "scripts"],
   "pythonVersion": "3.12",
   "pythonPlatform": "Windows"
 }

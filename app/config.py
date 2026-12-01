@@ -106,6 +106,14 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "obs_ws_port": 4455,
     # The OBS WebSocket password, encrypted to this Windows account (DPAPI), base64.
     "obs_ws_password_enc": "",
+    # Rename saved clips after the run ("Bloodbath 87% new best ...mkv"),
+    # and optionally put them in a folder per level.
+    "obs_clip_rename": True,
+    "obs_clip_folders": False,
+    # Audio mixer: apps whose music is paused (not just muted) past the %.
+    "pause_apps": [],
+    # OBS overlay look (OBS tab). See clean_overlay_style for the keys.
+    "overlay_style": {},
     # Mute/duck your output device instead of apps, so recordings keep the audio.
     "keep_audio_in_recordings": True,
     # True once the user has switched the setting above themselves.
@@ -248,6 +256,57 @@ def clean_app_volumes(raw: Any) -> dict[str, int]:
 
 MAX_STAGES = 4
 
+OVERLAY_STYLE_DEFAULTS: dict[str, Any] = {
+    "size": "full",            # "full" or "compact"
+    "accent": "#82d1e0",
+    "background": 100,         # panel opacity, 0-100
+    "show_percent": True,
+    "show_bar": True,
+    "show_level": True,
+    "show_best": True,
+    "show_attempts": True,
+    "show_difficulty": True,
+    "show_state": True,
+    "show_threshold": True,
+    "show_controls": True,
+}
+
+
+def clean_overlay_style(raw: Any) -> dict[str, Any]:
+    """The OBS overlay's look with every key present and sensible."""
+    style = dict(OVERLAY_STYLE_DEFAULTS)
+    if not isinstance(raw, dict):
+        return style
+    for key, default in OVERLAY_STYLE_DEFAULTS.items():
+        value = raw.get(key)
+        if isinstance(default, bool):
+            if isinstance(value, bool):
+                style[key] = value
+        elif key == "size":
+            if value in ("full", "compact"):
+                style[key] = value
+        elif key == "accent":
+            text = str(value or "").strip()
+            if len(text) == 7 and text.startswith("#") and all(c in "0123456789abcdefABCDEF" for c in text[1:]):
+                style[key] = text.lower()
+        elif key == "background":
+            if not isinstance(value, (int, float, str)) or isinstance(value, bool):
+                continue
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                continue
+            if number == number:
+                style[key] = int(round(max(0.0, min(100.0, number))))
+    return style
+
+
+def clean_app_list(raw: Any) -> list[str]:
+    """A sorted list of exe names (lowercase), anything else dropped."""
+    if not isinstance(raw, list):
+        return []
+    return sorted({str(a).strip().lower() for a in raw if isinstance(a, str) and a.strip()})
+
 
 def clean_stages(raw: Any) -> list[dict[str, float | int]]:
     """Mute stages as [{"at": %, "volume": 0-100}] sorted by "at", with anything unusable dropped."""
@@ -287,6 +346,10 @@ def fix_setting_types(data: dict[str, Any]) -> list[str]:
         data["app_mute_volumes"] = clean_app_volumes(data["app_mute_volumes"])
     if isinstance(data.get("mute_stages"), list):
         data["mute_stages"] = clean_stages(data["mute_stages"])
+    if isinstance(data.get("pause_apps"), list):
+        data["pause_apps"] = clean_app_list(data["pause_apps"])
+    if isinstance(data.get("overlay_style"), dict):
+        data["overlay_style"] = clean_overlay_style(data["overlay_style"])
     if isinstance(data.get("level_profiles"), dict):
         data["level_profiles"] = {
             str(k): _fix_level(v) for k, v in data["level_profiles"].items() if isinstance(v, dict)

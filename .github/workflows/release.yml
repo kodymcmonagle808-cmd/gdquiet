@@ -31,6 +31,10 @@ jobs:
       # ---- The app: GDQuiet-App.zip, what the launcher downloads every release ----
       - name: Build the app (GDQuietApp.exe)
         run: pyinstaller --onefile --noconsole --name GDQuietApp --icon app/assets/gdquiet.ico --add-data "logo.png;." --add-data "app/assets/gdquiet.ico;assets" --add-data "app/ui;ui" --paths app --hidden-import web_ui --collect-submodules winrt --collect-binaries winrt --collect-data winrt --collect-submodules pystray --collect-all webview --collect-all pythonnet --collect-all clr_loader --hidden-import=PIL._tkinter_finder app/gdquiet.py
+      # The launcher is built every release: each app update carries it, and
+      # GD Quiet swaps in a newer one by itself (the installer stays the same).
+      - name: Build the launcher (GDQuiet.exe)
+        run: pyinstaller --onefile --noconsole --name GDQuiet --icon app/assets/gdquiet.ico --add-data "app/assets/gdquiet.ico;assets" --add-data "app/assets/launcher_logo.png;assets" --distpath dist/launcher app/launcher.py
       - name: Package the app update
         shell: pwsh
         run: |
@@ -68,9 +72,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release download installer --repo "${{ github.repository }}" --pattern GDQuiet-Setup.exe --dir dist --clobber
-      - name: Build the launcher (GDQuiet.exe)
-        if: steps.inst.outputs.build == 'true'
-        run: pyinstaller --onefile --noconsole --name GDQuiet --icon app/assets/gdquiet.ico --add-data "app/assets/gdquiet.ico;assets" --add-data "app/assets/launcher_logo.png;assets" --distpath dist/launcher app/launcher.py
       - name: Build GDQuiet-Setup.exe Wizard
         if: steps.inst.outputs.build == 'true'
         shell: pwsh

@@ -431,6 +431,7 @@
           exe: c.process_name,
           level: mine !== undefined ? Number(mine) || 0 : Number(c.level) || 0,
           custom: level ? mine !== undefined : Boolean(c.custom),
+          pause: Boolean(c.pause),
           open: Boolean(c.open),
           icon: c.icon_data_url || null,
           locked: false,
@@ -454,7 +455,8 @@
     const label = c.isDefault ? "Default volume while muted" : `${c.name} volume while muted`;
     const foot = c.isDefault
       ? '<span class="ch-tag" title="Apps you haven\'t moved follow this level">All others</span>'
-      : '<button type="button" class="ch-btn reset" data-mix-reset title="Follow the Default level again (or double-click the fader)">Default</button>';
+      : '<button type="button" class="ch-btn icon pause" data-mix-pause aria-pressed="false"><svg viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><rect x="2.5" y="2" width="2.4" height="8" rx=".6"/><rect x="7.1" y="2" width="2.4" height="8" rx=".6"/></svg></button>' +
+        '<button type="button" class="ch-btn icon reset" data-mix-reset aria-label="Back to default"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6a3.5 3.5 0 1 0 1-2.45"/><path d="M2.5 1.8v2.2h2.2"/></svg></button>';
     return `<div class="ch${c.isDefault ? " is-default" : ""}" data-ch="${escapeHtml(c.key)}">
       <div class="ch-head">
         <span class="tile ${meta.cls}">${meta.svg}</span>
@@ -498,9 +500,22 @@
     strip.querySelector(".ch-val").textContent = lvl <= 0 ? "MUTE" : `${lvl}%`;
     const mode = strip.querySelector(".ch-mode");
     const rec = lvl <= 0 && Boolean(m.keep_recordings);
-    mode.textContent = lvl <= 0 ? (rec ? "Still recorded" : "Silent") : lvl >= 100 ? "Untouched" : "Turned down";
-    mode.classList.toggle("rec", rec);
-    mode.title = rec ? "Silent for you, still recorded in OBS (Keep audio in recordings)" : "";
+    const pausing = Boolean(c && c.pause);
+    mode.textContent = pausing
+      ? "Pauses music"
+      : lvl <= 0 ? (rec ? "Still recorded" : "Silent") : lvl >= 100 ? "Untouched" : "Turned down";
+    mode.classList.toggle("rec", rec && !pausing);
+    mode.classList.toggle("pause", pausing);
+    mode.title = pausing
+      ? "Its music is paused past your %, then plays again. If it can't be paused, it goes to this level instead."
+      : rec ? "Silent for you, still recorded in OBS (Keep audio in recordings)" : "";
+    const pauseBtn = strip.querySelector("[data-mix-pause]");
+    if (pauseBtn && c) {
+      pauseBtn.classList.toggle("on", pausing);
+      pauseBtn.setAttribute("aria-pressed", pausing ? "true" : "false");
+      pauseBtn.title = pausing ? "Stop pausing its music (just use the level)" : "Pause its music instead (Spotify, YouTube...), then play it again after the run";
+      pauseBtn.setAttribute("aria-label", pauseBtn.title);
+    }
     const fader = strip.querySelector(".fader");
     fader.setAttribute("aria-valuenow", String(lvl));
     fader.setAttribute("aria-valuetext", lvl <= 0 ? "Muted" : lvl >= 100 ? "Untouched, 100%" : `${lvl}%`);
@@ -733,6 +748,7 @@
 
     stageBind();
     clipBind();
+    ovBind();
 
     box.addEventListener(
       "wheel",
@@ -774,6 +790,10 @@
       if (!strip) return;
       if (e.target.closest("[data-mix-mute]")) mixToggleMute(strip.dataset.ch);
       else if (e.target.closest("[data-mix-reset]")) mixResetOne(strip.dataset.ch);
+      else if (e.target.closest("[data-mix-pause]")) {
+        const c = mixFind(strip.dataset.ch);
+        mutate((a) => a.set_app_pause(strip.dataset.ch, !(c && c.pause))).then(flashSaved);
+      }
     });
 
     $("mix-preview-btn").addEventListener("click", async () => {
@@ -988,6 +1008,94 @@
     });
   }
 
+  // ---- OBS tab: overlay look + live preview ----
+  const OV_PARTS = ["show_percent", "show_bar", "show_level", "show_difficulty", "show_best", "show_attempts",
+    "show_state", "show_threshold", "show_controls"];
+  let ovBgDragging = false;
+
+  function ovScale() {
+    const stage = $("ov-stage");
+    const frame = $("ov-frame");
+    if (!stage || !frame) return;
+    const compact = latestState && latestState.overlay_style && latestState.overlay_style.size === "compact";
+    const natural = compact ? 364 : 584;
+    const scale = Math.min(1, (stage.clientWidth - 16) / natural);
+    frame.style.transform = `translate(8px, 8px) scale(${scale.toFixed(3)})`;
+  }
+
+  function renderOverlay(state) {
+    const st = state.overlay_style || {};
+    const obs = state.obs || {};
+    document.querySelectorAll("#ov-size button").forEach((b) => b.classList.toggle("on", b.dataset.size === (st.size || "full")));
+    const accent = String(st.accent || "#82d1e0").toLowerCase();
+    let matched = false;
+    document.querySelectorAll(".ov-swatch[data-accent]").forEach((b) => {
+      const on = b.dataset.accent === accent;
+      matched = matched || on;
+      b.classList.toggle("on", on);
+    });
+    document.querySelector(".ov-swatch.custom").classList.toggle("on", !matched);
+    if (document.activeElement !== $("ov-accent")) $("ov-accent").value = accent;
+    if (!ovBgDragging) {
+      $("ov-bg").value = String(st.background ?? 100);
+      $("ov-bg-val").textContent = `${st.background ?? 100}%`;
+    }
+    $("ov-bg").style.setProperty("--fill", `${st.background ?? 100}%`);
+    document.querySelectorAll("[data-ov-part]").forEach((box) => (box.checked = st[box.dataset.ovPart] !== false));
+
+    const frame = $("ov-frame");
+    const running = Boolean(obs.running && obs.url);
+    $("ov-off").hidden = running;
+    frame.hidden = !running;
+    $("ov-preview-hint").textContent = running ? "Live: this is what OBS shows" : "";
+    const want = running ? `${obs.url}?preview=1` : "";
+    if (frame.dataset.src !== want) {
+      frame.dataset.src = want;
+      frame.src = want || "about:blank";
+    }
+    ovScale();
+
+    const c = state.cfg || {};
+    $("clip-folders-row").classList.toggle("off", !c.obs_clip_rename);
+  }
+
+  function ovSave(change) {
+    return mutate((a) => a.set_overlay_style(change)).then(flashSaved);
+  }
+
+  function ovBind() {
+    $("ov-size").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-size]");
+      if (b) ovSave({ size: b.dataset.size });
+    });
+    document.querySelectorAll(".ov-swatch[data-accent]").forEach((b) =>
+      b.addEventListener("click", () => ovSave({ accent: b.dataset.accent }))
+    );
+    $("ov-accent").addEventListener("change", (e) => ovSave({ accent: e.target.value }));
+    $("ov-bg").addEventListener("input", (e) => {
+      ovBgDragging = true;
+      $("ov-bg-val").textContent = `${e.target.value}%`;
+      e.target.style.setProperty("--fill", `${e.target.value}%`);
+    });
+    $("ov-bg").addEventListener("change", async (e) => {
+      await ovSave({ background: Number(e.target.value) });
+      ovBgDragging = false;
+    });
+    document.querySelectorAll("[data-ov-part]").forEach((box) =>
+      box.addEventListener("change", () => ovSave({ [box.dataset.ovPart]: box.checked }))
+    );
+    $("ov-reset-btn").addEventListener("click", () => {
+      const all = { size: "full", accent: "#82d1e0", background: 100 };
+      OV_PARTS.forEach((k) => (all[k] = true));
+      ovSave(all);
+    });
+    $("ov-start-btn").addEventListener("click", async () => {
+      await mutate((a) => a.toggle_obs_overlay());
+      flashSaved();
+    });
+    window.addEventListener("resize", ovScale);
+  }
+
   // ---- Apps list refreshes itself while you look at it ----
   let appsRefreshTimer = null;
   async function appsRefreshLoop() {
@@ -1013,6 +1121,7 @@
     });
     if (page === "processing") perfLoop();
     if (page === "mixer") mixerLoop();
+    if (page === "obs") requestAnimationFrame(ovScale);
     clearTimeout(appsRefreshTimer);
     if (page === "apps" || page === "mixer") appsRefreshTimer = setTimeout(appsRefreshLoop, 1500);
 
@@ -1112,10 +1221,12 @@
 
     const mixLevels = {};
     ((state.mixer && state.mixer.channels) || []).forEach((c) => (mixLevels[c.process_name] = c.level));
+    const mixPauses = new Set(((state.mixer && state.mixer.channels) || []).filter((c) => c.pause).map((c) => c.process_name));
     const sig = JSON.stringify({
       q: query,
       mode: audioMode,
       mix: mixLevels,
+      pause: [...mixPauses].sort(),
       sel: Array.from(selected).sort(),
       rows: targets.map((t) => [t.process_name, t.display_name, t.window_titles, t.has_audio, t.currently_muted, Boolean(t.icon_data_url)]),
     });
@@ -1153,8 +1264,11 @@
         }
 
         const lvl = mixLevels[(t.process_name || "").toLowerCase()];
+        const pauses = mixPauses.has((t.process_name || "").toLowerCase());
         const actTxt = !isSel
           ? "Select"
+          : pauses
+          ? "Will pause"
           : lvl === undefined
           ? audioMode === "duck" ? "Will duck" : "Will mute"
           : lvl <= 0
@@ -1848,6 +1962,7 @@
     renderApps(state);
     renderMixer(state);
     renderClips(state);
+    renderOverlay(state);
 
     // Discord auto-deafen
     $("deafen-desc").textContent = `Automatically toggle Discord deafen past ${threshold}%, then undeafen on death, 100%, or exit.`;
@@ -1966,7 +2081,7 @@
     $("cap-region-desc").textContent = state.region_description || "Auto top 10%";
 
     // Settings
-    document.querySelectorAll("#view-settings input[data-num-key]").forEach((inp) => {
+    document.querySelectorAll(".view input[data-num-key]").forEach((inp) => {
       if (document.activeElement === inp) return;
       const key = inp.dataset.numKey;
       const val = cfg[key];
@@ -2572,10 +2687,10 @@
     });
 
     // Settings
-    document.querySelectorAll("#view-settings button.apply[data-apply-key]").forEach((btn) => {
+    document.querySelectorAll(".view button.apply[data-apply-key]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const key = btn.dataset.applyKey;
-        const inp = document.querySelector(`#view-settings input[data-num-key="${key}"]`);
+        const inp = document.querySelector(`.view input[data-num-key="${key}"]`);
         if (!inp) return;
         const val = parseFloat(inp.value);
         if (Number.isNaN(val)) return;
@@ -2583,7 +2698,7 @@
         flashSaved();
       });
     });
-    document.querySelectorAll("#view-settings input[data-num-key]").forEach((inp) => {
+    document.querySelectorAll(".view input[data-num-key]").forEach((inp) => {
       inp.addEventListener("keydown", async (e) => {
         if (e.key !== "Enter") return;
         const val = parseFloat(inp.value);

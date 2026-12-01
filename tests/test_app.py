@@ -3554,15 +3554,23 @@ class StagesLevelsClipsTests(unittest.TestCase):
 
     def test_auto_clip_only_when_turned_on(self) -> None:
         with web_app() as (app, api):
-            saved: list[str] = []
-            app.obs_clipper.save_clip = fake(lambda reason, delay_s=1.5: saved.append(reason) or True)
-            app._auto_clip("best", "new best")
+            saved: list[tuple] = []
+            app.obs_clipper.save_clip = fake(lambda reason, **kw: saved.append((reason, kw)) or True)
+            app._active_level_name = "Bloodbath (10565740)"
+            app._auto_clip("best", 87.5)
             self.assertEqual(saved, [])          # off by default
             api.set_setting("obs_clip_enabled", True)
-            app._auto_clip("best", "new best")
+            app._auto_clip("best", 87.5)
             api.set_setting("obs_clip_on_complete", False)
-            app._auto_clip("complete", "done")
-            self.assertEqual(saved, ["new best"])
+            app._auto_clip("complete", 100.0)
+            self.assertEqual(saved, [("Bloodbath 87.5% new best", {"rename_to": "Bloodbath 87.5% new best", "folder": None})])
+            api.set_setting("obs_clip_folders", True)
+            api.set_setting("obs_clip_on_complete", True)
+            app._auto_clip("complete", 100.0)
+            self.assertEqual(saved[-1], ("Bloodbath complete", {"rename_to": "Bloodbath complete", "folder": "Bloodbath"}))
+            api.set_setting("obs_clip_rename", False)
+            app._auto_clip("complete", 100.0)
+            self.assertEqual(saved[-1][1], {"rename_to": None, "folder": None})
 
     def test_obs_password_is_stored_encrypted(self) -> None:
         with web_app() as (app, api):

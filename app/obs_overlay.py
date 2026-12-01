@@ -71,6 +71,24 @@ background:var(--accent);color:#fff;font-size:13px;font-weight:600;padding:7px 1
 .toast.show{opacity:1;transform:translate(-50%,0)}
 .panel{position:relative}
 .error{display:none;padding:7px 12px;border-top:1px solid var(--line);background:#2b1b1c;color:#efb0ae;font-size:11.5px}
+/* Look chosen on GD Quiet's OBS tab */
+.panel{--acc:var(--accent-ink);--bga:1;background:rgba(26,27,30,var(--bga));border-color:rgba(59,63,72,calc(.4 + .6 * var(--bga)))}
+.top,.controls{background:rgba(20,21,24,var(--bga))}
+.fill{background:var(--acc)}
+.panel.is-muted .fill{background:var(--red)}
+.thresh-tick{background:var(--acc)}
+.state.clear{color:var(--acc)}
+.panel.compact{max-width:340px}
+.panel.compact .top{padding:5px 10px}
+.panel.compact .body{padding:9px 10px 9px}
+.panel.compact .percent{font-size:28px}
+.panel.compact .reading{margin-bottom:7px}
+.panel.compact .reading-label{max-width:200px;font-size:11.5px}
+.panel.compact .details{margin-top:6px;font-size:11px}
+.panel.compact .brand{font-size:10px}
+.hide-percent #percent,.hide-bar .meter,.hide-level #level-label,.hide-state #state,
+.hide-threshold .thresh-tick,.hide-threshold .details,.hide-controls .controls{display:none}
+.hide-percent.hide-level .reading{display:none}
 </style>
 </head>
 <body>
@@ -105,6 +123,26 @@ let threshold=50;
 let requestPending=false;
 let lastAlert=null;
 let toastTimer=null;
+let styleKey='';
+// ?preview=1 (GD Quiet's OBS tab): show sample numbers when nothing is being played.
+const preview=new URLSearchParams(location.search).has('preview');
+function applyStyle(st){
+  if(!st||typeof st!=='object')return;
+  const key=JSON.stringify(st);
+  if(key===styleKey)return;
+  styleKey=key;
+  const panel=byId('panel');
+  if(/^#[0-9a-f]{6}$/i.test(String(st.accent||'')))panel.style.setProperty('--acc',st.accent);
+  const bg=Number(st.background);
+  panel.style.setProperty('--bga',Number.isFinite(bg)?String(Math.max(0,Math.min(100,bg))/100):'1');
+  panel.classList.toggle('compact',st.size==='compact');
+  for(const part of ['percent','bar','level','state','threshold','controls']){
+    panel.classList.toggle('hide-'+part,st['show_'+part]===false);
+  }
+  panel.dataset.best=st.show_best===false?'0':'1';
+  panel.dataset.attempts=st.show_attempts===false?'0':'1';
+  panel.dataset.difficulty=st.show_difficulty===false?'0':'1';
+}
 function showToast(text){
   const t=byId('toast');
   t.textContent=text;
@@ -117,6 +155,11 @@ async function refresh(){
     const response=await fetch('/api/status',{cache:'no-store'});
     if(!response.ok)throw new Error('Status unavailable');
     const data=await response.json();
+    applyStyle(data.style);
+    if(preview&&!Number.isFinite(data.percent)){
+      Object.assign(data,{percent:63.42,level:data.level||'Bloodbath',best:data.best||87,attempts:data.attempts||1204,
+        difficulty:data.difficulty||'Extreme Demon'});
+    }
     watching=Boolean(data.watching);
     threshold=Number(data.threshold)||0;
     const pct=Number.isFinite(data.percent)?Math.max(0,Math.min(100,data.percent)):null;
@@ -126,9 +169,10 @@ async function refresh(){
     const level=typeof data.level==='string'?data.level.trim():'';
     const best=Number.isFinite(data.best)&&data.best>0?data.best:null;
     const bits=[level];
-    if(typeof data.difficulty==='string'&&data.difficulty)bits.push(data.difficulty);
-    if(best!==null)bits.push(`best ${best.toFixed(best>=99.95||Number.isInteger(best)?0:1)}%`);
-    if(Number.isFinite(data.attempts)&&data.attempts>0)bits.push(`${data.attempts} att`);
+    const ds=byId('panel').dataset;
+    if(ds.difficulty!=='0'&&typeof data.difficulty==='string'&&data.difficulty)bits.push(data.difficulty);
+    if(ds.best!=='0'&&best!==null)bits.push(`best ${best.toFixed(best>=99.95||Number.isInteger(best)?0:1)}%`);
+    if(ds.attempts!=='0'&&Number.isFinite(data.attempts)&&data.attempts>0)bits.push(`${data.attempts} att`);
     byId('level-label').textContent=level?bits.join(' · '):'Geometry Dash progress';
     const alert=data.alert&&typeof data.alert==='object'?data.alert:null;
     if(alert&&Number.isFinite(alert.id)){
@@ -144,7 +188,7 @@ async function refresh(){
     byId('watch-button').textContent=watching?'Pause watching':'Resume watching';
     byId('watch-text').textContent=data.testing?'Screen test running':(watching?'Watching %':'Watching paused');
     const state=byId('state');
-    state.className='state'+(data.muted?' muted':(!watching?' paused':''));
+    state.className='state'+(data.muted?' muted':(!watching?' paused':' clear'));
     byId('state-text').textContent=data.muted?(typeof data.state_word==='string'&&data.state_word?data.state_word:'Muted'):(!watching?'Paused':'Clear');
     byId('error').style.display='none';
   }catch(error){
@@ -242,10 +286,11 @@ class OverlayServer:
                 if not self._is_local_host():
                     self._send_json(403, {"error": "Local requests only"})
                     return
-                if self.path == "/":
+                path = urlparse(self.path).path   # "/?preview=1" is the page too
+                if path == "/":
                     self._send(200, OVERLAY_HTML.encode("utf-8"), "text/html; charset=utf-8")
                     return
-                if self.path == "/api/status":
+                if path == "/api/status":
                     try:
                         self._send_json(200, owner._get_status())
                     except (TypeError, ValueError):

@@ -17,6 +17,8 @@ import base64
 import hashlib
 import json
 import os
+import re
+from pathlib import Path
 import socket
 import struct
 import threading
@@ -29,6 +31,42 @@ _WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 # Wait a moment after a new best (you just died) or a completion before
 # saving, so the clip includes it.
 CLIP_DELAY_S = 1.5
+
+
+_BAD_NAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
+
+
+def safe_file_name(text: str, fallback: str = "clip") -> str:
+    """`text` made safe as a Windows file or folder name."""
+    name = _BAD_NAME_CHARS.sub(" ", str(text or ""))
+    name = re.sub(r"\s+", " ", name).strip(" .")[:120]
+    if not name or name.lower() in _RESERVED:
+        return fallback
+    return name
+
+
+def rename_clip(path: str, new_stem: str, folder: str | None = None, tries: int = 20) -> Path:
+    """Rename a saved clip (keeping its extension), optionally into a sub-folder.
+    Adds " (2)", " (3)"... if the name is taken. Retries while OBS still has it open."""
+    src = Path(path)
+    target_dir = src.parent / safe_file_name(folder, "Clips") if folder else src.parent
+    target_dir.mkdir(parents=True, exist_ok=True)
+    stem = safe_file_name(new_stem)
+    target = target_dir / f"{stem}{src.suffix}"
+    n = 2
+    while target.exists():
+        target = target_dir / f"{stem} ({n}){src.suffix}"
+        n += 1
+    for attempt in range(tries):
+        try:
+            os.replace(src, target)
+            return target
+        except PermissionError:
+            if attempt == tries - 1:
+                raise
+            time.sleep(0.25)
+    return target
 
 
 class ObsError(RuntimeError):
@@ -258,8 +296,21 @@ class ObsClipper:
     def _replay_hint(message: str) -> str:
         return f"{message} Turn on the Replay Buffer in OBS: Settings > Output > Replay Buffer."
 
-    def save_clip(self, reason: str, delay_s: float = CLIP_DELAY_S) -> bool:
-        """Save a clip in the background. False if one is already being saved."""
+    def _last_replay(self, obs: ObsSocket) -> str:
+        try:
+            return str(obs.request("GetLastReplayBufferReplay").get("savedReplayPath") or "")
+        except ObsError:
+            return ""   # none saved yet this OBS session
+
+    def save_clip(
+        self, reason: str, delay_s: float = CLIP_DELAY_S, rename_to: str | None = None, folder: str | None = None,
+    ) -> bool:
+        """Save a clip in the background. False if one is already being saved.
+
+        With `rename_to`, the saved file gets that name (its date and time are
+        added, and the extension kept); with `folder`, it goes into that
+        sub-folder of OBS's recording folder.
+        """
         with self._lock:
             if self._busy:
                 return False
@@ -273,8 +324,28 @@ class ObsClipper:
                         obs.request("StartReplayBuffer")
                         self._set(False, f"Missed the {reason} clip: OBS's Replay Buffer was off. It's on now, so the next one saves.")
                         return
+                    before = self._last_replay(obs) if rename_to else ""
                     obs.request("SaveReplayBuffer")
-                    self._set(True, f"Saved a clip: {reason}.")
+                    if not rename_to:
+                        self._set(True, f"Saved a clip: {reason}.")
+                        return
+                    # OBS writes the file after answering: wait until it reports the new one.
+                    saved = ""
+                    end = time.monotonic() + 15.0
+                    while time.monotonic() < end:
+                        saved = self._last_replay(obs)
+                        if saved and saved != before:
+                            break
+                        time.sleep(0.3)
+                    if not saved or saved == before:
+                        self._set(True, f"Saved a clip: {reason} (OBS didn't say where, so it keeps OBS's name).")
+                        return
+                stamp = time.strftime("%Y-%m-%d %H-%M")
+                try:
+                    final = rename_clip(saved, f"{rename_to} {stamp}", folder)
+                    self._set(True, f"Saved a clip: {final.name}")
+                except OSError as exc:
+                    self._set(True, f"Saved a clip: {reason}, but couldn't rename it ({exc}).")
             except ObsError as exc:
                 self._set(False, f"Couldn't save the {reason} clip. {exc}")
             except Exception as exc:   # never let a clip break anything else

@@ -27,9 +27,13 @@ from perf_monitor import PerformanceMonitor
 from run_tracker import DeathStats, RunTracker
 import autostart
 from level_sync import LevelSync
-from config import DEFAULT_CONFIG, app_data_dir, clean_app_volumes, clean_stages, config_path, load_config, save_config
+from config import (
+    DEFAULT_CONFIG, app_data_dir, clean_app_list, clean_app_volumes, clean_overlay_style, clean_stages, config_path,
+    load_config, save_config,
+)
 from discord_hotkey import DiscordDeafenController, GlobalHotkeyWatcher, send_hotkey
 from memory_reader import DIFFICULTIES, DIFFICULTY_NAMES, GD_VERSIONS, is_demon_difficulty
+from media_control import MediaPauser
 from obs_clips import ObsClipper
 from obs_overlay import OverlayServer
 from profiles import (
@@ -73,6 +77,7 @@ from updater import (
     launcher_path,
     restart_through_launcher,
     startup_executable_path,
+    update_installed_launcher,
 )
 from window_audio import (
     AudioController,
@@ -467,6 +472,9 @@ class GDQuietWebApp:
         self._pending_stage: float | None = None
         self._force_reapply = False
         self._apply_stop = False
+        # Pauses music for apps set to "Pause" on the Audio mixer (and plays it again after).
+        self.media = MediaPauser()
+        self._media_paused_for: frozenset[str] = frozenset()
         # True while the Audio mixer's "Preview" is playing the mute levels.
         self._previewing = False
         self._preview_id = 0
@@ -577,6 +585,7 @@ class GDQuietWebApp:
         if is_packaged_executable():
             cleanup_stale_update_files(current_executable_path())
             self._sync_autostart()
+            threading.Thread(target=self._keep_launcher_current, daemon=True).start()
 
         self._update_thread = threading.Thread(target=self._update_scheduler_loop, daemon=True)
         self._update_thread.start()
@@ -996,6 +1005,7 @@ class GDQuietWebApp:
             "recording": self._recording_state(),
             "mixer": self._mixer_state(cfg_copy),
             "obs_clips": self._obs_clip_state(cfg_copy),
+            "overlay_style": clean_overlay_style(cfg_copy.get("overlay_style")),
             "obs": {
                 "running": self.obs_overlay_server.running,
                 "url": self.obs_overlay_server.url,
@@ -1057,6 +1067,10 @@ class GDQuietWebApp:
             value = clean_app_volumes(value)
         if key == "mute_stages":
             value = clean_stages(value)
+        if key == "pause_apps":
+            value = clean_app_list(value)
+        if key == "overlay_style":
+            value = clean_overlay_style(value)
         if key == "obs_ws_password_enc":
             return self.get_state()   # only set_obs_password() stores it (encrypted)
         if key in ("memory_read_speed", "memory_level_speed") and value not in ("fast", "normal", "saver"):
@@ -1178,6 +1192,26 @@ class GDQuietWebApp:
             return None
         profile = (cfg.get("level_profiles") or {}).get(self._active_level_key)
         return profile if isinstance(profile, dict) and profile_enabled(profile) else None
+
+    def _pause_targets(self) -> frozenset[str]:
+        """Selected apps set to "Pause" on the Audio mixer (cfg_lock held)."""
+        selected = {str(a).lower() for a in self.cfg.get("selected_apps") or []}
+        return frozenset(selected & {str(a).lower() for a in self.cfg.get("pause_apps") or []})
+
+    def _sync_media_pause(self, wanted: frozenset[str]) -> None:
+        """Pause the music of `wanted` apps once per mute (not on every re-apply,
+        so pressing play yourself mid-run sticks), and play it again after."""
+        try:
+            if wanted and wanted != self._media_paused_for:
+                self.media.pause(wanted - self._media_paused_for)
+                self._media_paused_for = wanted
+            elif not wanted and self._media_paused_for:
+                self._media_paused_for = frozenset()
+                resumed = self.media.resume()
+                if resumed:
+                    log().info("Played music again: %s", ", ".join(resumed))
+        except Exception as exc:
+            log().warning("Couldn't pause or play music: %s", exc)
 
     def _reapply_if_active(self) -> None:
         """Use changed levels right away if GD Quiet is muting, fading or previewing now."""
@@ -1333,6 +1367,7 @@ class GDQuietWebApp:
         """The Audio mixer tab: the default level and one channel per selected app."""
         default = default_mute_level(cfg)
         custom = cfg.get("app_mute_volumes") or {}
+        pause = {str(a).lower() for a in cfg.get("pause_apps") or []}
         targets = {t.process_name.lower(): t for t in self._all_targets}
         channels = []
         for app in sorted({str(a).lower() for a in cfg.get("selected_apps") or []}):
@@ -1344,6 +1379,7 @@ class GDQuietWebApp:
                 "icon_data_url": self._icon_cache.get(app),
                 "level": 0 if level is None else int(round(level)),
                 "custom": app in custom,
+                "pause": app in pause,
                 "open": target is not None,
                 "has_audio": bool(target and target.has_audio),
             })
@@ -1402,6 +1438,23 @@ class GDQuietWebApp:
             self._reapply_if_active()
         return self.get_state()
 
+    def set_app_pause(self, app: str, on: bool) -> dict[str, Any]:
+        """Pause this app's music past the % (instead of only muting it)."""
+        name = str(app or "").strip().lower()
+        if not name:
+            return self.get_state()
+        with self.cfg_lock:
+            apps = {str(a).lower() for a in self.cfg.get("pause_apps") or []}
+            if on:
+                apps.add(name)
+            else:
+                apps.discard(name)
+            self.cfg["pause_apps"] = sorted(apps)
+        self._save_cfg()
+        log().info("Mixer: %s %s", name, "pauses its music" if on else "no longer pauses its music")
+        self._reapply_if_active()
+        return self.get_state()
+
     def set_default_mute_volume(self, value: Any) -> dict[str, Any]:
         """The default level for apps without their own: 0 means Mute (the Audio
         action), above 0 means Duck to that %. Same as Settings > Audio action."""
@@ -1455,6 +1508,9 @@ class GDQuietWebApp:
                     self.audio_ctrl.apply_levels(levels)
                 else:
                     self.audio_ctrl.restore()
+                with self.cfg_lock:
+                    targets = self._pause_targets()
+                self._sync_media_pause(targets)
 
     def preview_mixer(self, level_key: str = "") -> dict[str, Any]:
         """Play the mute levels for a few seconds, so you can hear them before a run.
@@ -1485,6 +1541,7 @@ class GDQuietWebApp:
                 self._previewing = False
                 if not self.current_want_mute and not self._pre_active():
                     self.audio_ctrl.restore()
+                    self._sync_media_pause(frozenset())
 
         threading.Thread(target=finish, daemon=True).start()
         return self.get_state()
@@ -1495,6 +1552,7 @@ class GDQuietWebApp:
                 self._previewing = False
                 if not self.current_want_mute and not self._pre_active():
                     self.audio_ctrl.restore()
+                    self._sync_media_pause(frozenset())
         return self.get_state()
 
     def get_mixer_meters(self) -> dict[str, Any]:
@@ -2692,7 +2750,7 @@ class GDQuietWebApp:
                 self._on_run_end(event)
             elif event["type"] == "complete" and event.get("full") is not False:
                 self._announce(f"{self._active_level_name or 'Level'} complete!", sound=True)
-                self._auto_clip("complete", f"{self._active_level_name or 'level'} complete")
+                self._auto_clip("complete", 100.0)
         if events or (self.runs.level, self.runs.start, self.runs._started) != was:
             self._run_best_before = self._saved_best(key)
 
@@ -2711,7 +2769,7 @@ class GDQuietWebApp:
         self.deaths.add(key, self._active_level_name, peak)
         if peak > self._run_best_before + 0.005 and self._run_best_before > 0:
             self._announce(f"New best on {self._active_level_name or 'this level'}: {peak:g}%", sound=True)
-            self._auto_clip("best", f"new best on {self._active_level_name or 'this level'} ({peak:g}%)")
+            self._auto_clip("best", peak)
         now = time.monotonic()
         if now - self._deaths_saved_at >= 20.0:
             self._deaths_saved_at = now
@@ -2921,6 +2979,7 @@ class GDQuietWebApp:
             with self.cfg_lock:
                 hk = self.cfg.get("deafen_hotkey")
                 auto_deaf = bool(self.cfg.get("auto_deafen", False))
+                pause_now = self._pause_targets() if want_mute else frozenset()
                 profile = self._mixer_profile()
                 pre = fade_volume is not None or stage_volume is not None
                 if want_mute:
@@ -2936,6 +2995,7 @@ class GDQuietWebApp:
                     self.audio_ctrl.apply_levels(levels)
                 else:
                     self.audio_ctrl.restore()
+                self._sync_media_pause(pause_now)
                 # Always: it only presses the hotkey when Discord's state has to change.
                 # Skipping it on a re-apply lost a deafen or undeafen whenever one was
                 # waiting at the same moment (Discord then stayed deafened after a death).
@@ -3358,6 +3418,7 @@ class GDQuietWebApp:
             apps |= {str(a).lower() for a in (self.cfg.get("routed_apps_history") or [])}
         with self.apply_lock:
             self.audio_ctrl.restore()
+            self._sync_media_pause(frozenset())
             self.discord_ctrl.set_deafened(False, hk, auto_deaf)
             # Also apps left muted by an earlier run (a crash, say): GD Quiet no
             # longer knows it muted them, but they're on its mute list.
@@ -3434,12 +3495,27 @@ class GDQuietWebApp:
         self.obs_clipper.test()
         return self.get_state()
 
-    def _auto_clip(self, kind: str, reason: str) -> None:
-        """Save a clip for a new best ("best") or a completed level ("complete"), if that's turned on."""
+    def _auto_clip(self, kind: str, percent: float) -> None:
+        """Save a clip for a new best ("best") or a completed level ("complete"), if that's turned on.
+        With "Name clips after the run" the file becomes e.g. "Bloodbath 87% new best 2026-12-01 16-22.mkv"."""
         with self.cfg_lock:
             on = bool(self.cfg.get("obs_clip_enabled", False)) and bool(self.cfg.get(f"obs_clip_on_{kind}", True))
-        if on and not self._closing:
-            self.obs_clipper.save_clip(reason)
+            rename = bool(self.cfg.get("obs_clip_rename", True))
+            folders = bool(self.cfg.get("obs_clip_folders", False))
+        if not on or self._closing:
+            return
+        level = split_level_id(self._active_level_name)[0] if self._active_level_name else "Geometry Dash"
+        what = "complete" if kind == "complete" else f"{percent:g}% new best"
+        reason = f"{level} {what}"
+        self.obs_clipper.save_clip(reason, rename_to=reason if rename else None, folder=level if rename and folders else None)
+
+    def set_overlay_style(self, style: Any) -> dict[str, Any]:
+        """The OBS overlay's look (OBS tab). The overlay picks it up within half a second."""
+        with self.cfg_lock:
+            merged = {**clean_overlay_style(self.cfg.get("overlay_style")), **(style if isinstance(style, dict) else {})}
+            self.cfg["overlay_style"] = clean_overlay_style(merged)
+        self._save_cfg()
+        return self.get_state()
 
     def _obs_clip_state(self, cfg: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -3476,6 +3552,7 @@ class GDQuietWebApp:
             "attempts": self._overlay_attempts() if overlay_info else None,
             "difficulty": self._overlay_difficulty() if overlay_info else "",
             "alert": dict(self._alert),
+            "style": clean_overlay_style(self.cfg.get("overlay_style")),
         }
 
     def _overlay_attempts(self) -> int | None:
@@ -3774,6 +3851,27 @@ class GDQuietWebApp:
             return
         self._exit_for_update()
 
+    def _keep_launcher_current(self) -> None:
+        """Swap in the launcher this update brought, once the old one has closed."""
+        launcher = launcher_path()
+        if launcher is None:
+            return
+        app_dir = current_executable_path().parent
+        for wait in (20, 60, 60, 120, 300, 600):
+            for _ in range(wait):
+                if self._closing:
+                    return
+                time.sleep(1.0)
+            try:
+                result = update_installed_launcher(launcher, app_dir)
+            except Exception as exc:
+                log().warning("Couldn't update the launcher: %s", exc)
+                return
+            if result == "updated":
+                log().info("Updated the launcher (%s)", launcher)
+            if result != "busy":
+                return
+
     def _exit_for_update(self) -> None:
         """Close GD Quiet (audio restored, settings saved) so the update can run."""
         self._cleanup_sync()
@@ -3894,6 +3992,10 @@ class GDQuietWebApp:
         got_lock = self.apply_lock.acquire(timeout=3.0)
         try:
             self.audio_ctrl.restore()
+        except Exception:
+            pass
+        try:
+            self._sync_media_pause(frozenset())
         except Exception:
             pass
         finally:
@@ -4023,6 +4125,12 @@ class WebApi:
 
     def set_mute_stages(self, stages: Any) -> dict[str, Any]:
         return self._app.set_mute_stages(stages)
+
+    def set_app_pause(self, app: str, on: bool) -> dict[str, Any]:
+        return self._app.set_app_pause(app, on)
+
+    def set_overlay_style(self, style: Any) -> dict[str, Any]:
+        return self._app.set_overlay_style(style)
 
     def set_obs_password(self, password: str) -> dict[str, Any]:
         return self._app.set_obs_password(password)

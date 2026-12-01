@@ -54,6 +54,9 @@ Type: files; Name: "{app}\.GDQuiet.exe.*.update"
 [UninstallDelete]
 ; The app the launcher installed and its downloads (settings in %APPDATA% are kept).
 Type: filesandordirs; Name: "{localappdata}\GDQuiet"
+; Left by GD Quiet when it updates the launcher itself.
+Type: files; Name: "{app}\launcher_version.txt"
+Type: files; Name: "{app}\GDQuiet.exe.new"
 
 [Icons]
 Name: "{group}\GD Quiet"; Filename: "{app}\GDQuiet.exe"; IconFilename: "{app}\GDQuiet.exe"
