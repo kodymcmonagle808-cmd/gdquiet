@@ -15,6 +15,9 @@ Standalone Windows app (`GDQuiet.exe`) that reads your level percentage directly
 - **Practice & Start Positions:** Runs that start part-way into a level (practice checkpoints, start positions) don't mute, so only real runs from the start do. It's a setting you can turn off.
 - **Run Alerts:** A sound on a new best or a completion, and pop-ups on the OBS overlay (which also shows the level's difficulty and attempts).
 - **GD Font Matching:** The % is read by matching Geometry Dash's own digit shapes (loaded from your GD folder, and learned from your screen for custom fonts), with Windows OCR as the fallback. It's more accurate and about 5× faster than OCR alone.
+- **Steps Before the Mute %:** On the **Audio mixer** tab, add up to four steps that turn apps down bit by bit as you get further (for example to 75% at 25%, then 45% at 38%) before the full mute. Apps never go below their mixer level.
+- **Mixer Levels per Level:** Pick a saved level at the top of the **Audio mixer** tab to give it its own levels. They're only used while you play that level and sync with your levels.
+- **OBS Auto-Clips (off by default):** In **Settings → OBS auto-clips**, GD Quiet asks OBS (through its built-in WebSocket server) to save the Replay Buffer when you get a new best or complete a level. Turn on OBS's WebSocket server and Replay Buffer, enter the port and password, and press **Test connection**.
 - **Fade Before Threshold:** Optionally lower selected-app volume gradually before the threshold, with slow and fast fade ranges.
 - **Discord Auto-Deafen:** Record your Discord **Toggle Deafen** hotkey so Discord automatically deafens above your threshold and undeafens on death, exit, or 100%.
 - **Global % Checks Toggle Keybind:** Bind a global Windows keybind on **Overview** to pause or resume `%` watching and audio muting anytime, even while Geometry Dash is focused.

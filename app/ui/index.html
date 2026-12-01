@@ -297,6 +297,10 @@
         <div class="mix-bar" id="mix-bar">
           <span class="mix-state" id="mix-state"><span class="mix-dot"></span><span id="mix-state-txt">Standing by</span></span>
           <span class="mix-hint" id="mix-hint">Drag a fader. 0% mutes the app, 100% leaves it alone.</span>
+          <div class="select-sm mix-scope" id="mix-scope-wrap" title="Set levels for every level, or only for one saved level">
+            <select class="inp" id="mix-scope" aria-label="Mixer levels for"><option value="">Every level</option></select>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg>
+          </div>
           <div class="mix-actions">
             <button type="button" class="btn primary sm" id="mix-preview-btn" title="Hear these levels for 4 seconds (Discord isn't deafened)">
               <svg viewBox="0 0 16 16" width="11" height="11" fill="currentColor" aria-hidden="true"><path d="M4.5 2.8v10.4L13 8z"/></svg>
@@ -313,6 +317,19 @@
             <b>No apps to mix yet</b>
             <p>Pick the apps GD Quiet should quiet down, then come back to set how loud each one gets.</p>
             <button type="button" class="btn primary sm" data-nav="apps">Choose apps</button>
+          </div>
+        </div>
+
+        <div class="panel-group mix-stages-group">
+          <div class="panel-head-row">
+            <div class="panel-title">Steps before your mute %</div>
+            <button type="button" class="btn ghost sm" id="stage-add-btn">+ Add step</button>
+          </div>
+          <div class="panel pad mix-stages" id="mix-stages">
+            <div class="stage-track" id="stage-track" aria-hidden="true"></div>
+            <div class="stage-axis" aria-hidden="true"><span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span></div>
+            <div class="stage-rows" id="stage-rows"></div>
+            <p class="stage-empty" id="stage-empty">Turn apps down bit by bit as you get further, before your mute % hits. For example: at 30% turn them down to 70%, at 45% to 40%. Apps never go below their mixer level.</p>
           </div>
         </div>
 
@@ -1032,6 +1049,29 @@
                 <button type="button" class="btn ghost sm" id="obs-copy-btn">Copy URL</button>
                 <button type="button" class="btn ghost sm" id="obs-toggle-btn">Enable OBS overlay</button>
                 <button type="button" class="btn ghost sm" id="obs-preview-btn">Preview</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel-group">
+            <div class="panel-head-row">
+              <div class="panel-title">OBS auto-clips</div>
+              <span class="okbadge off" id="clip-badge"><span class="dot"></span><span id="clip-badge-txt">Off</span></span>
+            </div>
+            <div class="panel pad-rows clip-panel" id="clip-panel">
+              <div class="togrow">
+                <div><span>Save a clip automatically</span><span class="sub-desc">GD Quiet asks OBS to save its Replay Buffer (the last part of your recording, kept in memory) when something good happens, so you never miss it. Off until you turn it on.</span></div>
+                <button type="button" class="toggle" data-bool-key="obs_clip_enabled" aria-label="Save OBS clips automatically"></button>
+              </div>
+              <div class="clip-opts" id="clip-opts">
+                <div class="togrow"><span>On a new best</span><button type="button" class="toggle" data-bool-key="obs_clip_on_best" aria-label="Save a clip on a new best"></button></div>
+                <div class="togrow"><span>When you complete a level</span><button type="button" class="toggle" data-bool-key="obs_clip_on_complete" aria-label="Save a clip when you complete a level"></button></div>
+                <div class="setrow clip-row"><span class="l">OBS WebSocket port<span class="sub-desc">OBS: Tools &rsaquo; WebSocket Server Settings &rsaquo; Enable WebSocket server. The port is shown there (4455 unless you changed it).</span></span><div class="val"><input class="inp" data-num-key="obs_ws_port" inputmode="numeric" /></div><button type="button" class="apply" data-apply-key="obs_ws_port">Apply</button></div>
+                <div class="setrow clip-row"><span class="l">OBS WebSocket password<span class="sub-desc" id="clip-pass-desc">From Show Connect Info in the same window. Saved encrypted to your Windows account.</span></span><div class="val"><input class="inp clip-pass" id="clip-pass" type="password" autocomplete="off" placeholder="Not set" aria-label="OBS WebSocket password" /></div><button type="button" class="apply" id="clip-pass-btn">Save</button></div>
+                <div class="clip-test">
+                  <div class="clip-test-text"><span>Also turn on OBS's Replay Buffer</span><span class="sub-desc">OBS: Settings &rsaquo; Output &rsaquo; Replay Buffer. Test connects to OBS and starts the Replay Buffer if it's off.</span><span class="sub-desc clip-status" id="clip-status"></span></div>
+                  <button type="button" class="btn ghost sm" id="clip-test-btn">Test connection</button>
+                </div>
               </div>
             </div>
           </div>

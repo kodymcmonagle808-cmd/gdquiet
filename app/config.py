@@ -94,6 +94,16 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # Audio mixer tab: how loud each app is while GD Quiet is muting, {app.exe: 0-100}.
     # 0 mutes it, 100 leaves it alone; apps not listed follow the Audio action above.
     "app_mute_volumes": {},
+    # Steps before the mute %: [{"at": %, "volume": 0-100}], e.g. at 40% turn apps down to 50%.
+    "mute_stages": [],
+    # OBS auto-clips (off until turned on): save OBS's Replay Buffer through
+    # OBS's WebSocket server on a new best and/or when a level is completed.
+    "obs_clip_enabled": False,
+    "obs_clip_on_best": True,
+    "obs_clip_on_complete": True,
+    "obs_ws_port": 4455,
+    # The OBS WebSocket password, encrypted to this Windows account (DPAPI), base64.
+    "obs_ws_password_enc": "",
     # Mute/duck your output device instead of apps, so recordings keep the audio.
     "keep_audio_in_recordings": True,
     # True once the user has switched the setting above themselves.
@@ -198,6 +208,11 @@ def _fix_level(profile: dict[str, Any]) -> dict[str, Any]:
             fixed[key] = int(value)
         else:
             fixed[key] = float(value)
+    if "app_mute_volumes" in fixed:
+        if isinstance(fixed["app_mute_volumes"], dict):
+            fixed["app_mute_volumes"] = clean_app_volumes(fixed["app_mute_volumes"])
+        else:
+            del fixed["app_mute_volumes"]
     if "selected_apps" in fixed:
         apps = fixed["selected_apps"]
         if isinstance(apps, list):
@@ -229,6 +244,28 @@ def clean_app_volumes(raw: Any) -> dict[str, int]:
     return out
 
 
+MAX_STAGES = 4
+
+
+def clean_stages(raw: Any) -> list[dict[str, float | int]]:
+    """Mute stages as [{"at": %, "volume": 0-100}] sorted by "at", with anything unusable dropped."""
+    out: list[dict[str, float | int]] = []
+    if not isinstance(raw, list):
+        return out
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        try:
+            at, volume = float(item["at"]), float(item["volume"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if at != at or volume != volume or at in (float("inf"), float("-inf")) or volume in (float("inf"), float("-inf")):
+            continue
+        out.append({"at": round(max(0.0, min(100.0, at)), 2), "volume": int(round(max(0.0, min(100.0, volume))))})
+    out.sort(key=lambda st: st["at"])
+    return out[:MAX_STAGES]
+
+
 def fix_setting_types(data: dict[str, Any]) -> list[str]:
     """Put back the default for any setting whose saved value is the wrong type
     (a hand-edited or damaged config.json), so one bad value can't stop GD Quiet
@@ -246,6 +283,8 @@ def fix_setting_types(data: dict[str, Any]) -> list[str]:
         data["selected_apps"] = [a for a in data["selected_apps"] if isinstance(a, str) and a.strip()]
     if isinstance(data.get("app_mute_volumes"), dict):
         data["app_mute_volumes"] = clean_app_volumes(data["app_mute_volumes"])
+    if isinstance(data.get("mute_stages"), list):
+        data["mute_stages"] = clean_stages(data["mute_stages"])
     if isinstance(data.get("level_profiles"), dict):
         data["level_profiles"] = {
             str(k): _fix_level(v) for k, v in data["level_profiles"].items() if isinstance(v, dict)

@@ -694,3 +694,42 @@ ol.steps code{font-family:var(--mono);font-size:11.5px;color:var(--accent-ink);b
 .mix-note-ico.mid{color:var(--accent-ink);border-color:rgba(130,209,224,.35)}
 .mix-note-ico.def{color:var(--accent-ink)}
 @media (max-width:1100px){.mix-notes{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Mixer: which levels the faders set */
+.mix-scope{width:200px;flex:none}
+.mix-scope select.inp{height:26px}
+.mix-scope.level select.inp{border-color:#2c4a52;color:var(--accent-ink);background:#18262a}
+.ch.locked{opacity:.5}
+.ch.locked .fader{cursor:not-allowed}
+.ch.locked .ch-btn{pointer-events:none}
+
+/* Mixer: steps before the mute % */
+.mix-stages-group{margin-top:14px}
+.stage-track{position:relative;height:34px;border-radius:2px;background:#141518;border:1px solid #2a2d33;box-shadow:inset 0 1px 3px rgba(0,0,0,.45);overflow:hidden}
+.stage-seg{position:absolute;bottom:0;background:linear-gradient(to top,rgba(130,209,224,.10),rgba(130,209,224,.32));border-top:2px solid var(--accent-ink);transition:left .15s ease,width .15s ease,height .15s ease}
+.stage-seg.full{background:transparent;border-top:2px solid #3b3f48}
+.stage-seg.mute{background:linear-gradient(to top,rgba(217,98,93,.12),rgba(217,98,93,.34));border-top-color:var(--red)}
+.stage-seg span{position:absolute;left:5px;top:3px;font-family:var(--mono);font-size:9.5px;color:var(--ink);white-space:nowrap;text-shadow:0 1px 2px #000}
+.stage-mark{position:absolute;top:0;bottom:0;width:0;border-left:1px dashed var(--red)}
+.stage-axis{display:flex;justify-content:space-between;font-family:var(--mono);font-size:9.5px;color:var(--faint);margin:3px 0 8px}
+.stage-rows{display:flex;flex-direction:column;gap:6px}
+.stage-row{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted);flex-wrap:wrap}
+.stage-row .n{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;background:var(--sunken);border:1px solid var(--line2);font-size:10px;font-weight:600;color:var(--accent-ink);flex:none}
+.stage-row .val{width:74px;flex:none}
+.stage-row .stage-del{margin-left:auto;font-size:11px;color:var(--faint);padding:2px 4px}
+.stage-row .stage-del:hover{color:var(--red)}
+.stage-row.late{color:var(--amber)}
+.stage-row.late .inp{border-color:rgba(217,164,65,.55)}
+.stage-warn{font-size:11px;color:var(--amber)}
+.stage-empty{margin:2px 0 0;font-size:12px;color:var(--faint);line-height:1.45}
+
+/* Settings: OBS auto-clips */
+.clip-opts.off{opacity:.5}
+.clip-row.setrow{grid-template-columns:minmax(0,1fr) 150px 48px}
+.clip-pass{text-align:left}
+.clip-test{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0 12px;font-size:12.5px;color:var(--ink);line-height:1.35}
+.clip-test-text .sub-desc{display:block;font-size:11px;color:var(--faint);margin-top:2px}
+.clip-test .btn{flex:none}
+.clip-status:empty{display:none}
+.clip-status.ok{color:var(--green)!important}
+.clip-status.bad{color:var(--amber)!important}

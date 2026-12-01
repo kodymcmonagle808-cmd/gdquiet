@@ -404,21 +404,38 @@
   const mixLastOn = {}; // key -> the last level above 0, for the M button
   const mixHold = {}; // key -> peak-hold height of its meter (0..1)
 
+  let mixScope = ""; // "" = every level, else the key of the saved level being set
+
+  function mixScopeLevel(state) {
+    if (!mixScope) return null;
+    return ((state && state.levels) || []).find((l) => l.key === mixScope) || null;
+  }
+
   function mixChannels(state) {
     const m = (state && state.mixer) || null;
     if (!m || !(m.channels || []).length) return [];
+    // For one level: its own level where it has one, else the overall one.
+    const level = mixScopeLevel(state);
+    const own = (level && level.mix) || {};
     return [
-      { key: MIX_DEFAULT, isDefault: true, name: "Default", exe: "Other apps", level: Number(m.default) || 0, custom: false, open: true, icon: null },
-      ...m.channels.map((c) => ({
-        key: c.process_name,
-        isDefault: false,
-        name: c.display_name || c.process_name,
-        exe: c.process_name,
-        level: Number(c.level) || 0,
-        custom: Boolean(c.custom),
-        open: Boolean(c.open),
-        icon: c.icon_data_url || null,
-      })),
+      {
+        key: MIX_DEFAULT, isDefault: true, name: "Default", exe: "Other apps", level: Number(m.default) || 0,
+        custom: false, open: true, icon: null, locked: Boolean(level),
+      },
+      ...m.channels.map((c) => {
+        const mine = own[c.process_name];
+        return {
+          key: c.process_name,
+          isDefault: false,
+          name: c.display_name || c.process_name,
+          exe: c.process_name,
+          level: mine !== undefined ? Number(mine) || 0 : Number(c.level) || 0,
+          custom: level ? mine !== undefined : Boolean(c.custom),
+          open: Boolean(c.open),
+          icon: c.icon_data_url || null,
+          locked: false,
+        };
+      }),
     ];
   }
 
@@ -472,6 +489,9 @@
     strip.classList.toggle("lvl-mute", lvl <= 0);
     strip.classList.toggle("lvl-full", lvl >= 100);
     if (c) {
+      strip.classList.toggle("locked", Boolean(c.locked));
+      if (c.locked) strip.title = "Default is the same for every level. Switch to Every level to change it.";
+      else strip.removeAttribute("title");
       strip.classList.toggle("is-custom", c.custom);
       strip.classList.toggle("closed", !c.isDefault && !c.open);
     }
@@ -490,16 +510,46 @@
     muteBtn.setAttribute("aria-pressed", lvl <= 0 ? "true" : "false");
     muteBtn.title = lvl <= 0 ? "Unmute: turn it back up" : isDefault ? "Mute every app that follows Default" : "Mute this app";
     const reset = strip.querySelector("[data-mix-reset]");
-    if (reset && c) reset.disabled = !c.custom;
+    if (reset && c) {
+      reset.disabled = !c.custom;
+      reset.title = mixScope ? "Use your overall level for this app again" : "Follow the Default level again (or double-click the fader)";
+    }
     const defMark = strip.querySelector(".fader-default");
     if (defMark && c) defMark.hidden = !c.custom;
+  }
+
+  function renderMixScope(state) {
+    const sel = $("mix-scope");
+    const m = state.mixer || {};
+    const levels = (state.levels || []).slice().sort((a, b) =>
+      (b.key === m.playing_level) - (a.key === m.playing_level) || a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
+    );
+    if (mixScope && !levels.some((l) => l.key === mixScope)) mixScope = ""; // that level was removed
+    $("mix-scope-wrap").hidden = !levels.length;
+    const sig = JSON.stringify(levels.map((l) => [l.key, l.name, l.key === m.playing_level, Object.keys(l.mix || {}).length]));
+    if (sel.dataset.sig !== sig && document.activeElement !== sel) {
+      sel.dataset.sig = sig;
+      sel.innerHTML =
+        '<option value="">Every level</option>' +
+        levels
+          .map((l) => {
+            const tags = [l.key === m.playing_level ? "playing" : "", Object.keys(l.mix || {}).length ? "own levels" : ""].filter(Boolean);
+            return `<option value="${escapeHtml(l.key)}">${escapeHtml(l.name)}${tags.length ? ` (${tags.join(", ")})` : ""}</option>`;
+          })
+          .join("");
+    }
+    if (document.activeElement !== sel) sel.value = mixScope;
+    $("mix-scope-wrap").classList.toggle("level", Boolean(mixScope));
   }
 
   function renderMixer(state) {
     const m = state.mixer;
     if (!m) return;
     const cfg = state.cfg || {};
+    renderMixScope(state);
+    renderStages(state);
     const chans = mixChannels(state);
+    const scoped = mixScopeLevel(state);
 
     const live = $("nav-mixer-live");
     live.hidden = !(m.engaged || m.previewing);
@@ -524,6 +574,9 @@
       cls = "paused";
       txt = "Watching paused";
     }
+    if (scoped && !m.engaged && !m.previewing) {
+      hint = `Only used while you play ${scoped.name}. Apps you don't move here use your overall levels.`;
+    }
     const st = $("mix-state");
     const wantCls = "mix-state" + (cls ? " " + cls : "");
     if (st.className !== wantCls) st.className = wantCls;
@@ -534,6 +587,7 @@
     $("mix-preview-txt").textContent = m.previewing ? "Stop" : "Preview";
     $("mix-preview-btn").disabled = Boolean(m.engaged) || !chans.length;
     if (!mixResetArmed) $("mix-reset-btn").disabled = !chans.some((c) => c.custom);
+    $("mix-reset-btn").title = scoped ? "This level uses your overall levels again" : "Every app follows the default level again";
     $("mix-empty").hidden = chans.length > 0;
 
     const box = $("mix-console");
@@ -559,9 +613,9 @@
   function mixSave(key, level) {
     const lvl = Math.max(0, Math.min(100, Math.round(level)));
     if (lvl > 0) mixLastOn[key] = lvl;
-    return mutate((a) => (key === MIX_DEFAULT ? a.set_default_mute_volume(lvl) : a.set_app_mute_volume(key, lvl))).then(
-      flashSaved
-    );
+    return mutate((a) =>
+      key === MIX_DEFAULT ? a.set_default_mute_volume(lvl) : a.set_app_mute_volume(key, lvl, mixScope)
+    ).then(flashSaved);
   }
 
   // Keyboard and wheel changes come in bursts: show each step, save once it settles.
@@ -608,7 +662,7 @@
     if (key === MIX_DEFAULT) return;
     clearTimeout(mixPending[key]);
     delete mixPending[key];
-    await mutate((a) => a.set_app_mute_volume(key, null));
+    await mutate((a) => a.set_app_mute_volume(key, null, mixScope));
     flashSaved();
   }
 
@@ -617,7 +671,7 @@
 
     box.addEventListener("pointerdown", (e) => {
       const fader = e.target.closest(".fader");
-      if (!fader || e.button !== 0) return;
+      if (!fader || e.button !== 0 || fader.closest(".ch.locked")) return;
       const strip = fader.closest(".ch");
       const key = strip.dataset.ch;
       e.preventDefault();
@@ -650,7 +704,7 @@
       if ((m.engaged || m.previewing) && Date.now() - mixLiveAt > 150 && api()) {
         mixLiveAt = Date.now();
         const key = mixDrag.key;
-        (key === MIX_DEFAULT ? api().set_default_mute_volume(lvl) : api().set_app_mute_volume(key, lvl)).catch(() => {});
+        (key === MIX_DEFAULT ? api().set_default_mute_volume(lvl) : api().set_app_mute_volume(key, lvl, mixScope)).catch(() => {});
       }
     });
 
@@ -669,14 +723,22 @@
 
     box.addEventListener("dblclick", (e) => {
       const fader = e.target.closest(".fader");
-      if (fader) mixResetOne(fader.closest(".ch").dataset.ch);
+      if (fader && !fader.closest(".ch.locked")) mixResetOne(fader.closest(".ch").dataset.ch);
     });
+
+    $("mix-scope").addEventListener("change", (e) => {
+      mixScope = e.target.value;
+      if (latestState) renderMixer(latestState);
+    });
+
+    stageBind();
+    clipBind();
 
     box.addEventListener(
       "wheel",
       (e) => {
         const fader = e.target.closest(".fader");
-        if (!fader) return;
+        if (!fader || fader.closest(".ch.locked")) return;
         e.preventDefault();
         const key = fader.closest(".ch").dataset.ch;
         const step = e.shiftKey ? 10 : 2;
@@ -687,7 +749,7 @@
 
     box.addEventListener("keydown", (e) => {
       const fader = e.target.closest(".fader");
-      if (!fader) return;
+      if (!fader || fader.closest(".ch.locked")) return;
       const key = fader.closest(".ch").dataset.ch;
       const now = mixLevelOf(key);
       const big = e.shiftKey ? 10 : 1;
@@ -716,7 +778,7 @@
 
     $("mix-preview-btn").addEventListener("click", async () => {
       const previewing = Boolean(latestState && latestState.mixer && latestState.mixer.previewing);
-      await mutate((a) => (previewing ? a.stop_mixer_preview() : a.preview_mixer()));
+      await mutate((a) => (previewing ? a.stop_mixer_preview() : a.preview_mixer(mixScope)));
     });
 
     $("mix-reset-btn").addEventListener("click", async () => {
@@ -734,7 +796,7 @@
       mixResetArmed = false;
       clearTimeout(mixResetTimer);
       btn.textContent = "Reset all";
-      await mutate((a) => a.reset_app_mute_volumes());
+      await mutate((a) => a.reset_app_mute_volumes(mixScope));
       flashSaved();
     });
   }
@@ -774,6 +836,174 @@
     mixTimer = setTimeout(mixerLoop, 110);
   }
 
+  // ---- Mixer: steps before the mute % ----
+  let stageSig = "";
+  let stageSaveTimer = null;
+
+  function stageThreshold() {
+    return Number((latestState && latestState.cfg && latestState.cfg.mute_at_percent) ?? 50);
+  }
+
+  function stageRead() {
+    return [...document.querySelectorAll("#stage-rows .stage-row")]
+      .map((row) => ({
+        at: parseFloat(row.querySelector("[data-stage-at]").value),
+        volume: parseFloat(row.querySelector("[data-stage-vol]").value),
+      }))
+      .filter((st) => !Number.isNaN(st.at) && !Number.isNaN(st.volume));
+  }
+
+  function stageTrack(stages, threshold) {
+    const t = Math.max(0, Math.min(100, threshold));
+    const m = (latestState && latestState.mixer) || {};
+    const parts = [];
+    let from = 0;
+    let vol = 100;
+    stages
+      .filter((st) => st.at < t)
+      .forEach((st) => {
+        if (st.at > from) parts.push([from, st.at, vol]);
+        from = st.at;
+        vol = st.volume;
+      });
+    if (t > from) parts.push([from, t, vol]);
+    const seg = ([a, b, v]) =>
+      `<div class="stage-seg${v >= 100 ? " full" : ""}" style="left:${a}%;width:${b - a}%;height:${Math.max(4, v)}%">${
+        b - a >= 7 && v < 100 ? `<span>${Math.round(v)}%</span>` : ""
+      }</div>`;
+    const end = m.default_mode === "duck" ? `${m.default}%` : "mute";
+    return (
+      parts.map(seg).join("") +
+      (t < 100
+        ? `<div class="stage-seg mute" style="left:${t}%;width:${100 - t}%;height:100%">${100 - t >= 9 ? `<span>${end}</span>` : ""}</div>`
+        : "") +
+      `<div class="stage-mark" style="left:${t}%" title="Your mute %"></div>`
+    );
+  }
+
+  function renderStages(state, force) {
+    const stages = ((state.mixer && state.mixer.stages) || []).map((st) => ({ at: Number(st.at), volume: Number(st.volume) }));
+    const threshold = stageThreshold();
+    const box = $("stage-rows");
+    const editing = box.contains(document.activeElement);
+    const shown = editing ? stageRead() : stages;
+    $("stage-track").innerHTML = stageTrack(shown, threshold);
+    $("stage-add-btn").disabled = stages.length >= 4;
+    $("stage-empty").hidden = stages.length > 0;
+    const sig = JSON.stringify([stages, threshold]);
+    if (!force && (editing || sig === stageSig)) return;
+    stageSig = sig;
+    box.innerHTML = stages
+      .map((st, i) => {
+        const late = st.at >= threshold;
+        return `<div class="stage-row${late ? " late" : ""}">
+          <span class="n">${i + 1}</span>
+          <span>At</span>
+          <span class="val"><input class="inp" data-stage-at value="${st.at}" inputmode="decimal" aria-label="Step ${i + 1} starts at" /><span class="unit">%</span></span>
+          <span>turn apps down to</span>
+          <span class="val"><input class="inp" data-stage-vol value="${st.volume}" inputmode="decimal" aria-label="Step ${i + 1} volume" /><span class="unit">%</span></span>
+          ${late ? `<span class="stage-warn">After your mute % (${threshold}%), so it won't be used</span>` : ""}
+          <button type="button" class="stage-del" data-stage-del="${i}">Remove</button>
+        </div>`;
+      })
+      .join("");
+  }
+
+  async function stageSave(stages) {
+    clearTimeout(stageSaveTimer);
+    await mutate((a) => a.set_mute_stages(stages));
+    if (latestState) renderStages(latestState, true);
+    flashSaved();
+  }
+
+  function stageBind() {
+    const box = $("stage-rows");
+    box.addEventListener("input", () => {
+      if (latestState) $("stage-track").innerHTML = stageTrack(stageRead(), stageThreshold());
+    });
+    box.addEventListener("change", () => {
+      clearTimeout(stageSaveTimer);
+      stageSaveTimer = setTimeout(() => stageSave(stageRead()), 150);
+    });
+    box.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && e.target.matches("input")) e.target.blur();
+    });
+    box.addEventListener("click", (e) => {
+      const del = e.target.closest("[data-stage-del]");
+      if (!del) return;
+      const stages = stageRead();
+      stages.splice(Number(del.dataset.stageDel), 1);
+      stageSave(stages);
+    });
+    $("stage-add-btn").addEventListener("click", () => {
+      const stages = ((latestState && latestState.mixer && latestState.mixer.stages) || []).map((st) => ({ ...st }));
+      if (stages.length >= 4) return;
+      const threshold = stageThreshold();
+      const last = stages.length ? stages[stages.length - 1] : null;
+      const at = last ? Math.min(threshold - 1, Number(last.at) + 10) : Math.max(0, threshold - 20);
+      const volume = last ? Math.max(0, Number(last.volume) - 20) : 60;
+      stages.push({ at: Math.max(0, Math.round(at)), volume });
+      stageSave(stages);
+    });
+  }
+
+  // ---- Settings: OBS auto-clips ----
+  function renderClips(state) {
+    const c = state.obs_clips || {};
+    const on = Boolean(c.enabled);
+    $("clip-opts").classList.toggle("off", !on);
+    $("clip-badge").classList.toggle("off", !on);
+    $("clip-badge-txt").textContent = on ? "On" : "Off";
+    const pass = $("clip-pass");
+    if (document.activeElement !== pass) pass.placeholder = c.has_password ? "Saved (type to change)" : "Not set";
+    const st = c.status || {};
+    const msg = $("clip-status");
+    msg.textContent = st.message ? `${st.message} (${timeAgo(st.at)})` : "";
+    msg.classList.toggle("ok", st.ok === true);
+    msg.classList.toggle("bad", st.ok === false);
+  }
+
+  function clipBind() {
+    const savePass = async () => {
+      const pass = $("clip-pass");
+      const value = pass.value;
+      pass.value = "";
+      await mutate((a) => a.set_obs_password(value));
+      flashSaved();
+    };
+    $("clip-pass-btn").addEventListener("click", savePass);
+    $("clip-pass").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") savePass();
+    });
+    $("clip-test-btn").addEventListener("click", async () => {
+      const btn = $("clip-test-btn");
+      btn.disabled = true;
+      btn.textContent = "Testing...";
+      try {
+        await mutate((a) => a.test_obs_clips());
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Test connection";
+      }
+    });
+  }
+
+  // ---- Apps list refreshes itself while you look at it ----
+  let appsRefreshTimer = null;
+  async function appsRefreshLoop() {
+    clearTimeout(appsRefreshTimer);
+    const visible = ["view-apps", "view-mixer"].some((id) => $(id).classList.contains("on"));
+    if (!visible) return;
+    if (document.visibilityState === "visible" && activeMutations === 0 && api() && api().refresh_windows) {
+      try {
+        const epoch = mutationEpoch;
+        const st = await api().refresh_windows();
+        if (activeMutations === 0 && epoch === mutationEpoch) applyState(st);
+      } catch (_) {}
+    }
+    appsRefreshTimer = setTimeout(appsRefreshLoop, 4000);
+  }
+
   function showPage(page) {
     document.querySelectorAll("nav button[data-page]").forEach((btn) => {
       btn.classList.toggle("on", btn.dataset.page === page);
@@ -783,6 +1013,9 @@
     });
     if (page === "processing") perfLoop();
     if (page === "mixer") mixerLoop();
+    clearTimeout(appsRefreshTimer);
+    if (page === "apps" || page === "mixer") appsRefreshTimer = setTimeout(appsRefreshLoop, 1500);
+
     if (page === "levels") deathLoop();
     hidePerfTip();
   }
@@ -1590,6 +1823,7 @@
     // Apps
     renderApps(state);
     renderMixer(state);
+    renderClips(state);
 
     // Discord auto-deafen
     $("deafen-desc").textContent = `Automatically toggle Discord deafen past ${threshold}%, then undeafen on death, 100%, or exit.`;

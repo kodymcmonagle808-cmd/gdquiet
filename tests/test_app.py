@@ -3475,6 +3475,107 @@ class AudioMixerTests(unittest.TestCase):
             self.assertTrue(callable(getattr(web_ui.WebApi, name)))
 
 
+class StagesLevelsClipsTests(unittest.TestCase):
+    """v6.4.0: mute stages, mixer levels per level, OBS auto-clips."""
+
+    def setUp(self) -> None:
+        import web_ui
+
+        tray = patch.object(web_ui.GDQuietWebApp, "_start_tray_icon")
+        tray.start()
+        self.addCleanup(tray.stop)
+
+    def test_stage_volume_is_the_last_step_reached_before_the_threshold(self) -> None:
+        import web_ui
+
+        stages = [{"at": 30, "volume": 70}, {"at": 45, "volume": 40}, {"at": 80, "volume": 10}]
+        self.assertIsNone(web_ui.stage_volume_for(20.0, 50.0, stages))
+        self.assertEqual(web_ui.stage_volume_for(30.0, 50.0, stages), 70.0)
+        self.assertEqual(web_ui.stage_volume_for(47.0, 50.0, stages), 40.0)
+        self.assertEqual(web_ui.stage_volume_for(85.0, 50.0, stages), 40.0)   # 80 is past the threshold
+        self.assertIsNone(web_ui.stage_volume_for(None, 50.0, stages))
+
+    def test_stages_never_go_below_an_apps_own_level(self) -> None:
+        import web_ui
+
+        cfg = dict(config.DEFAULT_CONFIG, selected_apps=["spotify.exe", "chrome.exe", "obs64.exe"],
+                   app_mute_volumes={"chrome.exe": 60, "obs64.exe": 100})
+        levels = web_ui.pre_mute_levels(cfg, None, 40.0)
+        self.assertEqual(levels, {"spotify.exe": 40.0, "chrome.exe": 60.0})   # obs64 untouched
+        # With a fade too, the quieter one wins.
+        self.assertEqual(web_ui.pre_mute_levels(cfg, 20.0, 40.0)["spotify.exe"], 20.0)
+
+    def test_screen_reading_steps_down_then_mutes(self) -> None:
+        cfg = dict(config.DEFAULT_CONFIG, mute_at_percent=50.0, mute_stages=[{"at": 30, "volume": 60}])
+        with web_app(cfg) as (app, _api):
+            calls: list[tuple] = []
+            app._apply_mute_state = fake(lambda muted, **kw: calls.append((muted, kw.get("stage_volume"))))
+            app._on_screen_reading(reading(20.0, False))
+            app._on_screen_reading(reading(31.0, False))
+            app._on_screen_reading(reading(50.5, True))
+        self.assertEqual(calls, [(False, 60.0), (True, None)])
+
+    def test_set_mute_stages_cleans_and_sorts(self) -> None:
+        with web_app() as (_app, api):
+            st = api.set_mute_stages([{"at": "45", "volume": 30}, {"at": 20, "volume": 80}, {"at": "x", "volume": 1}])
+        self.assertEqual(st["cfg"]["mute_stages"], [{"at": 20.0, "volume": 80}, {"at": 45.0, "volume": 30}])
+        self.assertEqual(st["mixer"]["stages"], st["cfg"]["mute_stages"])
+
+    def test_a_level_can_have_its_own_mixer_levels(self) -> None:
+        import web_ui
+
+        cfg = dict(config.DEFAULT_CONFIG, selected_apps=["spotify.exe", "chrome.exe"], level_label_enabled=True,
+                   app_mute_volumes={"chrome.exe": 50},
+                   level_profiles={"id:1": {"name": "Bloodbath", "level_id": "1", "enabled": True, "mute_at_percent": 40.0}})
+        with web_app(cfg) as (app, api):
+            st = api.set_app_mute_volume("spotify.exe", 30, "id:1")
+            self.assertEqual(st["cfg"]["level_profiles"]["id:1"]["app_mute_volumes"], {"spotify.exe": 30})
+            self.assertEqual(st["cfg"]["app_mute_volumes"], {"chrome.exe": 50})   # overall levels untouched
+            row = next(lv for lv in st["levels"] if lv["key"] == "id:1")
+            self.assertEqual(row["mix"], {"spotify.exe": 30})
+
+            # Only while that level is played.
+            self.assertEqual(web_ui.mute_levels(app.cfg, app._mixer_profile()), {"spotify.exe": None, "chrome.exe": 50.0})
+            app._active_level_key = "id:1"
+            self.assertEqual(web_ui.mute_levels(app.cfg, app._mixer_profile()), {"spotify.exe": 30.0, "chrome.exe": 50.0})
+            self.assertEqual(app.get_state()["mixer"]["playing_level"], "id:1")
+
+            st = api.reset_app_mute_volumes("id:1")
+            self.assertNotIn("app_mute_volumes", st["cfg"]["level_profiles"]["id:1"])
+
+    def test_level_mixer_levels_are_cleaned_when_loaded(self) -> None:
+        data = dict(config.DEFAULT_CONFIG, level_profiles={
+            "a": {"name": "A", "app_mute_volumes": {"Spotify.exe": "40", "bad": "x"}},
+            "b": {"name": "B", "app_mute_volumes": "nope"},
+        })
+        config.fix_setting_types(data)
+        self.assertEqual(data["level_profiles"]["a"]["app_mute_volumes"], {"spotify.exe": 40})
+        self.assertNotIn("app_mute_volumes", data["level_profiles"]["b"])
+
+    def test_auto_clip_only_when_turned_on(self) -> None:
+        with web_app() as (app, api):
+            saved: list[str] = []
+            app.obs_clipper.save_clip = fake(lambda reason, delay_s=1.5: saved.append(reason) or True)
+            app._auto_clip("best", "new best")
+            self.assertEqual(saved, [])          # off by default
+            api.set_setting("obs_clip_enabled", True)
+            app._auto_clip("best", "new best")
+            api.set_setting("obs_clip_on_complete", False)
+            app._auto_clip("complete", "done")
+            self.assertEqual(saved, ["new best"])
+
+    def test_obs_password_is_stored_encrypted(self) -> None:
+        with web_app() as (app, api):
+            st = api.set_obs_password("hunter2")
+            self.assertTrue(st["obs_clips"]["has_password"])
+            self.assertNotIn("hunter2", app.cfg["obs_ws_password_enc"])
+            self.assertEqual(app._obs_password(), "hunter2")
+            # Not settable (or readable) as a plain setting.
+            api.set_setting("obs_ws_password_enc", "plain")
+            self.assertEqual(app._obs_password(), "hunter2")
+            self.assertFalse(api.set_obs_password("")["obs_clips"]["has_password"])
+
+
 class BugFixTests(unittest.TestCase):
     def setUp(self) -> None:
         import web_ui
