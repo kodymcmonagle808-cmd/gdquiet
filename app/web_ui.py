@@ -3667,7 +3667,7 @@ class GDQuietWebApp:
             }
 
     def _tell_clipper_level(self, in_level: bool | None) -> None:
-        """Entering or leaving a level: for long attempts, OBS records while you're in one."""
+        """Entering or leaving a level: with clipping from the recording, OBS records while you're in one."""
         if in_level is None or in_level == self._clip_in_level or self._closing:
             return
         self._clip_in_level = in_level

@@ -15,12 +15,9 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "6.5.3"
+APP_VERSION = "6.5.4"
 PATCH_NOTES = """
-- Fixed: "Hear Geometry Dash only in recordings" could stop working and Geometry Dash played in your headphones again. GD Quiet now checks every few seconds and moves it back to the recording output if anything puts it back
-- Fixed: if Geometry Dash closed or crashed while you were in a level, GD Quiet's own recording for long-attempt clips kept running until GD Quiet closed. It now stops and cuts the clips right away
-- Fixed: a clip cut out of a long recording could glitch for its last few frames, and a failed cut could leave a broken file behind
-- Copy diagnostics now shows how "Hear Geometry Dash only in recordings" is doing
+- "Clip long attempts from your recording" (beta) is now "Clip attempts from your recording": with it on, every clip, short or long, is cut out of your OBS recording so it shows just that attempt. The Replay Buffer is only used if OBS isn't recording. Still beta and off by default (OBS tab)
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

@@ -316,6 +316,30 @@ class ClipCuttingTests(unittest.TestCase):
         self.assertEqual(self.cuts, [])
         self.assertFalse(rec.exists())
 
+    def test_with_recording_clips_on_a_short_attempt_is_cut_from_the_recording_too(self) -> None:
+        self.obs.replay_len = 300                       # the Replay Buffer could hold it...
+        rec = self.dir / "short.mkv"
+        rec.write_bytes(b"recording")
+        self.obs.record_path = str(rec)
+        self.clipper.level_entered()
+        self.assertTrue(wait_for(lambda: self.obs.record_on and not self.clipper._busy))
+        self.obs.record_seconds = 600.0
+        self.clipper.save_clip("Bloodbath 40% new best", delay_s=0, run_started_at=time.monotonic() - 30.0)
+        self.assertTrue(wait_for(lambda: bool(self.clipper._pending)))
+        self.assertNotIn("SaveReplayBuffer", self.obs.requests)   # ...but it comes from the recording
+        self.clipper.level_left()
+        self.assertTrue(wait_for(lambda: bool(self.cuts) and not self.clipper._busy))
+        _src, _dst, start, end = self.cuts[0]
+        self.assertAlmostEqual(start, 568.0, delta=1.0)           # 600 - (30 + 2)
+        self.assertAlmostEqual(end, 600.0, delta=0.5)
+
+    def test_without_obs_recording_it_falls_back_to_the_replay_buffer(self) -> None:
+        self.obs.replay_path = str(self.dir / "Replay 4.mkv")
+        (self.dir / "Replay 4.mkv").write_bytes(b"x")
+        self.clipper.save_clip("x", delay_s=0, run_started_at=time.monotonic() - 30.0)   # never entered a level
+        self.assertTrue(wait_for(lambda: "SaveReplayBuffer" in self.obs.requests and not self.clipper._busy))
+        self.assertEqual(self.clipper._pending, [])
+
     def test_long_attempts_off_never_records(self) -> None:
         self.options["long_record"] = False
         self.obs.replay_path = str(self.dir / "Replay 3.mkv")

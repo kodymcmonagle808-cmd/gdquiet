@@ -384,13 +384,15 @@ class ObsClipper:
     Each clip is cut to the attempt it's for: from just before the attempt
     started to just after the new best or completion.
 
-    - Short attempts come from OBS's Replay Buffer (the last few minutes OBS
+    - Normally clips come from OBS's Replay Buffer (the last few minutes OBS
       keeps in memory), cut down to the attempt.
-    - Attempts longer than the Replay Buffer (a 6-hour level won't fit in
-      memory) come from OBS's normal recording. With "long attempts" on, GD
-      Quiet starts recording when you enter a level (unless you already are)
-      and stops when you leave; then it cuts each winning attempt out of the
-      recording, and deletes the recording if GD Quiet started it.
+    - With "Clip attempts from your recording" on (beta), every clip, short
+      or long, comes from OBS's normal recording instead (a 6-hour level won't
+      fit in the Replay Buffer): GD Quiet starts recording when you enter a
+      level (unless you already are) and stops when you leave; then it cuts
+      each winning attempt out of the recording, and deletes the recording if
+      GD Quiet started it. The Replay Buffer is only used if OBS isn't
+      recording.
     """
 
     MAX_QUEUED = 3
@@ -475,18 +477,6 @@ class ObsClipper:
         except ObsError:
             return ""   # none saved yet this OBS session
 
-    def _replay_seconds(self, obs: ObsSocket) -> float | None:
-        """The Replay Buffer's length (Maximum Replay Time), or None if OBS won't say."""
-        try:
-            mode = str(obs.request("GetProfileParameter", {"parameterCategory": "Output", "parameterName": "Mode"})
-                       .get("parameterValue") or "Simple")
-            category = "AdvOut" if mode.lower().startswith("adv") else "SimpleOutput"
-            value = obs.request("GetProfileParameter", {"parameterCategory": category, "parameterName": "RecRBTime"})
-            seconds = float(value.get("parameterValue") or value.get("defaultParameterValue") or 0)
-            return seconds if seconds > 0 else None
-        except (ObsError, TypeError, ValueError):
-            return None
-
     # ---- the queue (one background thread; jobs run in order) ----
 
     def _enqueue(self, job: dict[str, Any], limit: bool = False) -> bool:
@@ -532,7 +522,7 @@ class ObsClipper:
         }, limit=True)
 
     def level_entered(self) -> None:
-        """You went into a level: with long attempts on, make sure OBS is recording."""
+        """You went into a level: with clipping from the recording on, make sure OBS is recording."""
         if self._option("long_record"):
             self._enqueue({"kind": "enter"})
 
@@ -564,7 +554,7 @@ class ObsClipper:
                     self._own_recording = True
         except ObsError as exc:
             self._note_failure(str(exc))
-            self._set(False, f"Couldn't start OBS recording for long attempts. {exc}")
+            self._set(False, f"Couldn't start OBS recording for clips. {exc}")
 
     def _leave_level(self, job: dict[str, Any]) -> None:
         pending, self._pending = self._pending, []
@@ -643,19 +633,18 @@ class ObsClipper:
                 self._check(connected=True, auth=True)
                 replay_on = bool(obs.request("GetReplayBufferStatus").get("outputActive"))
                 need = time.monotonic() - started_at + LEAD_S if started_at else 0.0
-                # Longer than the Replay Buffer holds: cut it out of the recording instead.
+                # Clipping from the recording (beta): every attempt, short or long, is
+                # cut out of OBS's recording when you leave the level.
                 if trim and self._option("long_record"):
                     rec = obs.request("GetRecordStatus")
                     if rec.get("outputActive"):
-                        length = self._replay_seconds(obs) if replay_on else None
-                        if not replay_on or (length is not None and need > length - 1.0):
-                            end = float(rec.get("outputDuration") or 0) / 1000.0
-                            self._pending.append({
-                                "reason": reason, "rename_to": rename_to, "folder": folder,
-                                "start": max(0.0, end - need), "end": end, "at": time.time(),
-                            })
-                            self._set(True, f"The {reason} clip is cut from your OBS recording when you leave the level.")
-                            return
+                        end = float(rec.get("outputDuration") or 0) / 1000.0
+                        self._pending.append({
+                            "reason": reason, "rename_to": rename_to, "folder": folder,
+                            "start": max(0.0, end - need), "end": end, "at": time.time(),
+                        })
+                        self._set(True, f"The {reason} clip is cut from your OBS recording when you leave the level.")
+                        return
                 if not replay_on:
                     obs.request("StartReplayBuffer")
                     self._check(replay=True)
