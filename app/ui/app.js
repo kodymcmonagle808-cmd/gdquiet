@@ -2307,6 +2307,11 @@
       }
     }
     $("recording-status").textContent = rec.status || "";
+    const gameMsg = $("game-audio-status");
+    gameMsg.textContent = cfg.hide_game_audio
+      ? (rec.game_status || (rec.game_hidden ? "On: Geometry Dash plays on your recording output." : ""))
+      : "";
+    gameMsg.classList.toggle("warn", Boolean(cfg.hide_game_audio && rec.game_status));
     $("recording-status").classList.toggle("warn", Boolean(rec.status) && !rec.status.startsWith("Ready"));
     $("rec-restore-name-btn").hidden = !rec.renamed;
     const recTest = state.recording_test;

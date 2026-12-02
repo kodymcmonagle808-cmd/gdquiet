@@ -963,6 +963,9 @@ class AppRouteController:
         self._pending_unroute: set[str] = set()          # from a crash: move back when seen
         self._target_was_muted: bool | None = None
         self._fallback_exes: set[str] = set()
+        # True while Geometry Dash plays on the recording output (GameAudioHider):
+        # then the device must stay muted when a mute ends.
+        self.keep_target_muted: Any = lambda: False
 
     @property
     def available(self) -> bool:
@@ -1005,7 +1008,9 @@ class AppRouteController:
                 moved_back.add(name)
         return moved_back
 
-    def release_stuck_apps(self, targets: Iterable[str], only_exes: Iterable[str] | None = None) -> list[str]:
+    def release_stuck_apps(
+        self, targets: Iterable[str], only_exes: Iterable[str] | None = None, skip: Iterable[str] = (),
+    ) -> list[str]:
         """Move apps that Windows still has set to a recording output back to the default.
 
         An app can be left there if GD Quiet was closed, crashed or updated while
@@ -1016,6 +1021,7 @@ class AppRouteController:
         """
         wanted = {t.lower() for t in targets if t}
         allowed = {e.lower() for e in only_exes} if only_exes is not None else None
+        skipped = {e.lower() for e in skip}
         if not wanted:
             return []
         moved: set[str] = set()
@@ -1027,7 +1033,7 @@ class AppRouteController:
                 return []
             for proc in psutil.process_iter(["name", "pid"]):
                 name = (proc.info.get("name") or "").lower()
-                if not name or (allowed is not None and name not in allowed):
+                if not name or name in skipped or (allowed is not None and name not in allowed):
                     continue
                 try:
                     current = (policy.get_app_output(int(proc.info["pid"])) or "").lower()
@@ -1093,6 +1099,13 @@ class AppRouteController:
 
     def _restore_target_device(self) -> None:
         if self._target_was_muted is None:
+            return
+        try:
+            keep = bool(self.keep_target_muted())
+        except Exception:
+            keep = False
+        if keep:
+            self._target_was_muted = None   # GameAudioHider owns the device's mute now
             return
         dev = _output_device_by_id(self.target_id) if self.target_id else None
         if dev is not None:
@@ -1186,19 +1199,183 @@ class AppRouteController:
         return True
 
 
+GAME_EXES = frozenset({"geometrydash.exe"})
+
+
+class GameAudioHider:
+    """Plays Geometry Dash on the recording output instead of your headphones.
+
+    The recording output is kept muted while this is on, so you don't hear
+    Geometry Dash, but OBS's Audio Output Capture of that device still records
+    it (music and sound effects: Windows can't split them, they're one app).
+
+    Windows remembers the output per app, so what was moved is written to
+    `marker_path`; `restore_from_marker` moves Geometry Dash back after a crash.
+    """
+
+    def __init__(self, marker_path: Any = None) -> None:
+        self._lock = threading.Lock()
+        self._marker_path = marker_path
+        self._policy: _AudioPolicyConfig | None = None
+        self.target_id: str | None = None
+        self._routed: dict[int, float] = {}     # pid -> when it was moved
+        self.device_was_muted: bool | None = None
+        self.status = ""                        # why it isn't working, for Settings ("" = fine or off)
+
+    @property
+    def active(self) -> bool:
+        with self._lock:
+            return self.target_id is not None
+
+    def _get_policy(self) -> _AudioPolicyConfig | None:
+        if self._policy is None:
+            try:
+                policy = _AudioPolicyConfig()
+                self._policy = policy if policy.available else None
+            except Exception:
+                self._policy = None
+        return self._policy
+
+    def _write_marker(self) -> None:
+        if self._marker_path is None:
+            return
+        try:
+            if self.target_id or self.device_was_muted is not None:
+                self._marker_path.write_text(json.dumps({
+                    "target_id": self.target_id, "device_was_muted": self.device_was_muted,
+                }), encoding="utf-8")
+            else:
+                self._marker_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _game_pids() -> list[int]:
+        pids = []
+        for proc in psutil.process_iter(["name", "pid"]):
+            if (proc.info.get("name") or "").lower() in GAME_EXES:
+                pids.append(int(proc.info["pid"]))
+        return pids
+
+    def apply(self, target_id: str) -> None:
+        """Keep Geometry Dash on `target_id`, muted there. Call now and then: it catches a
+        restarted Geometry Dash, and re-mutes the device if something unmuted it."""
+        with self._lock, com_scope():
+            policy = self._get_policy()
+            if policy is None:
+                self.status = "Windows didn't let GD Quiet change Geometry Dash's output."
+                return
+            dev = _output_device_by_id(target_id)
+            if dev is None:
+                self.status = "Your recording output isn't connected."
+                return
+            if _is_default_output(target_id):
+                self.status = "Your recording output is also where you listen. Pick a different one."
+                return
+            if self.target_id and self.target_id != target_id:
+                self._move_back(policy)
+            self.target_id = target_id
+            try:
+                vol = dev.EndpointVolume
+                if self.device_was_muted is None:
+                    self.device_was_muted = bool(vol.GetMute())
+                if not vol.GetMute():
+                    vol.SetMute(1, None)
+            except Exception:
+                pass
+            now = time.monotonic()
+            pids = self._game_pids()
+            self._routed = {pid: t for pid, t in self._routed.items() if pid in pids}
+            for pid in pids:
+                if pid not in self._routed and policy.set_app_output(pid, target_id):
+                    self._routed[pid] = now
+            self.status = ""
+            # Moved, but still playing in your headphones a moment later: Geometry
+            # Dash only picks up the new output when it starts its sound again.
+            try:
+                for session in AudioUtilities.GetAllSessions():   # sessions on the default output
+                    proc = session.Process
+                    if proc and proc.pid in self._routed and now - self._routed[proc.pid] > 2.0 and _session_peak(session) > 0.01:
+                        self.status = "Restart Geometry Dash so its sound moves to the recording output."
+                        break
+            except Exception:
+                pass
+            self._write_marker()
+
+    def _move_back(self, policy: _AudioPolicyConfig) -> None:
+        for pid in self._game_pids():
+            policy.set_app_output(pid, None)
+        self._routed.clear()
+
+    def release(self, keep_device_muted: bool = False) -> None:
+        """Put Geometry Dash back on your headphones and unmute the recording output
+        (unless `keep_device_muted`: something else is using it muted right now)."""
+        with self._lock, com_scope():
+            policy = self._get_policy()
+            if policy is not None:
+                self._move_back(policy)
+            if self.device_was_muted is False and self.target_id and not keep_device_muted:
+                dev = _output_device_by_id(self.target_id)
+                if dev is not None:
+                    try:
+                        dev.EndpointVolume.SetMute(0, None)
+                    except Exception:
+                        pass
+            self.target_id = None
+            self.device_was_muted = None
+            self.status = ""
+            self._write_marker()
+
+    def restore_from_marker(self) -> bool:
+        """After a crash: move Geometry Dash back and unmute the device. True if there was anything."""
+        if self._marker_path is None or not self._marker_path.is_file():
+            return False
+        try:
+            data = json.loads(self._marker_path.read_text(encoding="utf-8"))
+        except Exception:
+            return False
+        with self._lock:
+            self.target_id = str(data.get("target_id") or "") or None
+            was = data.get("device_was_muted")
+            self.device_was_muted = bool(was) if isinstance(was, bool) else None
+        self.release()
+        return True
+
+
 class AudioController:
     """Per-app muting (the default); routing muted apps to a recording output
     when `route_mode` is on; or the older output-device muting (`device_mode`)."""
 
     def __init__(
         self, marker_path: Any = None, route_marker_path: Any = None,
-        apps_marker_path: Any = None, fallback_marker_path: Any = None,
+        apps_marker_path: Any = None, fallback_marker_path: Any = None, game_marker_path: Any = None,
     ) -> None:
         self.apps = AudioMuteController(apps_marker_path)
         self.device = OutputDeviceMuteController(marker_path)
         self.route = AppRouteController(route_marker_path, fallback=AudioMuteController(fallback_marker_path))
+        self.game = GameAudioHider(game_marker_path)
+        self.route.keep_target_muted = lambda: self.game.active and self.game.target_id == self.route.target_id
         self.device_mode = False
         self.route_mode = False
+
+    def hide_game(self, target_id: str) -> None:
+        """Geometry Dash plays on the recording output (muted): recorded, not heard."""
+        route = self.route
+        if not self.game.active and route._target_was_muted is not None and route.target_id == target_id:
+            # A mute has the device muted right now: what it was before that is the real "before".
+            self.game.device_was_muted = route._target_was_muted
+            route._target_was_muted = None
+        self.game.apply(target_id)
+
+    def show_game(self) -> None:
+        """Geometry Dash back to your headphones."""
+        if not self.game.active and self.game.device_was_muted is None:
+            return
+        route = self.route
+        keep = route.has_active_effect and route.target_id == self.game.target_id
+        if keep and self.game.device_was_muted is not None:
+            route._target_was_muted = self.game.device_was_muted   # the mute in progress unmutes it when it ends
+        self.game.release(keep_device_muted=keep)
 
     @property
     def is_muted(self) -> bool:

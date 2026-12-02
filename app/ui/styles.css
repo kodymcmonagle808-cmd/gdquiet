@@ -805,3 +805,11 @@ ol.steps code{font-family:var(--mono);font-size:11.5px;color:var(--accent-ink);b
 .cc-tag{font-size:9.5px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--faint);border:1px solid var(--line2);border-radius:4px;padding:0 4px;vertical-align:1px}
 .cc-item .cc-note{color:var(--muted)}
 .cc-item.bad .cc-note{color:var(--amber)}
+
+/* Beta settings: what they need, in amber */
+.beta-warn{display:block;margin-top:5px;padding:6px 8px;font-size:11px;line-height:1.4;color:var(--muted);background:rgba(217,164,65,.08);border-left:2px solid var(--amber);border-radius:2px}
+.beta-warn b{color:var(--ink);font-weight:600}
+.beta-row .beta-tag{margin-left:4px}
+#game-audio-status{display:block;margin-top:4px;color:var(--accent)}
+#game-audio-status:empty{display:none}
+#game-audio-status.warn{color:var(--amber)}

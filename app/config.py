@@ -116,7 +116,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # the new best or completion), and clip attempts longer than the Replay
     # Buffer from OBS's recording (GD Quiet records while you're in a level).
     "obs_clip_trim": True,
-    "obs_clip_long_record": True,
+    "obs_clip_long_attempts": False,   # beta: needs OBS recording set up, and disk space
     # Audio mixer: apps whose music is paused (not just muted) past the %.
     "pause_apps": [],
     # OBS overlay look (OBS tab). See clean_overlay_style for the keys.
@@ -134,6 +134,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # so apps left behind (after a crash, say) can still be moved back.
     "recording_output_history": [],
     "routed_apps_history": [],
+    # Beta, off by default: Geometry Dash plays on the recording output (muted
+    # there) instead of your headphones, so OBS still records its sound but you
+    # don't hear it. Needs "Keep audio in recordings" set up.
+    "hide_game_audio": False,
     "fade_in_mode": "off",
     "close_to_tray": False,
     # Start GD Quiet (minimized) when you sign in to Windows.

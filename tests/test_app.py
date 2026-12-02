@@ -3607,6 +3607,52 @@ class StagesLevelsClipsTests(unittest.TestCase):
             app.obs_clipper._note_failure("Couldn't reach OBS.")
             self.assertFalse(app.get_state()["obs_clips"]["checks"]["connected"])
 
+    def test_hiding_game_audio_is_off_by_default_and_needs_a_recording_output(self) -> None:
+        self.assertFalse(config.DEFAULT_CONFIG["hide_game_audio"])
+        self.assertFalse(config.DEFAULT_CONFIG["obs_clip_long_attempts"])
+        with web_app() as (app, api):
+            calls: list = []
+            app.audio_ctrl.hide_game = fake(lambda target: calls.append(("hide", target)))
+            app.audio_ctrl.show_game = fake(lambda: calls.append(("show",)))
+            api.set_setting("hide_game_audio", True)
+            self.assertEqual(calls[-1], ("show",))     # no recording output yet
+            self.assertIn("recording output", app.get_state()["recording"]["game_status"])
+            api.set_setting("recording_output_id", "{rec}")
+            self.assertEqual(calls[-1], ("hide", "{rec}"))
+            api.set_setting("keep_audio_in_recordings", False)
+            self.assertEqual(calls[-1], ("show",))
+            self.assertIn("Keep audio in recordings", app.audio_ctrl.game.status)
+            api.set_setting("keep_audio_in_recordings", True)
+            api.set_setting("hide_game_audio", False)
+            self.assertEqual(calls[-1], ("show",))
+
+    def test_game_audio_hand_over_keeps_the_recording_output_muted_correctly(self) -> None:
+        ctrl = window_audio.AudioController()
+        ctrl.game.apply = fake(lambda target: setattr(ctrl.game, "target_id", target))
+        ctrl.game.release = fake(lambda keep_device_muted=False: setattr(ctrl.game, "target_id", None))
+        ctrl.route.target_id = "{rec}"
+        # A mute is in progress (it muted the device, which was unmuted before).
+        ctrl.route._target_was_muted = False
+        ctrl.hide_game("{rec}")
+        self.assertFalse(ctrl.game.device_was_muted)          # the real "before" is kept
+        self.assertIsNone(ctrl.route._target_was_muted)       # so the mute ending won't unmute it
+        self.assertTrue(ctrl.route.keep_target_muted())
+        ctrl.route._routed = {1: ("spotify.exe", 0.0)}         # still muting when it's turned off
+        ctrl.show_game()
+        self.assertFalse(ctrl.route._target_was_muted)        # the mute unmutes it when it ends
+        self.assertFalse(ctrl.route.keep_target_muted())
+
+    def test_stuck_app_cleanup_leaves_a_hidden_geometry_dash_alone(self) -> None:
+        with web_app() as (app, api):
+            api.set_setting("recording_output_id", "{rec}")
+            seen: dict = {}
+            app.audio_ctrl.route.release_stuck_apps = fake(lambda targets, only, skip=(): seen.update(skip=set(skip)) or [])
+            app._release_stuck_apps(everything=True)
+            self.assertEqual(seen["skip"], set())
+            app.audio_ctrl.game.target_id = "{rec}"            # Geometry Dash moved there on purpose
+            app._release_stuck_apps(everything=True)
+            self.assertEqual(seen["skip"], {"geometrydash.exe"})
+
     def test_obs_password_is_stored_encrypted(self) -> None:
         with web_app() as (app, api):
             st = api.set_obs_password("hunter2")

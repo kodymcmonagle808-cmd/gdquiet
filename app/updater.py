@@ -15,11 +15,10 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "6.4.9"
+APP_VERSION = "6.5.0"
 PATCH_NOTES = """
-- Auto-clips are now cut to the attempt: each clip starts just before the attempt that got the new best (or beat the level) and ends just after it, instead of holding the minutes before it too
-- New: clips for long levels. Attempts longer than OBS's Replay Buffer are cut out of an OBS recording instead: GD Quiet records while you're in a level and cuts the clip when you leave it (and deletes its own recording). Turn it off on the OBS tab
-- The setup checklist on the OBS tab covers the new steps
+- New (beta, off by default): "Hear Geometry Dash only in recordings" in Settings, under Audio in recordings. Geometry Dash plays on your recording output instead of your headphones, so OBS still records its music and sounds but you don't hear them. It needs Keep audio in recordings set up first
+- "Clip long attempts from your recording" is now a beta and off by default. Turn it on on the OBS tab; it says what OBS needs (a recording path with room, MKV or Hybrid MP4)
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
