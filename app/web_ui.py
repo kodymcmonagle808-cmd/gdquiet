@@ -1394,7 +1394,8 @@ class GDQuietWebApp:
             "engaged": bool(self.current_want_mute),
             "fading": self._pre_active(),
             "previewing": bool(self._previewing),
-            "playing_level": self._active_level_key if self._mixer_profile(cfg) is not None else "",
+            "playing_level": self._active_level_key
+            if self._mixer_profile(cfg) is not None and self._in_level_now() else "",
             "stages": list(cfg.get("mute_stages") or []),
         }
 
@@ -1972,10 +1973,27 @@ class GDQuietWebApp:
 
     # ---- Levels page ----
 
+    IN_LEVEL_RECENT_S = 3.0
+
+    def _in_level_now(self) -> bool:
+        """Are you in a level right now? From game memory when it's read (exact),
+        else from the screen: the % was seen in the last few seconds."""
+        watcher = getattr(self, "watcher", None)
+        try:
+            in_level = watcher.in_level if watcher is not None else None
+        except Exception:
+            in_level = None
+        if isinstance(in_level, bool):
+            return in_level
+        seen_at = getattr(self, "_last_percent_seen_at", None)
+        return seen_at is not None and time.monotonic() - seen_at < self.IN_LEVEL_RECENT_S
+
     def _levels_state(self, cfg_copy: dict[str, Any]) -> list[dict[str, Any]]:
         profiles = cfg_copy.get("level_profiles") or {}
         # Startpos copies are listed under the level they're a copy of.
         grouping = bool(cfg_copy.get("level_group_startpos", False))
+        # "Playing now": the detected level, only while you're in it (not after going back to the menus).
+        playing = self._active_level_key if self._active_level_key and self._in_level_now() else ""
         parents = startpos_parents(profiles) if grouping else {}
         rows = []
         for key, profile in profiles.items():
@@ -1993,7 +2011,7 @@ class GDQuietWebApp:
                     "apps": list(profile.get("selected_apps") or []),
                     "has_apps": isinstance(profile.get("selected_apps"), list),
                     **self._level_stats_for_display(profile),
-                    "active": key == self._active_level_key,
+                    "active": key == playing,
                     "stars": profile.get("stars") if isinstance(profile.get("stars"), int) else None,
                     "difficulty": str(profile.get("difficulty") or ""),
                     "difficulty_name": DIFFICULTY_NAMES.get(str(profile.get("difficulty") or ""), ""),
@@ -2661,6 +2679,7 @@ class GDQuietWebApp:
             watch_enabled = bool(self.cfg.get("watch_enabled", True))
             remute_interval_s = max(0.1, min(5.0, float(self.cfg.get("remute_interval_s", 0.4))))
             unmute_on_death = bool(self.cfg.get("unmute_on_death", True))
+            unmute_on_pause = bool(self.cfg.get("unmute_on_pause", True))
             sound_feedback = bool(self.cfg.get("sound_feedback", False))
             fade_mode = str(self.cfg.get("fade_in_mode", "off"))
             stages = list(self.cfg.get("mute_stages") or [])
@@ -2687,8 +2706,8 @@ class GDQuietWebApp:
                 # The % went unreadable for a moment mid-run: keep apps where they
                 # are instead of letting audio blip back up.
                 stage_volume, fade_volume = self._current_stage, self._current_fade_volume
-            if unmute_on_death and reading.stalled:
-                # Died (the % stopped) before the mute %: audio comes back now, like it does past it.
+            if reading.stalled and (unmute_on_pause if reading.paused else unmute_on_death):
+                # Died or paused (the % stopped) before the mute %: audio comes back now, like it does past it.
                 stage_volume = fade_volume = None
 
         now_m = time.monotonic()

@@ -15,10 +15,10 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "6.4.5"
+APP_VERSION = "6.4.6"
 PATCH_NOTES = """
-- Fixed: dying past your mute % could unmute, mute again and unmute within a second (Discord undeafened, deafened and undeafened). After a death the % can read slightly lower for a moment, and that counted as playing again
-- Level sync no longer sends your levels to the cloud after every death: attempts and best % sync once a minute, changes you make still sync within seconds
+- New: "Restore audio & undeafen when you pause" (Settings, on by default). When the % stays frozen longer than a respawn takes, it's a pause: audio comes back until you unpause. It works even with "as soon as you die" turned off
+- The Levels tab only says "Playing now" while you're actually in that level, not after you've gone back to the menus
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

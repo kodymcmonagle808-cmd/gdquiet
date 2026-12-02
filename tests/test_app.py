@@ -3540,7 +3540,10 @@ class StagesLevelsClipsTests(unittest.TestCase):
             self.assertEqual(web_ui.mute_levels(app.cfg, app._mixer_profile()), {"spotify.exe": None, "chrome.exe": 50.0})
             app._active_level_key = "id:1"
             self.assertEqual(web_ui.mute_levels(app.cfg, app._mixer_profile()), {"spotify.exe": 30.0, "chrome.exe": 50.0})
+            fake(app.watcher).in_level = True   # "playing" only while you're in the level
             self.assertEqual(app.get_state()["mixer"]["playing_level"], "id:1")
+            fake(app.watcher).in_level = False
+            self.assertEqual(app.get_state()["mixer"]["playing_level"], "")
 
             st = api.reset_app_mute_volumes("id:1")
             self.assertNotIn("app_mute_volumes", st["cfg"]["level_profiles"]["id:1"])
@@ -3622,6 +3625,63 @@ class StartposGroupTests(unittest.TestCase):
             rows = {r["key"]: r for r in api.set_setting("level_group_startpos", True)["levels"]}
         self.assertEqual((rows["id:2"]["parent"], rows["id:2"]["startpos"]), ("id:1", True))
         self.assertEqual((rows["id:1"]["parent"], rows["id:1"]["startpos"]), ("", False))
+
+
+class PauseAndPlayingNowTests(unittest.TestCase):
+    def setUp(self) -> None:
+        import web_ui
+
+        tray = patch.object(web_ui.GDQuietWebApp, "_start_tray_icon")
+        tray.start()
+        self.addCleanup(tray.stop)
+
+    @staticmethod
+    def _frozen(death: bool, pause: bool, seconds: float) -> bool:
+        deb = screen_reader.PercentStateDebouncer(missing_timeout_s=1.0)
+        t, pct = 0.0, 0.0
+        while pct < 30:
+            pct = round(pct + 0.1, 2)
+            t += 1 / 60
+            deb.update(pct, 10.0, True, now=t, unmute_on_death=death, unmute_on_pause=pause)
+        muted = True
+        for _ in range(int(seconds * 60)):
+            t += 1 / 60
+            muted = deb.update(30.0, 10.0, True, now=t, unmute_on_death=death, unmute_on_pause=pause)[0]
+        return muted
+
+    def test_pausing_brings_audio_back_once_it_is_clearly_a_pause(self) -> None:
+        self.assertTrue(self._frozen(death=False, pause=True, seconds=1.0))    # could still be a death
+        self.assertFalse(self._frozen(death=False, pause=True, seconds=2.5))   # a pause: audio back
+        self.assertTrue(self._frozen(death=False, pause=False, seconds=2.5))   # setting off: stays muted
+        self.assertTrue(self._frozen(death=True, pause=False, seconds=2.5))    # death on, pause off: mutes again
+        self.assertFalse(self._frozen(death=True, pause=True, seconds=2.5))
+
+    def test_pause_setting_is_on_by_default(self) -> None:
+        self.assertTrue(config.DEFAULT_CONFIG["unmute_on_pause"])
+
+    def test_playing_now_only_while_in_the_level(self) -> None:
+        cfg = dict(config.DEFAULT_CONFIG, level_label_enabled=True,
+                   level_profiles={"id:18": {"name": "Theory of Everything 2", "level_id": "18"}})
+        with web_app(cfg) as (app, api):
+            app._active_level_key = "id:18"
+            watcher = fake(app.watcher)   # a stand-in (the real watcher isn't started in tests)
+            watcher.in_level = True
+            self.assertTrue(api.get_state()["levels"][0]["active"])
+            watcher.in_level = False                     # back in the menus
+            self.assertFalse(api.get_state()["levels"][0]["active"])
+            # Without game memory: the % was seen in the last few seconds.
+            watcher.in_level = None
+            app._last_percent_seen_at = web_ui_time()
+            self.assertTrue(api.get_state()["levels"][0]["active"])
+            app._last_percent_seen_at = web_ui_time() - 10
+            self.assertFalse(api.get_state()["levels"][0]["active"])
+            self.assertEqual(app._active_level_key, "id:18")   # still the level its settings come from
+
+
+def web_ui_time() -> float:
+    import time
+
+    return time.monotonic()
 
 
 class DeathFlickerTests(unittest.TestCase):

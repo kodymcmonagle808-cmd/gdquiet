@@ -35,6 +35,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "unmute_at_100": True,
     # Restore audio the moment you die (the % stops moving), not at the respawn.
     "unmute_on_death": True,
+    # Restore audio when you pause: the % stays frozen longer than a respawn takes.
+    "unmute_on_pause": True,
     "missing_timeout_s": 1.0,
     "remute_interval_s": 0.40,
     "scan_interval_playing_ms": 15,

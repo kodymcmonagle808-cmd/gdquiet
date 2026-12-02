@@ -1072,6 +1072,9 @@ class PercentStateDebouncer:
     STALL_FACTOR = 4.0
     STALL_MIN_CHANGES = 5
     STALL_MAX_GAP_S = 2.0
+    # Frozen this long without a respawn: it's a pause, not a death (after a
+    # death Geometry Dash respawns you within about a second).
+    PAUSE_AFTER_S = 1.6
 
     def __init__(self, missing_timeout_s: float = 0.35) -> None:
         self.missing_timeout_s = missing_timeout_s
@@ -1133,6 +1136,7 @@ class PercentStateDebouncer:
         now: float | None = None,
         unmute_on_death: bool = False,
         mute_until: float | None = None,
+        unmute_on_pause: bool | None = None,
     ) -> tuple[bool, bool]:
         """Returns (should_mute, is_playing). With `unmute_on_death`, a % that
         stops moving (you died) restores audio without waiting for the respawn.
@@ -1189,7 +1193,9 @@ class PercentStateDebouncer:
             return self.is_muted, True
 
         self._low_streak = 0
-        if unmute_on_death and self.stalled:
+        if self.stalled and (
+            (unmute_on_death if unmute_on_pause is None else unmute_on_pause) if self.paused_at(ts) else unmute_on_death
+        ):
             # Died (or paused) above the threshold: audio back now. It mutes
             # again as soon as the % moves (resume, or respawn at a checkpoint).
             self.is_muted = False
@@ -1208,6 +1214,11 @@ class PercentStateDebouncer:
         self.is_muted = True
 
         return True, True
+
+    def paused_at(self, ts: float | None = None) -> bool:
+        """Stalled for longer than a respawn takes: you paused (didn't die)."""
+        now = time.monotonic() if ts is None else ts
+        return self.stalled and self._changed_at > 0 and now - self._changed_at >= self.PAUSE_AFTER_S
 
     def _is_suspicious_jump(
         self,
@@ -1242,6 +1253,8 @@ class ScreenReading:
     level_label_raw: str | None = None
     # The % has stopped moving (you died or paused): from the debouncer.
     stalled: bool = False
+    # ...for longer than a respawn takes: a pause, not a death.
+    paused: bool = False
 
 
 class ScreenTestSession:
@@ -1759,7 +1772,7 @@ class ScreenPercentWatcher:
 
     def _update_mute_state(
         self, pct: float | None, threshold: float, unmute_at_100: bool, left_level: bool,
-        unmute_on_death: bool = False, mute_until: float | None = None,
+        unmute_on_death: bool = False, mute_until: float | None = None, unmute_on_pause: bool | None = None,
     ) -> tuple[bool, bool]:
         """(should_mute, is_playing) for this frame.
 
@@ -1772,7 +1785,7 @@ class ScreenPercentWatcher:
             return False, False
         return self._debouncer.update(
             pct, threshold=threshold, unmute_at_100=unmute_at_100, unmute_on_death=unmute_on_death,
-            mute_until=mute_until,
+            mute_until=mute_until, unmute_on_pause=unmute_on_pause,
         )
 
     def _level_scan_wait(self, last_label_at: float) -> float:
@@ -1911,6 +1924,7 @@ class ScreenPercentWatcher:
                     threshold = float(cfg.get("mute_at_percent", 50.0))
                     unmute_100 = bool(cfg.get("unmute_at_100", True))
                     unmute_death = bool(cfg.get("unmute_on_death", True))
+                    unmute_pause = bool(cfg.get("unmute_on_pause", True))
                     zone_end = cfg.get("mute_zone_end")
                     zone_end = float(zone_end) if isinstance(zone_end, (int, float)) else None
                     zone_txt = f"{threshold:.0f}%" if zone_end is None else f"{threshold:.0f}-{zone_end:g}%"
@@ -1972,7 +1986,7 @@ class ScreenPercentWatcher:
                             should_mute, is_playing = self._update_mute_state(
                                 pct, threshold, unmute_100,
                                 left_level=memory.in_level is False and bool(cfg.get("memory_instant_unmute", True)),
-                                unmute_on_death=unmute_death,
+                                unmute_on_death=unmute_death, unmute_on_pause=unmute_pause,
                                 mute_until=zone_end,
                             )
                             consecutive_missed_reads = 0
@@ -1997,6 +2011,7 @@ class ScreenPercentWatcher:
                                     consecutive_missed_reads=consecutive_missed_reads,
                                     level_label_raw=level_label_raw,
                                     stalled=self._debouncer.stalled,
+                                    paused=self._debouncer.paused_at(),
                                 )
                             )
                             memory_wait = MEMORY_READ_WAIT_S.get(str(cfg.get("memory_read_speed") or "normal"), play_wait_s)
@@ -2102,7 +2117,7 @@ class ScreenPercentWatcher:
                             level_memory is not None and getattr(level_memory, "in_level", None) is False
                             and bool(cfg.get("memory_instant_unmute", True))
                         ),
-                        unmute_on_death=unmute_death,
+                        unmute_on_death=unmute_death, unmute_on_pause=unmute_pause,
                         mute_until=zone_end,
                     )
                     consecutive_missed_reads = consecutive_missed_reads + 1 if pct is None else 0
@@ -2140,6 +2155,7 @@ class ScreenPercentWatcher:
                             consecutive_missed_reads=consecutive_missed_reads,
                             level_label_raw=level_label_raw,
                             stalled=self._debouncer.stalled,
+                            paused=self._debouncer.paused_at(),
                         )
                     )
                     self._stop.wait(play_wait_s if is_playing else idle_wait_s)
