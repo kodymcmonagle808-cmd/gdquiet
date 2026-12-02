@@ -15,10 +15,10 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "6.4.7"
+APP_VERSION = "6.4.8"
 PATCH_NOTES = """
-- Startpos copies with a shortened name are grouped too: "ToE 2 startpos" goes under Theory of Everything 2, "SW startpos" under Sonic Wave (it matches the level's initials)
-- New: "Under" on each startpos copy in the Levels tab. Pick which level it goes under (for nicknames like "BB" for Bloodbath), or keep it on its own. It syncs with your levels
+- New: a setup checklist for auto-clips on the OBS tab. It lists everything OBS needs (WebSocket server, password, Replay Buffer and its length, capturing Geometry Dash) and ticks what GD Quiet can check by itself after Test connection
+- Fixed: dying again soon after a new best could save a second "new best" clip for a run that only beat your old best. Only the run that beats your best (or completes the level) is clipped
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

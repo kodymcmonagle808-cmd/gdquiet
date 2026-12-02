@@ -968,6 +968,7 @@
   }
 
   // ---- Settings: OBS auto-clips ----
+  let lastClipState = null;
   function renderClips(state) {
     const c = state.obs_clips || {};
     const on = Boolean(c.enabled);
@@ -981,6 +982,102 @@
     msg.textContent = st.message ? `${st.message} (${timeAgo(st.at)})` : "";
     msg.classList.toggle("ok", st.ok === true);
     msg.classList.toggle("bad", st.ok === false);
+    lastClipState = c;
+    renderClipChecklist(c);
+  }
+
+  // OBS tab: everything that has to be set up for auto-clips. `auto` items are
+  // ticked from what GD Quiet saw the last time it talked to OBS (true/false/null);
+  // the rest are ticked by hand and remembered in this browser's storage.
+  const CLIPCHECK_KEY = "gdq-clipcheck";
+  function clipManualTicks() {
+    try {
+      return JSON.parse(localStorage.getItem(CLIPCHECK_KEY) || "{}") || {};
+    } catch {
+      return {};
+    }
+  }
+  function clipChecklistItems(c) {
+    const k = c.checks || {};
+    const st = c.status || {};
+    return [
+      { id: "obs28", title: "Use OBS 28 or newer",
+        desc: "Its WebSocket server is built in from OBS 28. Older versions need the obs-websocket 5 plugin.",
+        auto: k.connected ? true : null, extra: k.version ? `You have OBS ${k.version}.` : "" },
+      { id: "ws", title: "Turn on OBS's WebSocket server",
+        desc: "OBS: Tools › WebSocket Server Settings › tick Enable WebSocket server, then Apply.",
+        auto: k.connected ?? null, bad: "GD Quiet couldn't reach OBS. Is OBS open with the server on?" },
+      { id: "port", title: "Enter the port above",
+        desc: "Shown in the same window as Server Port (4455 unless you changed it).",
+        auto: k.connected ? true : null },
+      { id: "pass", title: "Copy the password into GD Quiet",
+        desc: "Same window › Show Connect Info › copy Server Password, paste it above and press Save. Skip this if Enable Authentication is off.",
+        auto: k.auth === false ? false : (k.auth ? true : null), bad: "OBS refused the password, or it needs one." },
+      { id: "rb", title: "Turn on the Replay Buffer",
+        desc: "OBS: Settings › Output › Replay Buffer › tick Enable Replay Buffer. (In Advanced output mode it's on the Replay Buffer tab.)",
+        auto: k.replay ?? null, bad: "The Replay Buffer was off. GD Quiet starts it when it can; test again." },
+      { id: "rblen", title: "Set the Replay Buffer's length",
+        desc: "Maximum Replay Time is how far back each clip goes. Set it a bit longer than your longest attempt (level length + about 10 s). Longer, and clips also show the attempts before it." },
+      { id: "capture", title: "Capture Geometry Dash in your scene",
+        desc: "Add a Game Capture (or Window Capture) source for Geometry Dash to the scene you play in. The Replay Buffer records whatever OBS shows." },
+      { id: "open", title: "Keep OBS open with the Replay Buffer running",
+        desc: "It only keeps footage while it's running (Controls › Start Replay Buffer). GD Quiet starts it if it's off, but the clip it missed can't be saved." },
+      { id: "gdq", title: "Turn on Save a clip automatically",
+        desc: "And pick On a new best and/or When you complete a level. Clips are only saved for runs from 0%: practice mode and start positions never clip.",
+        auto: c.enabled && (c.on_best || c.on_complete) ? true : false },
+      { id: "test", title: "Press Test connection",
+        desc: "It connects to OBS and checks the Replay Buffer.",
+        auto: st.ok === true ? true : (st.ok === false ? false : null), bad: st.message || "" },
+    ];
+  }
+  function renderClipChecklist(c) {
+    const list = $("clipcheck");
+    if (!list) return;
+    const manual = clipManualTicks();
+    const items = clipChecklistItems(c);
+    let done = 0;
+    list.replaceChildren(...items.map((it, i) => {
+      const isAuto = "auto" in it;
+      const state = isAuto ? it.auto : Boolean(manual[it.id]);
+      if (state === true) done += 1;
+      const li = document.createElement("li");
+      li.className = `cc-item ${state === true ? "done" : state === false && isAuto ? "bad" : ""}${isAuto ? "" : " manual"}`;
+      li.dataset.id = it.id;
+      const box = document.createElement(isAuto ? "span" : "button");
+      box.className = "cc-box";
+      if (!isAuto) {
+        box.type = "button";
+        box.setAttribute("aria-pressed", String(state === true));
+        box.setAttribute("aria-label", `${it.title}: ${state ? "done" : "not done"}`);
+      }
+      box.textContent = state === true ? "✓" : state === false && isAuto ? "!" : String(i + 1);
+      const text = document.createElement("div");
+      const title = document.createElement("span");
+      title.className = "cc-title";
+      title.textContent = it.title;
+      if (isAuto) {
+        const tag = document.createElement("span");
+        tag.className = "cc-tag";
+        tag.textContent = "auto";
+        title.append(" ", tag);
+      }
+      const desc = document.createElement("span");
+      desc.className = "sub-desc";
+      desc.textContent = it.desc;
+      text.append(title, desc);
+      const note = state === false && isAuto ? it.bad : state === true ? it.extra : "";
+      if (note) {
+        const n = document.createElement("span");
+        n.className = "sub-desc cc-note";
+        n.textContent = note;
+        text.append(n);
+      }
+      li.append(box, text);
+      return li;
+    }));
+    const all = done === items.length;
+    $("clipcheck-badge").classList.toggle("off", !all);
+    $("clipcheck-badge-txt").textContent = `${done} of ${items.length} done`;
   }
 
   function clipBind() {
@@ -992,6 +1089,19 @@
       flashSaved();
     };
     $("clip-pass-btn").addEventListener("click", savePass);
+    $("clipcheck").addEventListener("click", (e) => {
+      const box = e.target.closest(".cc-item.manual .cc-box");
+      if (!box) return;
+      const id = box.closest(".cc-item").dataset.id;
+      const ticks = clipManualTicks();
+      ticks[id] = !ticks[id];
+      try {
+        localStorage.setItem(CLIPCHECK_KEY, JSON.stringify(ticks));
+      } catch {
+        /* storage off: the tick just won't be remembered */
+      }
+      if (lastClipState) renderClipChecklist(lastClipState);
+    });
     $("clip-pass").addEventListener("keydown", (e) => {
       if (e.key === "Enter") savePass();
     });

@@ -264,6 +264,12 @@ class ObsClipper:
         self._busy = False
         self._queue: list[tuple[float, str, str | None, str | None]] = []
         self.status: dict[str, Any] = {"ok": None, "message": "", "at": 0.0}
+        # What the last talk with OBS found, for the OBS tab's setup checklist:
+        # None = not known yet (no test or clip since GD Quiet started).
+        self.checks: dict[str, Any] = {"connected": None, "auth": None, "replay": None, "version": "", "at": 0.0}
+
+    def _check(self, **found: Any) -> None:
+        self.checks = {**self.checks, **found, "at": time.time()}
 
     def _set(self, ok: bool | None, message: str) -> None:
         self.status = {"ok": ok, "message": message, "at": time.time()}
@@ -284,14 +290,25 @@ class ObsClipper:
         try:
             with self._open() as obs:
                 version = obs.request("GetVersion").get("obsVersion", "")
+                self._check(connected=True, auth=True, version=str(version or ""))
                 if not obs.request("GetReplayBufferStatus").get("outputActive"):
                     obs.request("StartReplayBuffer")
                     self._set(True, f"Connected to OBS {version}. The Replay Buffer was off, so GD Quiet started it.")
                 else:
                     self._set(True, f"Connected to OBS {version}. The Replay Buffer is running: clips are ready.")
+                self._check(replay=True)
         except ObsError as exc:
+            self._note_failure(str(exc))
             self._set(False, str(exc) if "Replay" not in str(exc) else self._replay_hint(str(exc)))
         return dict(self.status)
+
+    def _note_failure(self, message: str) -> None:
+        if "Replay" in message:
+            self._check(connected=True, auth=True, replay=False)   # OBS answered; its Replay Buffer is the problem
+        elif "password" in message.lower():
+            self._check(connected=True, auth=False)                # reached OBS, but the password is wrong or missing
+        else:
+            self._check(connected=False)
 
     @staticmethod
     def _replay_hint(message: str) -> str:
@@ -340,10 +357,13 @@ class ObsClipper:
     def _save_one(self, reason: str, rename_to: str | None, folder: str | None) -> None:
         try:
             with self._open() as obs:
+                self._check(connected=True, auth=True)
                 if not obs.request("GetReplayBufferStatus").get("outputActive"):
                     obs.request("StartReplayBuffer")
+                    self._check(replay=True)
                     self._set(False, f"Missed the {reason} clip: OBS's Replay Buffer was off. It's on now, so the next one saves.")
                     return
+                self._check(replay=True)
                 before = self._last_replay(obs) if rename_to else ""
                 obs.request("SaveReplayBuffer")
                 if not rename_to:
@@ -367,6 +387,7 @@ class ObsClipper:
             except OSError as exc:
                 self._set(True, f"Saved a clip: {reason}, but couldn't rename it ({exc}).")
         except ObsError as exc:
+            self._note_failure(str(exc))
             self._set(False, f"Couldn't save the {reason} clip. {exc}")
         except Exception as exc:   # never let a clip break anything else
             self._set(False, f"Couldn't save the {reason} clip: {exc}")

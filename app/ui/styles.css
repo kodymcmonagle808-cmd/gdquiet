@@ -789,3 +789,19 @@ ol.steps code{font-family:var(--mono);font-size:11.5px;color:var(--accent-ink);b
 .lvl-main .lvl-under{font-size:11px;color:var(--faint);white-space:nowrap}
 .lvl-under select{max-width:170px;height:20px;margin-left:3px;padding:0 4px;font-size:11px;color:var(--accent-ink);background:var(--sunken);border:1px solid var(--line2);border-radius:2px;cursor:pointer}
 .lvl-under select:focus{outline:none;border-color:var(--accent-ink)}
+
+/* OBS tab: auto-clip setup checklist */
+.clipcheck-note{margin:10px 0 4px}
+.clipcheck{list-style:none;margin:0;padding:0 0 6px}
+.cc-item{display:grid;grid-template-columns:22px minmax(0,1fr);gap:10px;padding:9px 0;border-top:1px solid var(--line);font-size:12.5px;color:var(--ink);line-height:1.35}
+.cc-item:first-child{border-top:0}
+.cc-item .sub-desc{display:block;font-size:11px;color:var(--faint);margin-top:2px}
+.cc-box{width:20px;height:20px;border-radius:50%;background:var(--sunken);border:1px solid var(--line2);color:var(--muted);font-size:10.5px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;padding:0;font-family:inherit}
+.cc-item.manual .cc-box{cursor:pointer;border-radius:5px}
+.cc-item.manual .cc-box:hover{border-color:var(--accent)}
+.cc-item.done .cc-box{background:var(--green);border-color:var(--green);color:#fff}
+.cc-item.bad .cc-box{background:var(--amber);border-color:var(--amber);color:#fff}
+.cc-item.done .cc-title{color:var(--muted)}
+.cc-tag{font-size:9.5px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--faint);border:1px solid var(--line2);border-radius:4px;padding:0 4px;vertical-align:1px}
+.cc-item .cc-note{color:var(--muted)}
+.cc-item.bad .cc-note{color:var(--amber)}

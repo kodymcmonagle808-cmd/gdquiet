@@ -581,6 +581,9 @@ class GDQuietWebApp:
         self._deaths_saved_at = 0.0
         self._last_menu_at = 0.0
         self._run_best_before = 0.0
+        # Bests seen this session, per level: the saved profile only catches up every
+        # few seconds, and a run right after a new best has to beat that new best.
+        self._session_bests: dict[str, float] = {}
         self._alert: dict[str, Any] = {"id": 0, "text": ""}
 
         self._start_tray_icon()
@@ -2808,7 +2811,11 @@ class GDQuietWebApp:
                 self._announce(f"{self._active_level_name or 'Level'} complete!", sound=True)
                 self._auto_clip("complete", 100.0)
         if events or (self.runs.level, self.runs.start, self.runs._started) != was:
-            self._run_best_before = self._saved_best(key)
+            self._run_best_before = self._best_to_beat(key)
+
+    def _best_to_beat(self, key: str) -> float:
+        """The best a run on this level has to beat: saved, or reached this session."""
+        return max(self._saved_best(key), self._session_bests.get(key, 0.0))
 
     def _saved_best(self, key: str) -> float:
         with self.cfg_lock:
@@ -2823,9 +2830,15 @@ class GDQuietWebApp:
         if not key or event.get("full") is not True or event.get("completed"):
             return
         self.deaths.add(key, self._active_level_name, peak)
-        if peak > self._run_best_before + 0.005 and self._run_best_before > 0:
+        beats = peak > self._run_best_before + 0.005
+        if beats and self._run_best_before > 0:
             self._announce(f"New best on {self._active_level_name or 'this level'}: {peak:g}%", sound=True)
             self._auto_clip("best", peak)
+        if beats:
+            # Remember it now, so the next run (judged before the profile is saved)
+            # has to beat this one and doesn't clip as a "new best" too.
+            self._session_bests[key] = peak
+            self._run_best_before = peak
         now = time.monotonic()
         if now - self._deaths_saved_at >= 20.0:
             self._deaths_saved_at = now
@@ -3578,6 +3591,9 @@ class GDQuietWebApp:
             "enabled": bool(cfg.get("obs_clip_enabled", False)),
             "has_password": bool(cfg.get("obs_ws_password_enc")),
             "status": dict(self.obs_clipper.status),
+            "checks": dict(self.obs_clipper.checks),
+            "on_best": bool(cfg.get("obs_clip_on_best", True)),
+            "on_complete": bool(cfg.get("obs_clip_on_complete", True)),
         }
 
     # ---- OBS Overlay ----

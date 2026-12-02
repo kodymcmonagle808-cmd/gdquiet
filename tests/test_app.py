@@ -3577,6 +3577,32 @@ class StagesLevelsClipsTests(unittest.TestCase):
             app._auto_clip("complete", 100.0)
             self.assertEqual(saved[-1][1], {"rename_to": None, "folder": None})
 
+    def test_only_a_real_new_best_clips_even_before_the_profile_is_saved(self) -> None:
+        with web_app() as (app, api):
+            saved: list[str] = []
+            app._auto_clip = fake(lambda kind, pct: saved.append(f"{kind} {pct:g}"))
+            app._announce = fake(lambda *a, **k: None)
+            app._active_level_name = "Bloodbath (10565740)"
+            app._run_best_before = 50.0
+            run = {"type": "run_end", "level": "id:10565740", "full": True, "completed": False}
+            app._on_run_end({**run, "peak": 60.0})     # new best
+            app._on_run_end({**run, "peak": 55.0})     # beats the old 50%, not the new 60%
+            app._on_run_end({**run, "peak": 70.0, "full": False})   # practice / start position
+            app._on_run_end({**run, "peak": 65.0})     # new best again
+            self.assertEqual(saved, ["best 60", "best 65"])
+            self.assertEqual(app._best_to_beat("id:10565740"), 65.0)
+
+    def test_clip_checklist_state_comes_from_the_last_talk_with_obs(self) -> None:
+        with web_app() as (app, api):
+            checks = app.get_state()["obs_clips"]["checks"]
+            self.assertIsNone(checks["connected"])
+            app.obs_clipper._note_failure("OBS refused the password. Check it in OBS.")
+            checks = app.get_state()["obs_clips"]["checks"]
+            self.assertTrue(checks["connected"])
+            self.assertFalse(checks["auth"])
+            app.obs_clipper._note_failure("Couldn't reach OBS.")
+            self.assertFalse(app.get_state()["obs_clips"]["checks"]["connected"])
+
     def test_obs_password_is_stored_encrypted(self) -> None:
         with web_app() as (app, api):
             st = api.set_obs_password("hunter2")
