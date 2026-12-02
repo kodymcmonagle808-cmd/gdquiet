@@ -3143,23 +3143,23 @@ class GDQuietWebApp:
 
     def _apply_game_audio(self) -> None:
         """"Hear Geometry Dash only in recordings" (beta): keep Geometry Dash on the
-        recording output, or put it back on the headphones."""
+        recording output, or put it back on the headphones.
+
+        It only needs a recording output, not "Keep audio in recordings": with
+        that off, muted apps are still silenced completely (OBS doesn't get
+        them) and only Geometry Dash goes to the recording output."""
         with self.cfg_lock:
             wanted = bool(self.cfg.get("hide_game_audio", False))
-            keep = bool(self.cfg.get("keep_audio_in_recordings", True))
             target = str(self.cfg.get("recording_output_id") or "") or None
         if getattr(self, "_closing", False):
             wanted = False
         try:
-            if wanted and keep and target:
+            if wanted and target:
                 self.audio_ctrl.hide_game(target)
             else:
                 self.audio_ctrl.show_game()
                 if wanted:
-                    self.audio_ctrl.game.status = (
-                        "Turn on Keep audio in recordings first." if not keep
-                        else "Pick a recording output first (Keep audio in recordings, step 2)."
-                    )
+                    self.audio_ctrl.game.status = "Pick a recording output first (step 2 above)."
         except Exception as exc:
             log().warning("Couldn't move Geometry Dash's sound: %s", exc)
 

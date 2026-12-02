@@ -2317,7 +2317,8 @@
     const recTest = state.recording_test;
     const recMsg = $("recording-test-msg");
     recMsg.textContent = recTest ? recTest.message : "";
-    $("rec-steps").hidden = !cfg.keep_audio_in_recordings;
+    // The steps set up the recording output, which "Hear Geometry Dash only in recordings" uses too.
+    $("rec-steps").hidden = !cfg.keep_audio_in_recordings && !cfg.hide_game_audio;
     recMsg.style.color =
       recTest && recTest.result === "pass" ? "var(--green)" : recTest && recTest.result === "fail" ? "var(--red, #ef4444)" : "";
     $("recording-test-btn").disabled = Boolean(recTest && recTest.result === "running");

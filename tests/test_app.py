@@ -3619,10 +3619,10 @@ class StagesLevelsClipsTests(unittest.TestCase):
             self.assertIn("recording output", app.get_state()["recording"]["game_status"])
             api.set_setting("recording_output_id", "{rec}")
             self.assertEqual(calls[-1], ("hide", "{rec}"))
+            # Works without "Keep audio in recordings": muted apps then stay silenced, not routed.
             api.set_setting("keep_audio_in_recordings", False)
-            self.assertEqual(calls[-1], ("show",))
-            self.assertIn("Keep audio in recordings", app.audio_ctrl.game.status)
-            api.set_setting("keep_audio_in_recordings", True)
+            self.assertEqual(calls[-1], ("hide", "{rec}"))
+            self.assertFalse(app.audio_ctrl.route_mode)
             api.set_setting("hide_game_audio", False)
             self.assertEqual(calls[-1], ("show",))
 

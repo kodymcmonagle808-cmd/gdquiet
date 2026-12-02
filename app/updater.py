@@ -15,10 +15,9 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "6.5.0"
+APP_VERSION = "6.5.1"
 PATCH_NOTES = """
-- New (beta, off by default): "Hear Geometry Dash only in recordings" in Settings, under Audio in recordings. Geometry Dash plays on your recording output instead of your headphones, so OBS still records its music and sounds but you don't hear them. It needs Keep audio in recordings set up first
-- "Clip long attempts from your recording" is now a beta and off by default. Turn it on on the OBS tab; it says what OBS needs (a recording path with room, MKV or Hybrid MP4)
+- "Hear Geometry Dash only in recordings" (beta) no longer needs Keep audio in recordings. With that off, only Geometry Dash goes to OBS and muted apps are still silenced completely. The steps to pick a recording output show up when either is on
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
