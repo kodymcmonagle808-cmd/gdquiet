@@ -327,7 +327,7 @@ class ClipCuttingTests(unittest.TestCase):
 
 
 try:
-    import av  # noqa: F401  (PyAV: installed with the app's requirements; the release build runs these)
+    import av  # noqa: F401  # pyright: ignore[reportMissingImports]  (PyAV: installed with the app's requirements; the release build runs these)
     HAVE_AV = True
 except ImportError:
     HAVE_AV = False
@@ -342,7 +342,7 @@ class RealVideoCutTests(unittest.TestCase):
     def make(self, path: Path, options: dict | None = None) -> None:
         from fractions import Fraction
 
-        import av
+        import av  # pyright: ignore[reportMissingImports]
         from PIL import Image
 
         with av.open(str(path), "w", options=options or {}) as out:
@@ -371,7 +371,7 @@ class RealVideoCutTests(unittest.TestCase):
 
     @staticmethod
     def first_second(path: Path) -> float:
-        import av
+        import av  # pyright: ignore[reportMissingImports]
         from PIL import ImageStat
 
         with av.open(str(path)) as inp:
@@ -387,11 +387,11 @@ class RealVideoCutTests(unittest.TestCase):
         obs_clips.cut_video(src, cut, 11.0, 16.0)
         # Starts on the keyframe at 10 s (never after 11 s), ends at 16 s.
         self.assertAlmostEqual(self.first_second(cut), 10.0, delta=0.6)
-        self.assertAlmostEqual(obs_clips.media_duration(cut), 6.0, delta=0.6)
+        self.assertAlmostEqual(obs_clips.media_duration(cut) or 0.0, 6.0, delta=0.6)
         replay = d / f"replay{ext}"
         self.make(replay, options)
         self.assertTrue(obs_clips.trim_to_last(replay, 7.0))
-        self.assertAlmostEqual(obs_clips.media_duration(replay), 8.0, delta=1.2)
+        self.assertAlmostEqual(obs_clips.media_duration(replay) or 0.0, 8.0, delta=1.2)
         self.assertFalse(obs_clips.trim_to_last(replay, 60.0))   # already short: left alone
         self.assertEqual(list(d.glob("*.cutting*")), [])
 

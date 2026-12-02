@@ -1221,6 +1221,8 @@ class GameAudioHider:
         self._routed: dict[int, float] = {}     # pid -> when it was moved
         self.device_was_muted: bool | None = None
         self.status = ""                        # why it isn't working, for Settings ("" = fine or off)
+        self.reroutes = 0                       # times Geometry Dash had to be moved again (diagnostics)
+        self.last_reroute_at = 0.0
 
     @property
     def active(self) -> bool:
@@ -1286,9 +1288,23 @@ class GameAudioHider:
             now = time.monotonic()
             pids = self._game_pids()
             self._routed = {pid: t for pid, t in self._routed.items() if pid in pids}
+            moved_back = False
             for pid in pids:
-                if pid not in self._routed and policy.set_app_output(pid, target_id):
+                if pid in self._routed:
+                    # Check it's still there: Windows (or a device change, or the game
+                    # restarting its sound) can put it back on the default output.
+                    try:
+                        current = policy.get_app_output(pid)
+                    except Exception:
+                        current = None
+                    if current is None or target_id.lower() in current.lower():
+                        continue
+                    moved_back = True
+                if policy.set_app_output(pid, target_id):
                     self._routed[pid] = now
+            if moved_back:
+                self.reroutes += 1
+                self.last_reroute_at = time.time()
             self.status = ""
             # Moved, but still playing in your headphones a moment later: Geometry
             # Dash only picks up the new output when it starts its sound again.

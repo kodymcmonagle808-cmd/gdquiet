@@ -3642,6 +3642,78 @@ class StagesLevelsClipsTests(unittest.TestCase):
         self.assertFalse(ctrl.route._target_was_muted)        # the mute unmutes it when it ends
         self.assertFalse(ctrl.route.keep_target_muted())
 
+    def test_geometry_dash_is_moved_again_if_something_puts_it_back(self) -> None:
+        outputs: dict[int, str] = {}
+
+        class Policy:
+            available = True
+
+            def set_app_output(self, pid, device_id):
+                outputs[pid] = f"\\\\?\\SWD#MMDEVAPI#{device_id}#x" if device_id else ""
+                return True
+
+            def get_app_output(self, pid):
+                return outputs.get(pid)
+
+        class Volume:
+            muted = 0
+
+            def GetMute(self):
+                return self.muted
+
+            def SetMute(self, value, _ctx):
+                self.muted = value
+
+        device = SimpleNamespace(EndpointVolume=Volume())
+        hider = window_audio.GameAudioHider()
+        hider._policy = Policy()  # pyright: ignore[reportAttributeAccessIssue]
+        with patch.object(window_audio, "_output_device_by_id", return_value=device), \
+                patch.object(window_audio, "_is_default_output", return_value=False), \
+                patch.object(window_audio.GameAudioHider, "_game_pids", staticmethod(lambda: [42])), \
+                patch.object(window_audio.AudioUtilities, "GetAllSessions", return_value=[]):
+            hider.apply("{rec}")
+            self.assertIn("{rec}", outputs[42])
+            self.assertTrue(device.EndpointVolume.muted)
+            hider.apply("{rec}")
+            self.assertEqual(hider.reroutes, 0)          # still there: left alone
+            outputs[42] = ""                             # Windows put it back on the headphones
+            hider.apply("{rec}")
+            self.assertIn("{rec}", outputs[42])
+            self.assertEqual(hider.reroutes, 1)
+            hider.release()
+            self.assertEqual(outputs[42], "")
+            self.assertFalse(device.EndpointVolume.muted)  # it was unmuted before
+
+    def test_game_audio_is_checked_while_muting_too(self) -> None:
+        with web_app() as (app, api):
+            calls: list = []
+            app.audio_ctrl.hide_game = fake(lambda target: calls.append(target))
+            api.set_setting("recording_output_id", "{rec}")
+            api.set_setting("hide_game_audio", True)
+            calls.clear()
+            app._game_audio_checked_at = 0.0
+            app._check_game_audio()
+            self.assertEqual(calls, ["{rec}"])
+            app._check_game_audio()                      # too soon: waits a few seconds
+            self.assertEqual(calls, ["{rec}"])
+
+    def test_gd_quiets_recording_stops_if_geometry_dash_closes_in_a_level(self) -> None:
+        import web_ui
+
+        with web_app() as (app, api):
+            left: list = []
+            app.obs_clipper.level_left = fake(lambda: left.append(1))
+            app.obs_clipper._own_recording = True
+            app._clip_in_level = True
+            with patch.object(web_ui.psutil, "process_iter", return_value=[SimpleNamespace(info={"name": "GeometryDash.exe"})]):
+                app._check_clip_recording()
+            self.assertEqual(left, [])                 # still running: nothing to do
+            app._clip_recording_checked_at = 0.0
+            with patch.object(web_ui.psutil, "process_iter", return_value=[]):
+                app._check_clip_recording()
+            self.assertEqual(left, [1])
+            self.assertFalse(app._clip_in_level)
+
     def test_stuck_app_cleanup_leaves_a_hidden_geometry_dash_alone(self) -> None:
         with web_app() as (app, api):
             api.set_setting("recording_output_id", "{rec}")

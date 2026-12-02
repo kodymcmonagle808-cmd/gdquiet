@@ -74,7 +74,7 @@ def rename_clip(path: str, new_stem: str, folder: str | None = None, tries: int 
 
 def media_duration(path: str | Path) -> float | None:
     """A finished video file's length in seconds (None if it doesn't say)."""
-    import av   # PyAV (FFmpeg): only loaded when a clip is cut
+    import av  # pyright: ignore[reportMissingImports]  (PyAV, FFmpeg: only loaded when a clip is cut)
 
     with av.open(str(path)) as inp:
         if inp.duration:
@@ -90,7 +90,7 @@ def cut_video(src: str | Path, dst: str | Path, start_s: float, end_s: float | N
     re-encoding. Video can only start on a keyframe, so the cut starts at the
     last keyframe at or before `start_s` (OBS puts one every couple of seconds):
     the clip never misses the start."""
-    import av
+    import av  # pyright: ignore[reportMissingImports]
 
     start_s = max(0.0, float(start_s))
     with av.open(str(src)) as inp:
@@ -148,7 +148,7 @@ def cut_video(src: str | Path, dst: str | Path, start_s: float, end_s: float | N
                         origin = float(min(pkt.pts, pkt.dts) * tb)
                     else:
                         continue
-                if end_s is not None and t > end_s:
+                if end_s is not None and float(pkt.dts * tb) > end_s:
                     finished.add(pkt.stream.index)
                     if len(finished) == len(streams):
                         break
@@ -536,6 +536,11 @@ class ObsClipper:
         if self._option("long_record"):
             self._enqueue({"kind": "enter"})
 
+    @property
+    def recording_open(self) -> bool:
+        """GD Quiet's own recording is running, or clips are waiting to be cut from a recording."""
+        return bool(self._pending or self._own_recording)
+
     def level_left(self) -> None:
         """You left the level: cut waiting clips out of the recording, stop it if GD Quiet started it."""
         if self._pending or self._own_recording or self._busy:   # a clip being saved may still add one
@@ -608,6 +613,7 @@ class ObsClipper:
         target_dir = src.parent / safe_file_name(clip["folder"], "Clips") if clip["folder"] else src.parent
         stamp = time.strftime("%Y-%m-%d %H-%M", time.localtime(clip["at"]))
         stem = safe_file_name(f"{name} {stamp}")
+        target: Path | None = None
         try:
             target_dir.mkdir(parents=True, exist_ok=True)
             target = target_dir / f"{stem}{src.suffix}"
@@ -619,6 +625,11 @@ class ObsClipper:
             self._set(True, f"Saved a clip: {target.name}")
             return True
         except Exception as exc:
+            try:
+                if target is not None and target.exists():
+                    target.unlink()
+            except OSError:
+                pass
             self._set(False, f"Couldn't cut the {clip['reason']} clip out of the recording: {exc}")
             return False
 

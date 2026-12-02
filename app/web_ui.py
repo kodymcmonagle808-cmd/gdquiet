@@ -477,6 +477,8 @@ class GDQuietWebApp:
         )
         self.apply_lock = threading.Lock()
         self._stuck_checked_at = 0.0   # 0: checked on the first idle tick after starting
+        self._game_audio_checked_at = 0.0
+        self._clip_recording_checked_at = 0.0
         self._apply_cond = threading.Condition()
         self._pending_mute: bool | None = None
         self._pending_fade_volume: float | None = None
@@ -2379,10 +2381,17 @@ class GDQuietWebApp:
                 names = {}
             audio.append(f"  recording output: {names.get(recording_id, '(not connected)')}")
         leftovers = [
-            name for name in ("device_mute.json", "route_mute.json", "app_mute.json", "route_fallback_mute.json")
+            name for name in (
+                "device_mute.json", "route_mute.json", "app_mute.json", "route_fallback_mute.json", "game_audio_moved.json",
+            )
             if (app_data_dir() / name).is_file()
         ]
         audio.append(f"  crash-safety files: {', '.join(leftovers) or 'none'}")
+        game = self.audio_ctrl.game
+        audio.append(
+            f"  Geometry Dash only in recordings: {'on' if cfg_copy.get('hide_game_audio') else 'off'}, "
+            f"moved now: {game.active}, status: {game.status or 'ok'}, moved again: {game.reroutes}x"
+        )
         try:
             audio += self.audio_ctrl.report()
         except Exception as exc:
@@ -3031,6 +3040,8 @@ class GDQuietWebApp:
                         break
                 if self._apply_stop:
                     return
+            self._check_game_audio()
+            self._check_clip_recording()
             if idle:
                 # Apps that were moved to the recording output but weren't running
                 # when we moved them back: try again now they may have started.
@@ -3042,13 +3053,6 @@ class GDQuietWebApp:
                             route.retry_pending_unroute()
                 except Exception:
                     pass
-                # Geometry Dash restarted (a new process) or the device got unmuted: fix it.
-                if self.audio_ctrl.game.active:
-                    try:
-                        with self.apply_lock:
-                            self._apply_game_audio()
-                    except Exception:
-                        pass
                 if time.monotonic() - self._stuck_checked_at >= self.STUCK_CHECK_S:
                     self._stuck_checked_at = time.monotonic()
                     self._release_stuck_apps(everything=False)
@@ -3140,6 +3144,51 @@ class GDQuietWebApp:
         self.audio_ctrl.route.target_id = target
         self.audio_ctrl.route_mode = bool(keep and target)
         self._apply_game_audio()
+
+    GAME_AUDIO_CHECK_S = 3.0
+    CLIP_RECORDING_CHECK_S = 5.0
+
+    def _check_clip_recording(self) -> None:
+        """Geometry Dash closed (or crashed) while in a level: GD Quiet never sees you
+        leave it, so finish the long-attempt clips and stop its own recording now
+        instead of recording until GD Quiet closes."""
+        now = time.monotonic()
+        if now - self._clip_recording_checked_at < self.CLIP_RECORDING_CHECK_S:
+            return
+        self._clip_recording_checked_at = now
+        try:
+            if not self.obs_clipper.recording_open:
+                return
+            running = any((p.info.get("name") or "").lower() in GAME_EXES for p in psutil.process_iter(["name"]))
+            if not running:
+                log().info("Geometry Dash closed in a level: finishing clips and stopping GD Quiet's recording")
+                self._clip_in_level = False
+                self.obs_clipper.level_left()
+        except Exception:
+            pass
+
+    def _check_game_audio(self) -> None:
+        """Every few seconds while "Hear Geometry Dash only in recordings" is on: put
+        Geometry Dash back on the recording output if it isn't there (a restarted
+        game, Windows resetting it, the device unmuted), whether or not audio is
+        being muted right now."""
+        now = time.monotonic()
+        if now - self._game_audio_checked_at < self.GAME_AUDIO_CHECK_S:
+            return
+        self._game_audio_checked_at = now
+        try:   # never let this stop the audio worker
+            with self.cfg_lock:
+                wanted = bool(self.cfg.get("hide_game_audio", False))
+            game = self.audio_ctrl.game
+            if not wanted and not game.active:
+                return
+            before = game.reroutes
+            with self.apply_lock:
+                self._apply_game_audio()
+        except Exception:
+            return
+        if game.reroutes != before:
+            log().info("Geometry Dash's sound was back on your headphones: moved it to the recording output again")
 
     def _apply_game_audio(self) -> None:
         """"Hear Geometry Dash only in recordings" (beta): keep Geometry Dash on the
