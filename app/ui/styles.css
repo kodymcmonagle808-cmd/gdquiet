@@ -786,3 +786,6 @@ ol.steps code{font-family:var(--mono);font-size:11.5px;color:var(--accent-ink);b
 .ov-howto{margin:10px 0 0}
 .clip-opts .togrow.off{opacity:.45}
 .togrow .sub-desc code{white-space:nowrap}
+.lvl-main .lvl-under{font-size:11px;color:var(--faint);white-space:nowrap}
+.lvl-under select{max-width:170px;height:20px;margin-left:3px;padding:0 4px;font-size:11px;color:var(--accent-ink);background:var(--sunken);border:1px solid var(--line2);border-radius:2px;cursor:pointer}
+.lvl-under select:focus{outline:none;border-color:var(--accent-ink)}

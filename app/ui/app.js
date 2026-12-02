@@ -1584,8 +1584,11 @@
     const shownKeys = new Set(levels.map((l) => l.key));
     const kids = {};
     const top = [];
+    const parentOf = {};
+    levels.forEach((l) => (parentOf[l.key] = l.parent));
     levels.forEach((l) => {
-      if (l.parent && shownKeys.has(l.parent)) (kids[l.parent] = kids[l.parent] || []).push(l);
+      // One level of grouping: a copy whose level is itself under another stays at the top (never hidden).
+      if (l.parent && shownKeys.has(l.parent) && !parentOf[l.parent]) (kids[l.parent] = kids[l.parent] || []).push(l);
       else top.push(l);
     });
     const rows = [];
@@ -1608,6 +1611,10 @@
       document.activeElement && list.contains(document.activeElement) && document.activeElement.matches("input[data-level-threshold], input[data-level-until]");
     if (sig === levelsSignature || typing) return;
     levelsSignature = sig;
+    // Levels a startpos copy can go under: every level that isn't a copy itself.
+    const parentChoices = allLevels
+      .filter((p) => !p.startpos)
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
     list.innerHTML = rows
       .map(({ l, child, count, open }) => {
         const key = escapeHtml(l.key);
@@ -1615,6 +1622,19 @@
           ? `<button type="button" class="lvl-group-btn${open ? " open" : ""}" data-level-group aria-expanded="${open}" title="${open ? "Hide" : "Show"} its startpos copies"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>${count} startpos</button>`
           : "";
         const spTag = l.startpos ? '<span class="lvl-sp-tag" title="A startpos copy of a level">Startpos</span>' : "";
+        // "Group under": on startpos copies (and anything put under a level by hand).
+        let groupPick = "";
+        if (l.startpos || l.parent_choice) {
+          const choice = l.parent_choice || "";
+          const opts = parentChoices
+            .filter((p) => p.key !== l.key)
+            .map((p) => `<option value="${escapeHtml(p.key)}"${choice === p.key ? " selected" : ""}>${escapeHtml(p.name)}</option>`)
+            .join("");
+          const autoName = !choice && l.parent ? (allLevels.find((p) => p.key === l.parent) || {}).name : "";
+          groupPick = ` · <label class="lvl-under" title="Which level this startpos copy is listed under">Under <select data-level-parent aria-label="Group ${escapeHtml(l.name)} under">
+            <option value=""${choice ? "" : " selected"}>${autoName ? `${escapeHtml(autoName)} (auto)` : "Automatic"}</option>
+            <option value="none"${choice === "none" ? " selected" : ""}>Nothing (on its own)</option>${opts}</select></label>`;
+        }
         const armed = armedDeleteKey === l.key;
         const apps = !l.has_apps ? "Current apps" : l.app_count === 1 ? "1 app" : `${l.app_count} apps`;
         const idTxt = l.level_id ? `ID ${escapeHtml(l.level_id)} · ` : "No ID · ";
@@ -1642,7 +1662,7 @@
         return `<div class="lvl-row${l.enabled ? "" : " off"}${l.active ? " active" : ""}${l.favorite ? " fav" : ""}${child ? " child" : ""}${open ? " group-open" : ""}" data-key="${key}">
           ${fav}${face}<div class="lvl-main">
             <b title="${escapeHtml(l.name)}">${spTag}<span class="lvl-name">${escapeHtml(l.name)}</span>${group}</b>
-            <span>${l.active ? '<em>Playing now</em> · ' : ""}${diffTxt}${idTxt}<button type="button" class="lvl-apps-btn" data-level-apps title="Choose which apps this level mutes">${apps}</button></span>
+            <span>${l.active ? '<em>Playing now</em> · ' : ""}${diffTxt}${idTxt}<button type="button" class="lvl-apps-btn" data-level-apps title="Choose which apps this level mutes">${apps}</button>${groupPick}</span>
             ${statsTxt}
           </div>
           <div class="lvl-zone" title="Mute from the first % until the second. Leave the second empty to stay muted to the end.">
@@ -2522,6 +2542,11 @@
         const proc = e.target.dataset.appProc;
         if (e.target.checked) appsDraft.add(proc);
         else appsDraft.delete(proc);
+        return;
+      }
+      if (e.target.matches("[data-level-parent]")) {
+        const row = e.target.closest(".lvl-row");
+        if (row) mutate((a) => a.set_level_parent(row.dataset.key, e.target.value)).then(flashSaved);
         return;
       }
       if (e.target.matches("[data-level-threshold]")) saveLevelThreshold(e.target);

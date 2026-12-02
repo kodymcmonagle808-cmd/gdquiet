@@ -15,10 +15,10 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "6.4.6"
+APP_VERSION = "6.4.7"
 PATCH_NOTES = """
-- New: "Restore audio & undeafen when you pause" (Settings, on by default). When the % stays frozen longer than a respawn takes, it's a pause: audio comes back until you unpause. It works even with "as soon as you die" turned off
-- The Levels tab only says "Playing now" while you're actually in that level, not after you've gone back to the menus
+- Startpos copies with a shortened name are grouped too: "ToE 2 startpos" goes under Theory of Everything 2, "SW startpos" under Sonic Wave (it matches the level's initials)
+- New: "Under" on each startpos copy in the Levels tab. Pick which level it goes under (for nicknames like "BB" for Bloodbath), or keep it on its own. It syncs with your levels
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

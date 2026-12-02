@@ -252,29 +252,56 @@ def startpos_base(name: str) -> str | None:
     return base or None
 
 
+def name_initials(name: str) -> str:
+    """Initials of a level name, numbers kept whole: "Theory of Everything 2" -> "toe2"."""
+    parts = re.findall(r"[a-z]+|\d+", str(name or "").casefold())
+    return "".join(part if part.isdigit() else part[0] for part in parts)
+
+
+# Saved on a startpos copy by "Group under": the level it goes under, or this to never group it.
+NOT_GROUPED = "none"
+
+
 def startpos_parents(profiles: dict[str, Any]) -> dict[str, str]:
     """{startpos copy's key: key of the saved level it belongs under}.
 
     A copy belongs under the saved level whose name is the copy's name without
-    "startpos" (an almost identical name counts too, for OCR misreads). Copies
-    whose level isn't saved aren't listed. With several same-named levels, the
-    most played one wins.
+    "startpos" (an almost identical name counts too, for OCR misreads), or
+    whose initials it is: "ToE 2 startpos" goes under "Theory of Everything 2".
+    A level picked with "Group under" (the profile's "startpos_parent") always
+    wins, and "none" keeps it on its own. Copies whose level isn't saved
+    aren't listed. With several matching levels, the most played one wins.
     """
     names = {k: str(p.get("name") or k) for k, p in profiles.items() if isinstance(p, dict)}
     bases = {k: startpos_base(n) for k, n in names.items()}
     regular = {k: normalize_level_name(n) for k, n in names.items() if bases[k] is None}
+
+    def played(key: str) -> tuple[int, str]:
+        try:
+            return int(profiles[key].get("gd_attempts") or profiles[key].get("attempts") or 0), key
+        except (TypeError, ValueError):
+            return 0, key
+
     out: dict[str, str] = {}
-    for child, base in bases.items():
+    for child in names:
+        chosen = profiles[child].get("startpos_parent")
+        if chosen == NOT_GROUPED:
+            continue
+        if isinstance(chosen, str) and chosen and chosen != child and chosen in names:
+            out[child] = chosen
+            continue
+        base = bases[child]
         if not base:
             continue
         found = [k for k, norm in regular.items() if norm == base]
         if not found and len(base) >= 5:
             found = [k for k in regular if level_name_similarity(names[k], base) >= STARTPOS_NAME_CUTOFF]
+        if not found and 2 <= len(base) <= 8:
+            # An abbreviation: "ToE 2" for "Theory of Everything 2", "SW" for "Sonic Wave".
+            found = [
+                k for k in regular
+                if len(re.findall(r"[a-z]+|\d+", names[k].casefold())) >= 2 and name_initials(names[k]) == base
+            ]
         if found:
-            def played(key: str) -> tuple[int, str]:
-                try:
-                    return int(profiles[key].get("gd_attempts") or profiles[key].get("attempts") or 0), key
-                except (TypeError, ValueError):
-                    return 0, key
             out[child] = max(found, key=played)
     return out

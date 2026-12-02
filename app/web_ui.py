@@ -49,6 +49,7 @@ from profiles import (
     profile_key,
     profile_mute_until,
     profile_threshold,
+    NOT_GROUPED,
     startpos_base,
     startpos_parents,
 )
@@ -2017,6 +2018,8 @@ class GDQuietWebApp:
                     "difficulty_name": DIFFICULTY_NAMES.get(str(profile.get("difficulty") or ""), ""),
                     "favorite": bool(profile.get("favorite", False)),
                     "parent": parents.get(key, ""),
+                    "parent_choice": str(profile.get("startpos_parent") or "")
+                    if isinstance(profile.get("startpos_parent"), str) else "",
                     "startpos": grouping and startpos_base(str(profile.get("name") or "")) is not None,
                     "mix": dict(profile.get("app_mute_volumes") or {})
                     if isinstance(profile.get("app_mute_volumes"), dict) else {},
@@ -2216,6 +2219,28 @@ class GDQuietWebApp:
         self._save_cfg()
         if apps is not None and key == self._active_level_key and self.current_want_mute:
             self._apply_mute_state(True, force_reapply=True)
+        return self.get_state()
+
+    def set_level_parent(self, key: str, parent: str) -> dict[str, Any]:
+        """"Group under" on the Levels tab: put this startpos copy under `parent`
+        (a level's key), "" to let GD Quiet work it out, or "none" to never group it."""
+        choice = str(parent or "")
+        with self.cfg_lock:
+            profiles = dict(self.cfg.get("level_profiles") or {})
+            profile = profiles.get(key)
+            if not isinstance(profile, dict) or choice == key:
+                return self.get_state()
+            if choice and choice != NOT_GROUPED and not isinstance(profiles.get(choice), dict):
+                return self.get_state()
+            updated = dict(profile)
+            if choice:
+                updated["startpos_parent"] = choice
+            else:
+                updated.pop("startpos_parent", None)
+            profiles[key] = updated
+            self.cfg["level_profiles"] = profiles
+        self._save_cfg()
+        log().info("Level %s grouped under %s", key, choice or "(automatic)")
         return self.get_state()
 
     def set_level_favorite(self, key: str, favorite: bool) -> dict[str, Any]:
@@ -4231,6 +4256,9 @@ class WebApi:
 
     def set_level_favorite(self, key: str, favorite: bool) -> dict[str, Any]:
         return self._app.set_level_favorite(key, favorite)
+
+    def set_level_parent(self, key: str, parent: str) -> dict[str, Any]:
+        return self._app.set_level_parent(key, parent)
 
     def get_deaths(self, key: str = "") -> dict[str, Any]:
         return self._app.get_deaths(key)

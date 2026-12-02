@@ -3611,6 +3611,45 @@ class StartposGroupTests(unittest.TestCase):
         }
         self.assertEqual(profiles.startpos_parents(saved), {"id:2": "id:7", "id:3": "id:7", "id:6": "id:5"})
 
+    def test_abbreviated_copies_go_under_their_level(self) -> None:
+        self.assertEqual(profiles.name_initials("Theory of Everything 2"), "toe2")
+        saved = {
+            "id:18": {"name": "Theory of Everything 2"},
+            "a": {"name": "ToE 2 startpos"},
+            "b": {"name": "TOE2 SP"},
+            "id:sw": {"name": "Sonic Wave"},
+            "c": {"name": "SW startpos"},
+            "id:bloodbath": {"name": "Bloodbath"},
+            "d": {"name": "B startpos"},       # one letter: too short to guess from
+        }
+        self.assertEqual(profiles.startpos_parents(saved), {"a": "id:18", "b": "id:18", "c": "id:sw"})
+
+    def test_group_under_picks_or_blocks_a_level(self) -> None:
+        saved = {
+            "id:bb": {"name": "Bloodbath"},
+            "x": {"name": "BB startpos", "startpos_parent": "id:bb"},     # picked by hand
+            "y": {"name": "Bloodbath startpos", "startpos_parent": "none"},  # kept on its own
+            "z": {"name": "Bloodbath startpos", "startpos_parent": "gone"},  # level removed: automatic again
+        }
+        self.assertEqual(profiles.startpos_parents(saved), {"x": "id:bb", "z": "id:bb"})
+
+    def test_group_under_api(self) -> None:
+        import web_ui
+
+        cfg = dict(config.DEFAULT_CONFIG, level_label_enabled=True, level_group_startpos=True, level_profiles={
+            "id:1": {"name": "Bloodbath", "level_id": "1"},
+            "id:2": {"name": "BB startpos", "level_id": "2"},
+        })
+        with patch.object(web_ui.GDQuietWebApp, "_start_tray_icon"), web_app(cfg) as (_app, api):
+            rows = {r["key"]: r for r in api.set_level_parent("id:2", "id:1")["levels"]}
+            self.assertEqual((rows["id:2"]["parent"], rows["id:2"]["parent_choice"]), ("id:1", "id:1"))
+            rows = {r["key"]: r for r in api.set_level_parent("id:2", "none")["levels"]}
+            self.assertEqual(rows["id:2"]["parent"], "")
+            rows = {r["key"]: r for r in api.set_level_parent("id:2", "")["levels"]}
+            self.assertEqual(rows["id:2"]["parent_choice"], "")
+            rows = {r["key"]: r for r in api.set_level_parent("id:2", "id:2")["levels"]}   # not under itself
+            self.assertEqual(rows["id:2"]["parent_choice"], "")
+
     def test_levels_state_says_where_each_copy_goes(self) -> None:
         import web_ui
 
