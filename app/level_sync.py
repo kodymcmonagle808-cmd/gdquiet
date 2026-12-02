@@ -60,6 +60,13 @@ def edit_fingerprint(profile: dict[str, Any]) -> str:
     return json.dumps({k: v for k, v in profile.items() if k not in skip}, sort_keys=True, default=str)
 
 
+def edits_fingerprint(profiles: dict[str, Any]) -> str:
+    """Fingerprint of every level's setup, without play stats."""
+    return json.dumps(
+        {k: edit_fingerprint(p) for k, p in profiles.items() if isinstance(p, dict)}, sort_keys=True, default=str
+    )
+
+
 def _stats_epoch(profile: dict[str, Any]) -> int:
     try:
         return int(profile.get("stats_epoch") or 0)
@@ -247,6 +254,7 @@ class LevelSync:
         self._last_sync_at = 0.0
         self._last_attempt_at = 0.0
         self._last_synced_fp = ""
+        self._last_synced_edits = ""
         self._force = True
 
     # ---- control ----
@@ -359,6 +367,7 @@ class LevelSync:
         with self._lock:
             self._last_sync_at = time.time()
             self._last_synced_fp = fingerprint(levels)
+            self._last_synced_edits = edits_fingerprint(levels)
             self._status = "synced"
             self._message = ""
         received = sorted(k for k in set(levels) | set(local) if levels.get(k) != local.get(k))
@@ -384,10 +393,13 @@ class LevelSync:
             now = time.time()
             with self._lock:
                 errored = self._status == "error"
-                last_fp = self._last_synced_fp
+                last_edits = self._last_synced_edits
                 last_sync = self._last_sync_at
+            # Something you set (a %, apps, switched on...) syncs within seconds.
+            # Play stats (attempts, best %) change every death: they ride along
+            # with the regular sync once a minute instead of a request per death.
             try:
-                changed = fingerprint(self._get_profiles()) != last_fp
+                changed = edits_fingerprint(self._get_profiles()) != last_edits
             except Exception:
                 changed = True
             due = (

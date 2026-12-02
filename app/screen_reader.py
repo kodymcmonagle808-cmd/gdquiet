@@ -1099,7 +1099,19 @@ class PercentStateDebouncer:
         self.stalled = False
 
     def _track_stall(self, prev: float | None, percent: float, ts: float) -> None:
-        """Learn how often the % changes, and flag when it has stopped (death or pause)."""
+        """Learn how often the % changes, and flag when it has stopped (death or pause).
+
+        Only the % going up means you're playing again. After a death the % can
+        read a little lower for a moment (the death screen showing "15%" after
+        "15.72%", or a misread); counting that as "moving" muted again and
+        flipped Discord deafen off-on-off. A respawn still ends the stall as
+        soon as the % starts rising from the start.
+        """
+        if prev is not None and percent < prev:
+            if self.stalled:
+                return          # dead: a lower read doesn't bring the run back
+            self._changed_at = ts
+            return
         if prev is None or percent != prev:
             if prev is not None and percent > prev and self._changed_at > 0:
                 gap = ts - self._changed_at

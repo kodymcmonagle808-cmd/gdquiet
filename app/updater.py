@@ -15,9 +15,10 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "6.4.4"
+APP_VERSION = "6.4.5"
 PATCH_NOTES = """
-- Fixed: at the very end of an update, the progress bar could jump back for a moment before reaching 100%. GD Quiet updates its launcher with the fix by itself
+- Fixed: dying past your mute % could unmute, mute again and unmute within a second (Discord undeafened, deafened and undeafened). After a death the % can read slightly lower for a moment, and that counted as playing again
+- Level sync no longer sends your levels to the cloud after every death: attempts and best % sync once a minute, changes you make still sync within seconds
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

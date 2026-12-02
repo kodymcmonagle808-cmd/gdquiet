@@ -217,5 +217,16 @@ class LevelSyncTests(unittest.TestCase):
         self.assertEqual(set(store["profiles"]), {"id:1", "id:5", "id:6"})
 
 
+class SyncThrottleTests(unittest.TestCase):
+    def test_play_stats_alone_do_not_count_as_an_edit(self) -> None:
+        import level_sync as ls
+
+        before = {"id:1": {"name": "A", "mute_at_percent": 50.0, "attempts": 10, "best_percent": 40.0}}
+        played = {"id:1": {**before["id:1"], "attempts": 11, "best_percent": 42.0, "last_played": 5}}
+        edited = {"id:1": {**before["id:1"], "mute_at_percent": 55.0}}
+        self.assertEqual(ls.edits_fingerprint(before), ls.edits_fingerprint(played))
+        self.assertNotEqual(ls.edits_fingerprint(before), ls.edits_fingerprint(edited))
+
+
 if __name__ == "__main__":
     unittest.main()

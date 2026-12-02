@@ -3624,6 +3624,37 @@ class StartposGroupTests(unittest.TestCase):
         self.assertEqual((rows["id:1"]["parent"], rows["id:1"]["startpos"]), ("", False))
 
 
+class DeathFlickerTests(unittest.TestCase):
+    """From a real log: died at 15.72%, the % then read 15%, and GD Quiet muted again
+    (Discord: undeafen, deafen, undeafen) until the respawn."""
+
+    @staticmethod
+    def _die_at(peak: float):
+        deb = screen_reader.PercentStateDebouncer(missing_timeout_s=1.0)
+        t, pct = 0.0, 0.0
+        while pct < peak:
+            pct = round(min(peak, pct + 0.1), 2)
+            t += 1 / 60
+            deb.update(pct, 5.0, True, now=t, unmute_on_death=True)
+        last = (True, True)
+        for _ in range(40):
+            t += 1 / 60
+            last = deb.update(peak, 5.0, True, now=t, unmute_on_death=True)
+        return deb, t, last
+
+    def test_a_lower_read_after_dying_does_not_mute_again(self) -> None:
+        deb, t, last = self._die_at(15.72)
+        self.assertEqual(last, (False, True))          # died: audio back
+        for p in (15.0, 15.0, 15.0, 0.01, 0.01, 0.3):  # death screen reads 15%, then the respawn
+            t += 1 / 60
+            self.assertFalse(deb.update(p, 5.0, True, now=t, unmute_on_death=True)[0], p)
+
+    def test_unpausing_still_mutes_again(self) -> None:
+        deb, t, _last = self._die_at(15.72)
+        t += 1 / 60
+        self.assertTrue(deb.update(15.8, 5.0, True, now=t, unmute_on_death=True)[0])
+
+
 class DeepReviewTests(unittest.TestCase):
     """Bugs from the v6.4.3 review: steps after the mute %, steps on death, steps re-applied, clip queue."""
 
