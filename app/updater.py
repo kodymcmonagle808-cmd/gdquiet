@@ -15,9 +15,9 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "6.5.1"
+APP_VERSION = "6.5.2"
 PATCH_NOTES = """
-- "Hear Geometry Dash only in recordings" (beta) no longer needs Keep audio in recordings. With that off, only Geometry Dash goes to OBS and muted apps are still silenced completely. The steps to pick a recording output show up when either is on
+- Fixed: in Settings > Audio in recordings, the "Move stuck apps back" button ran off the edge, and "Hear Geometry Dash only in recordings" was squashed against the row above it
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

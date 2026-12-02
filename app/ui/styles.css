@@ -521,7 +521,7 @@ ol.steps code{font-family:var(--mono);font-size:11.5px;color:var(--accent-ink);b
 
 .setrow .sub-desc{display:block;font-size:11px;color:var(--faint);margin-top:3px;line-height:1.45}
 .setrow .sub-desc b{color:var(--muted);font-weight:600}
-.setrow.recrow{grid-template-columns:minmax(0,1fr) 74px;row-gap:8px;padding:10px 0}
+.setrow.recrow{grid-template-columns:minmax(0,1fr) minmax(74px,max-content);row-gap:8px;padding:10px 0}
 .setrow.recrow .l{grid-column:1/-1}
 .setrow.recrow .val{justify-content:flex-start;padding-left:26px}
 .setrow.recrow .val .select-sm{max-width:300px}
@@ -813,3 +813,7 @@ ol.steps code{font-family:var(--mono);font-size:11.5px;color:var(--accent-ink);b
 #game-audio-status{display:block;margin-top:4px;color:var(--accent)}
 #game-audio-status:empty{display:none}
 #game-audio-status.warn{color:var(--amber)}
+/* "Hear Geometry Dash only in recordings": its own row under the setup steps */
+#rec-steps:not([hidden]) + #game-audio-row{border-top:1px solid var(--line);margin-top:2px;padding-top:12px}
+#game-audio-row{align-items:flex-start;padding-bottom:12px}
+#game-audio-row > .toggle{margin-top:2px}
