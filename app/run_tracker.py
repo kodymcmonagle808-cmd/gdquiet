@@ -30,6 +30,7 @@ class RunTracker:
     def __init__(self) -> None:
         self.level = ""
         self.start: float | None = None    # where the run started; None = unknown (joined mid-run)
+        self.started_at = 0.0              # when it started (the `now` clock): clips are cut from here
         self.peak = 0.0
         self.completed = False
         self._low = 0
@@ -43,8 +44,9 @@ class RunTracker:
             return None
         return self.start <= FULL_RUN_MAX_START
 
-    def _begin(self, pct: float, start_known: bool) -> None:
+    def _begin(self, pct: float, start_known: bool, now: float = 0.0) -> None:
         self.start = pct if start_known else None
+        self.started_at = now
         self.peak = pct
         self.completed = pct >= COMPLETE
         self._low = 0
@@ -65,7 +67,7 @@ class RunTracker:
             # Joining part-way through a run (GD Quiet just started, or watching was
             # paused) looks like a start position; only trust a start from 0%, or one
             # seen right after entering the level.
-            self._begin(pct, start_known=pct <= FULL_RUN_MAX_START or entered_level)
+            self._begin(pct, start_known=pct <= FULL_RUN_MAX_START or entered_level, now=now)
             return []
         events: list[dict[str, Any]] = []
         dropped = pct < self.peak - DROP or (pct <= 0.05 and self.peak >= 0.3)
@@ -74,14 +76,16 @@ class RunTracker:
             if self._low < 2:   # one low frame can be a misread
                 return []
             events.append({"type": "run_end", "level": self.level, "start": self.start,
-                           "peak": self.peak, "full": self.full_run, "completed": self.completed})
-            self._begin(pct, start_known=True)
+                           "peak": self.peak, "full": self.full_run, "completed": self.completed,
+                           "started_at": self.started_at})
+            self._begin(pct, start_known=True, now=now)
             return events
         self._low = 0
         self.peak = max(self.peak, pct)
         if self.peak >= COMPLETE and not self.completed:
             self.completed = True
-            events.append({"type": "complete", "level": self.level, "full": self.full_run})
+            events.append({"type": "complete", "level": self.level, "full": self.full_run,
+                           "started_at": self.started_at})
         return events
 
 

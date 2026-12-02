@@ -3568,19 +3568,23 @@ class StagesLevelsClipsTests(unittest.TestCase):
             app._auto_clip("best", 87.5)
             api.set_setting("obs_clip_on_complete", False)
             app._auto_clip("complete", 100.0)
-            self.assertEqual(saved, [("Bloodbath 87.5% new best", {"rename_to": "Bloodbath 87.5% new best", "folder": None})])
+            self.assertEqual(saved, [("Bloodbath 87.5% new best", {
+                "delay_s": 1.5, "rename_to": "Bloodbath 87.5% new best", "folder": None, "run_started_at": None})])
             api.set_setting("obs_clip_folders", True)
             api.set_setting("obs_clip_on_complete", True)
             app._auto_clip("complete", 100.0)
-            self.assertEqual(saved[-1], ("Bloodbath complete", {"rename_to": "Bloodbath complete", "folder": "Bloodbath"}))
+            self.assertEqual(saved[-1], ("Bloodbath complete", {
+                "delay_s": 3.0, "rename_to": "Bloodbath complete", "folder": "Bloodbath", "run_started_at": None}))
+            app._auto_clip("best", 90.0, 123.0)
+            self.assertEqual(saved[-1][1]["run_started_at"], 123.0)
             api.set_setting("obs_clip_rename", False)
             app._auto_clip("complete", 100.0)
-            self.assertEqual(saved[-1][1], {"rename_to": None, "folder": None})
+            self.assertEqual((saved[-1][1]["rename_to"], saved[-1][1]["folder"]), (None, None))
 
     def test_only_a_real_new_best_clips_even_before_the_profile_is_saved(self) -> None:
         with web_app() as (app, api):
             saved: list[str] = []
-            app._auto_clip = fake(lambda kind, pct: saved.append(f"{kind} {pct:g}"))
+            app._auto_clip = fake(lambda kind, pct, started_at=None: saved.append(f"{kind} {pct:g}"))
             app._announce = fake(lambda *a, **k: None)
             app._active_level_name = "Bloodbath (10565740)"
             app._run_best_before = 50.0
@@ -3839,7 +3843,7 @@ class DeepReviewTests(unittest.TestCase):
 
         clipper = obs_clips.ObsClipper(lambda: (1, ""))
         done: list[str] = []
-        clipper._save_one = fake(lambda reason, rename_to, folder: (web_app and done.append(reason)))
+        clipper._save_one = fake(lambda job: done.append(job["reason"]))
         self.assertTrue(clipper.save_clip("first", delay_s=0.05))
         self.assertTrue(clipper.save_clip("second", delay_s=0))
         self.assertTrue(wait_until(lambda: done == ["first", "second"]))

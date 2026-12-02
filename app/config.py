@@ -112,6 +112,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # and optionally put them in a folder per level.
     "obs_clip_rename": True,
     "obs_clip_folders": False,
+    # Cut each clip to the attempt (from just before it started to just after
+    # the new best or completion), and clip attempts longer than the Replay
+    # Buffer from OBS's recording (GD Quiet records while you're in a level).
+    "obs_clip_trim": True,
+    "obs_clip_long_record": True,
     # Audio mixer: apps whose music is paused (not just muted) past the %.
     "pause_apps": [],
     # OBS overlay look (OBS tab). See clean_overlay_style for the keys.

@@ -29,6 +29,12 @@ class FakeObs:
     def __init__(self, password: str = "", replay_on: bool = True) -> None:
         self.password = password
         self.replay_on = replay_on
+        self.replay_len: float | None = None     # Maximum Replay Time (None: OBS won't say)
+        self.replay_path = ""                    # what SaveReplayBuffer "writes"
+        self.last_replay = ""
+        self.record_on = False
+        self.record_seconds = 0.0                # how far into the recording OBS is
+        self.record_path = ""                    # what StopRecord says it wrote
         self.requests: list[str] = []
         self.server = socket.socket()
         self.server.bind(("127.0.0.1", 0))
@@ -110,6 +116,22 @@ class FakeObs:
                     self.replay_on = True
                 elif kind == "SaveReplayBuffer":
                     ok, comment = self.replay_on, "" if self.replay_on else "Replay buffer is not active."
+                    if ok and self.replay_path:
+                        self.last_replay = self.replay_path
+                elif kind == "GetLastReplayBufferReplay":
+                    ok = bool(self.last_replay)
+                    data_out = {"savedReplayPath": self.last_replay}
+                elif kind == "GetProfileParameter":
+                    name = req["requestData"]["parameterName"]
+                    value = "Simple" if name == "Mode" else (str(int(self.replay_len)) if self.replay_len else None)
+                    data_out = {"parameterValue": value, "defaultParameterValue": None}
+                elif kind == "GetRecordStatus":
+                    data_out = {"outputActive": self.record_on, "outputDuration": int(self.record_seconds * 1000)}
+                elif kind == "StartRecord":
+                    self.record_on, self.record_seconds = True, 0.0
+                elif kind == "StopRecord":
+                    self.record_on = False
+                    data_out = {"outputPath": self.record_path}
                 self._send(conn, {"op": 7, "d": {
                     "requestType": kind, "requestId": req["requestId"],
                     "requestStatus": {"result": ok, "code": 100 if ok else 501, "comment": comment},
@@ -192,6 +214,200 @@ class ObsClipTests(unittest.TestCase):
         status = obs_clips.ObsClipper(lambda: (port, "")).test()
         self.assertFalse(status["ok"])
         self.assertIn("Couldn't reach OBS", status["message"])
+
+
+class ClipCuttingTests(unittest.TestCase):
+    """Clips are cut to the attempt: from the Replay Buffer, or (long attempts) from the recording."""
+
+    def setUp(self) -> None:
+        import tempfile
+
+        self.obs = FakeObs()
+        self.addCleanup(self.obs.close)
+        self.dir = Path(tempfile.mkdtemp())
+        self.cuts: list[tuple] = []
+        self.trims: list[tuple] = []
+        real_cut, real_trim = obs_clips.cut_video, obs_clips.trim_to_last
+
+        def fake_cut(src, dst, start, end=None):
+            self.cuts.append((Path(src).name, Path(dst).name, round(start, 1), None if end is None else round(end, 1)))
+            Path(dst).write_bytes(b"clip")
+
+        def fake_trim(path, keep):
+            self.trims.append((Path(path).name, round(keep, 1)))
+            return True
+
+        obs_clips.cut_video = fake_cut
+        obs_clips.trim_to_last = fake_trim
+        self.addCleanup(setattr, obs_clips, "cut_video", real_cut)
+        self.addCleanup(setattr, obs_clips, "trim_to_last", real_trim)
+        self.options = {"trim": True, "long_record": True}
+        self.clipper = obs_clips.ObsClipper(lambda: (self.obs.port, ""), get_options=lambda: self.options)
+
+    def saved(self) -> bool:
+        return self.clipper.status["ok"] is True and "Saved" in self.clipper.status["message"]
+
+    def test_a_replay_clip_is_cut_to_the_attempt(self) -> None:
+        self.obs.replay_len = 300
+        self.obs.replay_path = str(self.dir / "Replay 1.mkv")
+        (self.dir / "Replay 1.mkv").write_bytes(b"x")
+        self.clipper.save_clip("Bloodbath 87% new best", delay_s=0, rename_to="Bloodbath 87% new best",
+                               run_started_at=time.monotonic() - 40.0)
+        self.assertTrue(wait_for(self.saved))
+        self.assertEqual(len(self.trims), 1)
+        self.assertEqual(self.trims[0][0], "Replay 1.mkv")
+        self.assertAlmostEqual(self.trims[0][1], 42.0, delta=1.0)   # 40 s attempt + 2 s before it
+        self.assertTrue(any(p.name.startswith("Bloodbath 87% new best") for p in self.dir.iterdir()))
+
+    def test_without_cutting_the_whole_replay_is_kept(self) -> None:
+        self.options["trim"] = False
+        self.obs.replay_path = str(self.dir / "Replay 2.mkv")
+        (self.dir / "Replay 2.mkv").write_bytes(b"x")
+        self.clipper.save_clip("x", delay_s=0, rename_to="x", run_started_at=time.monotonic() - 40.0)
+        self.assertTrue(wait_for(self.saved))
+        self.assertEqual(self.trims, [])
+
+    def test_a_long_attempt_is_cut_from_the_recording_gd_quiet_made(self) -> None:
+        self.obs.replay_len = 300                       # 5 minutes of Replay Buffer
+        rec = self.dir / "2026-12-02 18-00-00.mkv"
+        rec.write_bytes(b"recording")
+        self.obs.record_path = str(rec)
+        self.clipper.level_entered()
+        self.assertTrue(wait_for(lambda: self.obs.record_on and not self.clipper._busy))
+        self.obs.record_seconds = 7200.0                # two hours in, after a 1-hour attempt
+        self.clipper.save_clip("Tidal Wave complete", delay_s=0, rename_to="Tidal Wave complete",
+                               folder="Tidal Wave", run_started_at=time.monotonic() - 3600.0)
+        self.assertTrue(wait_for(lambda: "when you leave the level" in self.clipper.status["message"]))
+        self.assertNotIn("SaveReplayBuffer", self.obs.requests)
+        self.clipper.level_left()
+        self.assertTrue(wait_for(lambda: bool(self.cuts) and not self.clipper._busy))
+        src, dst, start, end = self.cuts[0]
+        self.assertEqual(src, rec.name)
+        self.assertTrue(dst.startswith("Tidal Wave complete"))
+        self.assertAlmostEqual(start, 3598.0, delta=1.0)   # 7200 - (3600 + 2)
+        self.assertAlmostEqual(end, 7200.0, delta=0.5)
+        self.assertTrue((self.dir / "Tidal Wave").is_dir())
+        self.assertFalse(self.obs.record_on)
+        self.assertFalse(rec.exists())                     # GD Quiet's own recording: deleted after the cut
+
+    def test_your_own_recording_is_kept_and_restarted(self) -> None:
+        self.obs.record_on, self.obs.record_seconds = True, 1000.0
+        self.obs.replay_on = False                      # no Replay Buffer at all: always from the recording
+        rec = self.dir / "mine.mkv"
+        rec.write_bytes(b"recording")
+        self.obs.record_path = str(rec)
+        self.clipper.level_entered()
+        self.clipper.save_clip("x complete", delay_s=0, run_started_at=time.monotonic() - 60.0)
+        self.assertTrue(wait_for(lambda: bool(self.clipper._pending)))
+        self.clipper.level_left()
+        self.assertTrue(wait_for(lambda: bool(self.cuts) and not self.clipper._busy))
+        self.assertTrue(rec.exists())
+        self.assertTrue(self.obs.record_on)            # started again after the cut
+        self.assertEqual(self.obs.requests.count("StartRecord"), 1)
+
+    def test_leaving_without_a_clip_just_stops_gd_quiets_recording(self) -> None:
+        rec = self.dir / "unused.mkv"
+        rec.write_bytes(b"recording")
+        self.obs.record_path = str(rec)
+        self.clipper.level_entered()
+        self.assertTrue(wait_for(lambda: self.obs.record_on and not self.clipper._busy))
+        self.clipper.level_left()
+        self.assertTrue(wait_for(lambda: not self.obs.record_on and not self.clipper._busy))
+        self.assertEqual(self.cuts, [])
+        self.assertFalse(rec.exists())
+
+    def test_long_attempts_off_never_records(self) -> None:
+        self.options["long_record"] = False
+        self.obs.replay_path = str(self.dir / "Replay 3.mkv")
+        (self.dir / "Replay 3.mkv").write_bytes(b"x")
+        self.clipper.level_entered()
+        self.clipper.save_clip("x", delay_s=0, run_started_at=time.monotonic() - 9000.0)
+        self.assertTrue(wait_for(lambda: "SaveReplayBuffer" in self.obs.requests and not self.clipper._busy))
+        self.assertNotIn("StartRecord", self.obs.requests)
+
+
+try:
+    import av  # noqa: F401  (PyAV: installed with the app's requirements; the release build runs these)
+    HAVE_AV = True
+except ImportError:
+    HAVE_AV = False
+
+
+@unittest.skipUnless(HAVE_AV, "PyAV isn't installed")
+class RealVideoCutTests(unittest.TestCase):
+    """Cut real H.264 + AAC videos, like OBS writes, in the formats OBS can record."""
+
+    FPS, SECONDS, GOP = 30, 20, 60   # a keyframe every 2 s, like OBS
+
+    def make(self, path: Path, options: dict | None = None) -> None:
+        from fractions import Fraction
+
+        import av
+        from PIL import Image
+
+        with av.open(str(path), "w", options=options or {}) as out:
+            v = out.add_stream("libx264", rate=self.FPS, options={"g": str(self.GOP), "bf": "2", "preset": "ultrafast"})
+            v.width, v.height, v.pix_fmt = 160, 120, "yuv420p"
+            a = out.add_stream("aac", rate=48000)
+            a.layout = "stereo"
+            for i in range(self.FPS * self.SECONDS):
+                # Brightness = which second it is (x10), to check where a cut starts.
+                level = (i // self.FPS) * 10
+                frame = av.VideoFrame.from_image(Image.new("RGB", (160, 120), (level, level, level)))
+                frame.pts, frame.time_base = i, Fraction(1, self.FPS)
+                for p in v.encode(frame):
+                    out.mux(p)
+            for p in v.encode():
+                out.mux(p)
+            for k in range(48000 * self.SECONDS // 1024):
+                af = av.AudioFrame(format="fltp", layout="stereo", samples=1024)
+                for plane in af.planes:
+                    plane.update(bytes(plane.buffer_size))   # silence
+                af.sample_rate, af.pts = 48000, k * 1024
+                for p in a.encode(af):
+                    out.mux(p)
+            for p in a.encode():
+                out.mux(p)
+
+    @staticmethod
+    def first_second(path: Path) -> float:
+        import av
+        from PIL import ImageStat
+
+        with av.open(str(path)) as inp:
+            image = next(inp.decode(video=0)).to_image().convert("L")
+            return ImageStat.Stat(image).mean[0] / 10
+
+    def check(self, ext: str, options: dict | None = None) -> None:
+        import tempfile
+
+        d = Path(tempfile.mkdtemp())
+        src, cut = d / f"rec{ext}", d / f"cut{ext}"
+        self.make(src, options)
+        obs_clips.cut_video(src, cut, 11.0, 16.0)
+        # Starts on the keyframe at 10 s (never after 11 s), ends at 16 s.
+        self.assertAlmostEqual(self.first_second(cut), 10.0, delta=0.6)
+        self.assertAlmostEqual(obs_clips.media_duration(cut), 6.0, delta=0.6)
+        replay = d / f"replay{ext}"
+        self.make(replay, options)
+        self.assertTrue(obs_clips.trim_to_last(replay, 7.0))
+        self.assertAlmostEqual(obs_clips.media_duration(replay), 8.0, delta=1.2)
+        self.assertFalse(obs_clips.trim_to_last(replay, 60.0))   # already short: left alone
+        self.assertEqual(list(d.glob("*.cutting*")), [])
+
+    def test_mkv(self) -> None:
+        self.check(".mkv")
+
+    def test_mp4(self) -> None:
+        self.check(".mp4")
+
+    def test_hybrid_mp4(self) -> None:
+        # OBS 30.2+ records "Hybrid MP4" by default: a fragmented MP4.
+        self.check(".mp4", {"movflags": "frag_keyframe+empty_moov+default_base_moof"})
+
+    def test_mov_and_flv(self) -> None:
+        self.check(".mov")
+        self.check(".flv")
 
 
 if __name__ == "__main__":

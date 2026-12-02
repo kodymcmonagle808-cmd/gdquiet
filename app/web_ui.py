@@ -34,7 +34,7 @@ from config import (
 from discord_hotkey import DiscordDeafenController, GlobalHotkeyWatcher, send_hotkey
 from memory_reader import DIFFICULTIES, DIFFICULTY_NAMES, GD_VERSIONS, is_demon_difficulty
 from media_control import MediaPauser
-from obs_clips import ObsClipper
+from obs_clips import COMPLETE_DELAY_S, CLIP_DELAY_S, ObsClipper
 from obs_overlay import OverlayServer
 from profiles import (
     apply_level_profile,
@@ -543,7 +543,8 @@ class GDQuietWebApp:
             self.auth, app_data_dir(), self._get_level_profiles, self._replace_level_profiles
         )
 
-        self.obs_clipper = ObsClipper(self._obs_clip_settings, log=log().info)
+        self.obs_clipper = ObsClipper(self._obs_clip_settings, log=log().info, get_options=self._obs_clip_options)
+        self._clip_in_level = False   # what the clipper was last told: in a level or not
         self.obs_overlay_server = OverlayServer(
             get_status=self._get_obs_overlay_status,
             on_control=self._queue_obs_overlay_control,
@@ -2799,6 +2800,7 @@ class GDQuietWebApp:
             in_level = None
         if in_level is False:
             self._last_menu_at = now
+        self._tell_clipper_level(in_level)
         key = self._active_level_key
         was = (self.runs.level, self.runs.start, self.runs._started)
         events = self.runs.update(key, reading.percent, now, entered_level=now - self._last_menu_at < 5.0)
@@ -2809,7 +2811,7 @@ class GDQuietWebApp:
                 self._on_run_end(event)
             elif event["type"] == "complete" and event.get("full") is not False:
                 self._announce(f"{self._active_level_name or 'Level'} complete!", sound=True)
-                self._auto_clip("complete", 100.0)
+                self._auto_clip("complete", 100.0, event.get("started_at"))
         if events or (self.runs.level, self.runs.start, self.runs._started) != was:
             self._run_best_before = self._best_to_beat(key)
 
@@ -2833,7 +2835,7 @@ class GDQuietWebApp:
         beats = peak > self._run_best_before + 0.005
         if beats and self._run_best_before > 0:
             self._announce(f"New best on {self._active_level_name or 'this level'}: {peak:g}%", sound=True)
-            self._auto_clip("best", peak)
+            self._auto_clip("best", peak, event.get("started_at"))
         if beats:
             # Remember it now, so the next run (judged before the profile is saved)
             # has to beat this one and doesn't clip as a "new best" too.
@@ -3564,9 +3566,27 @@ class GDQuietWebApp:
         self.obs_clipper.test()
         return self.get_state()
 
-    def _auto_clip(self, kind: str, percent: float) -> None:
+    def _obs_clip_options(self) -> dict[str, Any]:
+        with self.cfg_lock:
+            return {
+                "trim": bool(self.cfg.get("obs_clip_trim", True)),
+                "long_record": bool(self.cfg.get("obs_clip_enabled", False)) and bool(self.cfg.get("obs_clip_long_record", True)),
+            }
+
+    def _tell_clipper_level(self, in_level: bool | None) -> None:
+        """Entering or leaving a level: for long attempts, OBS records while you're in one."""
+        if in_level is None or in_level == self._clip_in_level or self._closing:
+            return
+        self._clip_in_level = in_level
+        if in_level:
+            self.obs_clipper.level_entered()
+        else:
+            self.obs_clipper.level_left()
+
+    def _auto_clip(self, kind: str, percent: float, started_at: float | None = None) -> None:
         """Save a clip for a new best ("best") or a completed level ("complete"), if that's turned on.
-        With "Name clips after the run" the file becomes e.g. "Bloodbath 87% new best 2026-12-01 16-22.mkv"."""
+        With "Name clips after the run" the file becomes e.g. "Bloodbath 87% new best 2026-12-01 16-22.mkv".
+        `started_at` (time.monotonic()) is when the attempt started: the clip is cut to start there."""
         with self.cfg_lock:
             on = bool(self.cfg.get("obs_clip_enabled", False)) and bool(self.cfg.get(f"obs_clip_on_{kind}", True))
             rename = bool(self.cfg.get("obs_clip_rename", True))
@@ -3576,7 +3596,11 @@ class GDQuietWebApp:
         level = split_level_id(self._active_level_name)[0] if self._active_level_name else "Geometry Dash"
         what = "complete" if kind == "complete" else f"{percent:g}% new best"
         reason = f"{level} {what}"
-        self.obs_clipper.save_clip(reason, rename_to=reason if rename else None, folder=level if rename and folders else None)
+        self.obs_clipper.save_clip(
+            reason, delay_s=COMPLETE_DELAY_S if kind == "complete" else CLIP_DELAY_S,
+            rename_to=reason if rename else None, folder=level if rename and folders else None,
+            run_started_at=started_at or None,
+        )
 
     def set_overlay_style(self, style: Any) -> dict[str, Any]:
         """The OBS overlay's look (OBS tab). The overlay picks it up within half a second."""
@@ -4025,6 +4049,10 @@ class GDQuietWebApp:
         self._closing = True
         try:
             self._flush_stats(force=True)
+        except Exception:
+            pass
+        try:
+            self.obs_clipper.shutdown()   # cut waiting clips, stop GD Quiet's own recording
         except Exception:
             pass
         try:

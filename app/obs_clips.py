@@ -31,6 +31,9 @@ _WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 # Wait a moment after a new best (you just died) or a completion before
 # saving, so the clip includes it.
 CLIP_DELAY_S = 1.5
+COMPLETE_DELAY_S = 3.0     # a completion: a bit longer, so the clip shows the end
+# Clips are cut to the attempt: from this long before it started to when the clip was saved.
+LEAD_S = 2.0
 
 
 _BAD_NAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -67,6 +70,128 @@ def rename_clip(path: str, new_stem: str, folder: str | None = None, tries: int 
                 raise
             time.sleep(0.25)
     return target
+
+
+def media_duration(path: str | Path) -> float | None:
+    """A finished video file's length in seconds (None if it doesn't say)."""
+    import av   # PyAV (FFmpeg): only loaded when a clip is cut
+
+    with av.open(str(path)) as inp:
+        if inp.duration:
+            return inp.duration / 1_000_000
+        video = next(iter(inp.streams.video), None)
+        if video is not None and video.duration and video.time_base:
+            return float(video.duration * video.time_base)
+    return None
+
+
+def cut_video(src: str | Path, dst: str | Path, start_s: float, end_s: float | None = None) -> None:
+    """Copy `src` from `start_s` to `end_s` (None = the end) into `dst`, without
+    re-encoding. Video can only start on a keyframe, so the cut starts at the
+    last keyframe at or before `start_s` (OBS puts one every couple of seconds):
+    the clip never misses the start."""
+    import av
+
+    start_s = max(0.0, float(start_s))
+    with av.open(str(src)) as inp:
+        streams = [st for st in inp.streams if st.type in ("video", "audio")]
+        if not streams:
+            raise ValueError("no video or audio in the clip")
+        video = next((st for st in streams if st.type == "video"), None)
+        with av.open(str(dst), "w") as out:
+            out_streams = {st.index: out.add_stream_from_template(st) for st in streams}
+            # Seek a little early (some files land on the keyframe after the
+            # point asked for), then find the right keyframe while reading.
+            seek_to = start_s - 10.0
+            if seek_to > 0:
+                if video is not None and video.time_base:
+                    inp.seek(int(seek_to / video.time_base), stream=video, backward=True, any_frame=False)
+                else:
+                    inp.seek(int(seek_to * 1_000_000), backward=True, any_frame=False)
+            origin: float | None = None
+            held: list[Any] = []       # packets from the latest keyframe at or before start_s
+            finished: set[int] = set()
+
+            def write(pkt: Any) -> None:
+                tb = pkt.time_base
+                if float(pkt.pts * tb) < (origin or 0.0) - 0.001:
+                    return   # audio from just before the first frame
+                shift = int(round((origin or 0.0) / tb))
+                pkt.pts -= shift
+                pkt.dts -= shift
+                pkt.stream = out_streams[pkt.stream.index]
+                out.mux(pkt)
+
+            for pkt in inp.demux(streams):
+                if pkt.pts is None or pkt.dts is None or pkt.time_base is None:
+                    continue   # the empty packets that end each stream
+                tb = pkt.time_base
+                t = float(pkt.pts * tb)
+                if origin is None:
+                    is_video = video is None or pkt.stream.type == "video"
+                    keyframe = is_video and (video is None or pkt.is_keyframe)
+                    if keyframe and t <= start_s + 0.001:
+                        held = [pkt]                 # a later keyframe that's still in time
+                        continue
+                    if not (is_video and t > start_s + 0.001):
+                        if held:
+                            held.append(pkt)
+                        continue
+                    # The first frame past start_s: start from the keyframe held, or
+                    # (no keyframe before start_s) from this one if it is one.
+                    if held:
+                        origin = float(min(held[0].pts, held[0].dts) * held[0].time_base)
+                        for h in held:
+                            write(h)
+                        held = []
+                    elif keyframe:
+                        origin = float(min(pkt.pts, pkt.dts) * tb)
+                    else:
+                        continue
+                if end_s is not None and t > end_s:
+                    finished.add(pkt.stream.index)
+                    if len(finished) == len(streams):
+                        break
+                    continue
+                write(pkt)
+            if origin is None and held:      # the file ends before a frame past start_s
+                origin = float(min(held[0].pts, held[0].dts) * held[0].time_base)
+                for h in held:
+                    write(h)
+            if origin is None:
+                raise ValueError("nothing to keep in that part of the clip")
+
+
+def _retry(action: Callable[[], Any], tries: int = 40) -> Any:
+    """Run `action`, retrying while OBS still has the file open."""
+    for attempt in range(tries):
+        try:
+            return action()
+        except PermissionError:
+            if attempt == tries - 1:
+                raise
+            time.sleep(0.25)
+    return None
+
+
+def trim_to_last(path: str | Path, keep_s: float) -> bool:
+    """Cut a saved replay down to its last `keep_s` seconds, in place.
+    False when it's already about that short (nothing to cut)."""
+    path = Path(path)
+    duration = media_duration(path)
+    if not duration or duration <= keep_s + 1.0:
+        return False
+    tmp = path.with_name(f"{path.stem}.cutting{path.suffix}")
+    try:
+        cut_video(path, tmp, duration - keep_s)
+        _retry(lambda: os.replace(tmp, path))
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+    return True
 
 
 class ObsError(RuntimeError):
@@ -254,15 +379,39 @@ class ObsSocket:
 
 
 class ObsClipper:
-    """Saves clips in the background and remembers how the last try went (for Settings)."""
+    """Saves clips in the background and remembers how the last try went (for Settings).
 
-    def __init__(self, get_settings: Callable[[], tuple[int, str]], log: Callable[..., Any] | None = None) -> None:
-        """`get_settings()` returns (port, password)."""
+    Each clip is cut to the attempt it's for: from just before the attempt
+    started to just after the new best or completion.
+
+    - Short attempts come from OBS's Replay Buffer (the last few minutes OBS
+      keeps in memory), cut down to the attempt.
+    - Attempts longer than the Replay Buffer (a 6-hour level won't fit in
+      memory) come from OBS's normal recording. With "long attempts" on, GD
+      Quiet starts recording when you enter a level (unless you already are)
+      and stops when you leave; then it cuts each winning attempt out of the
+      recording, and deletes the recording if GD Quiet started it.
+    """
+
+    MAX_QUEUED = 3
+
+    def __init__(
+        self,
+        get_settings: Callable[[], tuple[int, str]],
+        log: Callable[..., Any] | None = None,
+        get_options: Callable[[], dict[str, Any]] | None = None,
+    ) -> None:
+        """`get_settings()` returns (port, password); `get_options()` returns
+        {"trim": bool, "long_record": bool}."""
         self._get_settings = get_settings
+        self._get_options = get_options or (lambda: {})
         self._log = log
         self._lock = threading.Lock()
         self._busy = False
-        self._queue: list[tuple[float, str, str | None, str | None]] = []
+        self._queue: list[dict[str, Any]] = []
+        # Winning attempts waiting to be cut out of the recording (positions in it, seconds).
+        self._pending: list[dict[str, Any]] = []
+        self._own_recording = False    # GD Quiet started the recording (so it deletes it after)
         self.status: dict[str, Any] = {"ok": None, "message": "", "at": 0.0}
         # What the last talk with OBS found, for the OBS tab's setup checklist:
         # None = not known yet (no test or clip since GD Quiet started).
@@ -278,6 +427,12 @@ class ObsClipper:
                 self._log("OBS clips: %s", message)
             except Exception:
                 pass
+
+    def _option(self, name: str, default: bool = True) -> bool:
+        try:
+            return bool((self._get_options() or {}).get(name, default))
+        except Exception:
+            return default
 
     def _open(self) -> ObsSocket:
         port, password = self._get_settings()
@@ -320,74 +475,214 @@ class ObsClipper:
         except ObsError:
             return ""   # none saved yet this OBS session
 
-    MAX_QUEUED = 3
+    def _replay_seconds(self, obs: ObsSocket) -> float | None:
+        """The Replay Buffer's length (Maximum Replay Time), or None if OBS won't say."""
+        try:
+            mode = str(obs.request("GetProfileParameter", {"parameterCategory": "Output", "parameterName": "Mode"})
+                       .get("parameterValue") or "Simple")
+            category = "AdvOut" if mode.lower().startswith("adv") else "SimpleOutput"
+            value = obs.request("GetProfileParameter", {"parameterCategory": category, "parameterName": "RecRBTime"})
+            seconds = float(value.get("parameterValue") or value.get("defaultParameterValue") or 0)
+            return seconds if seconds > 0 else None
+        except (ObsError, TypeError, ValueError):
+            return None
+
+    # ---- the queue (one background thread; jobs run in order) ----
+
+    def _enqueue(self, job: dict[str, Any], limit: bool = False) -> bool:
+        with self._lock:
+            if limit and sum(1 for j in self._queue if j["kind"] == "clip") >= self.MAX_QUEUED:
+                return False
+            self._queue.append(job)
+            if self._busy:
+                return True
+            self._busy = True
+        threading.Thread(target=self._drain, daemon=True, name="GDQuiet-OBS-Clip").start()
+        return True
+
+    def _drain(self) -> None:
+        while True:
+            with self._lock:
+                if not self._queue:
+                    self._busy = False
+                    return
+                job = self._queue.pop(0)
+            time.sleep(max(0.0, job.get("due", 0.0) - time.monotonic()))
+            try:
+                {"clip": self._save_one, "enter": self._enter_level, "leave": self._leave_level}[job["kind"]](job)
+            except Exception as exc:   # never let a clip break anything else
+                self._set(False, f"Clip trouble: {exc}")
 
     def save_clip(
         self, reason: str, delay_s: float = CLIP_DELAY_S, rename_to: str | None = None, folder: str | None = None,
+        run_started_at: float | None = None,
     ) -> bool:
         """Save a clip in the background. Clips asked for while one is still being
         saved wait their turn (up to MAX_QUEUED); False if the queue is full.
 
         With `rename_to`, the saved file gets that name (its date and time are
         added, and the extension kept); with `folder`, it goes into that
-        sub-folder of OBS's recording folder.
+        sub-folder of OBS's recording folder. `run_started_at` (time.monotonic())
+        is when the attempt started: the clip is cut to start just before it.
         """
-        with self._lock:
-            if len(self._queue) >= self.MAX_QUEUED:
-                return False
-            # The delay counts from now, not from when the clip before it finishes.
-            self._queue.append((time.monotonic() + max(0.0, delay_s), reason, rename_to, folder))
-            if self._busy:
-                return True
-            self._busy = True
+        # The delay counts from now, not from when the clip before it finishes.
+        return self._enqueue({
+            "kind": "clip", "due": time.monotonic() + max(0.0, delay_s), "reason": reason,
+            "rename_to": rename_to, "folder": folder, "started_at": run_started_at,
+        }, limit=True)
 
-        def drain() -> None:
-            while True:
-                with self._lock:
-                    if not self._queue:
-                        self._busy = False
-                        return
-                    due, reason, rename_to, folder = self._queue.pop(0)
-                time.sleep(max(0.0, due - time.monotonic()))
-                self._save_one(reason, rename_to, folder)
+    def level_entered(self) -> None:
+        """You went into a level: with long attempts on, make sure OBS is recording."""
+        if self._option("long_record"):
+            self._enqueue({"kind": "enter"})
 
-        threading.Thread(target=drain, daemon=True, name="GDQuiet-OBS-Clip").start()
-        return True
+    def level_left(self) -> None:
+        """You left the level: cut waiting clips out of the recording, stop it if GD Quiet started it."""
+        if self._pending or self._own_recording or self._busy:   # a clip being saved may still add one
+            self._enqueue({"kind": "leave"})
 
-    def _save_one(self, reason: str, rename_to: str | None, folder: str | None) -> None:
+    def shutdown(self, timeout: float = 8.0) -> None:
+        """GD Quiet is closing: finish waiting clips and stop GD Quiet's own recording."""
+        if self._pending or self._own_recording or self._busy:
+            done = threading.Event()
+            self._enqueue({"kind": "leave", "done": done})
+            done.wait(timeout)
+
+    # ---- jobs ----
+
+    def _enter_level(self, _job: dict[str, Any]) -> None:
         try:
             with self._open() as obs:
                 self._check(connected=True, auth=True)
-                if not obs.request("GetReplayBufferStatus").get("outputActive"):
+                if not obs.request("GetRecordStatus").get("outputActive"):
+                    obs.request("StartRecord")
+                    self._own_recording = True
+        except ObsError as exc:
+            self._note_failure(str(exc))
+            self._set(False, f"Couldn't start OBS recording for long attempts. {exc}")
+
+    def _leave_level(self, job: dict[str, Any]) -> None:
+        pending, self._pending = self._pending, []
+        own, self._own_recording = self._own_recording, False
+        try:
+            if not pending and not own:
+                return
+            try:
+                with self._open() as obs:
+                    if not obs.request("GetRecordStatus").get("outputActive"):
+                        if pending:
+                            self._set(False, f"Couldn't cut {len(pending)} clip(s): OBS stopped recording before you left the level.")
+                        return
+                    path = str(obs.request("StopRecord").get("outputPath") or "")
+                    if not own:
+                        # Your own recording: carry on in a new file (you're in the menus, so nothing's missed).
+                        try:
+                            obs.request("StartRecord")
+                        except ObsError:
+                            pass
+            except ObsError as exc:
+                self._note_failure(str(exc))
+                if pending:
+                    self._set(False, f"Couldn't cut {len(pending)} clip(s) from the recording. {exc}")
+                return
+            if not path:
+                if pending:
+                    self._set(False, "Couldn't cut the clip(s): OBS didn't say where it saved the recording.")
+                return
+            all_cut = True
+            for clip in pending:
+                all_cut = self._cut_from_recording(path, clip) and all_cut
+            if own and all_cut:
+                try:
+                    _retry(lambda: os.remove(path))
+                except OSError:
+                    pass
+        finally:
+            done = job.get("done")
+            if done is not None:
+                done.set()
+
+    def _cut_from_recording(self, recording: str, clip: dict[str, Any]) -> bool:
+        src = Path(recording)
+        name = clip["rename_to"] or clip["reason"]
+        target_dir = src.parent / safe_file_name(clip["folder"], "Clips") if clip["folder"] else src.parent
+        stamp = time.strftime("%Y-%m-%d %H-%M", time.localtime(clip["at"]))
+        stem = safe_file_name(f"{name} {stamp}")
+        try:
+            target_dir.mkdir(parents=True, exist_ok=True)
+            target = target_dir / f"{stem}{src.suffix}"
+            n = 2
+            while target.exists():
+                target = target_dir / f"{stem} ({n}){src.suffix}"
+                n += 1
+            _retry(lambda: cut_video(src, target, clip["start"], clip["end"]))
+            self._set(True, f"Saved a clip: {target.name}")
+            return True
+        except Exception as exc:
+            self._set(False, f"Couldn't cut the {clip['reason']} clip out of the recording: {exc}")
+            return False
+
+    def _save_one(self, job: dict[str, Any]) -> None:
+        reason, rename_to, folder = job["reason"], job["rename_to"], job["folder"]
+        started_at = job.get("started_at")
+        trim = bool(started_at) and self._option("trim")
+        saved = ""
+        try:
+            with self._open() as obs:
+                self._check(connected=True, auth=True)
+                replay_on = bool(obs.request("GetReplayBufferStatus").get("outputActive"))
+                need = time.monotonic() - started_at + LEAD_S if started_at else 0.0
+                # Longer than the Replay Buffer holds: cut it out of the recording instead.
+                if trim and self._option("long_record"):
+                    rec = obs.request("GetRecordStatus")
+                    if rec.get("outputActive"):
+                        length = self._replay_seconds(obs) if replay_on else None
+                        if not replay_on or (length is not None and need > length - 1.0):
+                            end = float(rec.get("outputDuration") or 0) / 1000.0
+                            self._pending.append({
+                                "reason": reason, "rename_to": rename_to, "folder": folder,
+                                "start": max(0.0, end - need), "end": end, "at": time.time(),
+                            })
+                            self._set(True, f"The {reason} clip is cut from your OBS recording when you leave the level.")
+                            return
+                if not replay_on:
                     obs.request("StartReplayBuffer")
                     self._check(replay=True)
                     self._set(False, f"Missed the {reason} clip: OBS's Replay Buffer was off. It's on now, so the next one saves.")
                     return
                 self._check(replay=True)
-                before = self._last_replay(obs) if rename_to else ""
+                before = self._last_replay(obs) if (rename_to or trim) else ""
+                saved_at = time.monotonic()
                 obs.request("SaveReplayBuffer")
-                if not rename_to:
+                if not (rename_to or trim):
                     self._set(True, f"Saved a clip: {reason}.")
                     return
                 # OBS writes the file after answering: wait until it reports the new one.
-                saved = ""
-                end = time.monotonic() + 15.0
-                while time.monotonic() < end:
+                end_wait = time.monotonic() + 15.0
+                while time.monotonic() < end_wait:
                     saved = self._last_replay(obs)
                     if saved and saved != before:
                         break
                     time.sleep(0.3)
             if not saved or saved == before:
-                self._set(True, f"Saved a clip: {reason} (OBS didn't say where, so it keeps OBS's name).")
+                self._set(True, f"Saved a clip: {reason} (OBS didn't say where, so it's not cut or renamed).")
+                return
+            note = ""
+            if trim and started_at:
+                keep = saved_at - started_at + LEAD_S
+                try:
+                    _retry(lambda: trim_to_last(saved, keep))
+                except Exception as exc:
+                    note = f" (couldn't cut it to the attempt: {exc})"
+            if not rename_to:
+                self._set(True, f"Saved a clip: {Path(saved).name}{note}")
                 return
             stamp = time.strftime("%Y-%m-%d %H-%M")
             try:
                 final = rename_clip(saved, f"{rename_to} {stamp}", folder)
-                self._set(True, f"Saved a clip: {final.name}")
+                self._set(True, f"Saved a clip: {final.name}{note}")
             except OSError as exc:
-                self._set(True, f"Saved a clip: {reason}, but couldn't rename it ({exc}).")
+                self._set(True, f"Saved a clip: {reason}, but couldn't rename it ({exc}).{note}")
         except ObsError as exc:
             self._note_failure(str(exc))
             self._set(False, f"Couldn't save the {reason} clip. {exc}")
-        except Exception as exc:   # never let a clip break anything else
-            self._set(False, f"Couldn't save the {reason} clip: {exc}")

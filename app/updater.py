@@ -15,10 +15,11 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "6.4.8"
+APP_VERSION = "6.4.9"
 PATCH_NOTES = """
-- New: a setup checklist for auto-clips on the OBS tab. It lists everything OBS needs (WebSocket server, password, Replay Buffer and its length, capturing Geometry Dash) and ticks what GD Quiet can check by itself after Test connection
-- Fixed: dying again soon after a new best could save a second "new best" clip for a run that only beat your old best. Only the run that beats your best (or completes the level) is clipped
+- Auto-clips are now cut to the attempt: each clip starts just before the attempt that got the new best (or beat the level) and ends just after it, instead of holding the minutes before it too
+- New: clips for long levels. Attempts longer than OBS's Replay Buffer are cut out of an OBS recording instead: GD Quiet records while you're in a level and cuts the clip when you leave it (and deletes its own recording). Turn it off on the OBS tab
+- The setup checklist on the OBS tab covers the new steps
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
