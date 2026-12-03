@@ -369,7 +369,6 @@ h1{font-size:16.5px;font-weight:600;margin:0;letter-spacing:-.01em}
 
 /* ---------- Levels tab (beta) ---------- */
 .beta-tag{display:inline-block;margin-left:6px;padding:0 5px;border-radius:2px;font-size:9.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;line-height:15px;color:var(--amber);background:rgba(217,164,65,.12);border:1px solid rgba(217,164,65,.35);vertical-align:middle}
-nav button .beta-tag{margin-left:auto}
 h1 .beta-tag{font-size:10px;letter-spacing:.04em}
 .lvl-add{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
 .lvl-add .lvl-add-name{flex:1 1 200px;text-align:left;min-width:0}
