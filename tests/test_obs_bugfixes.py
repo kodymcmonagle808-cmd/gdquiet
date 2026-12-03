@@ -226,8 +226,6 @@ class AppBugTests(unittest.TestCase):
             self.assertIn("Skipped the Bloodbath 87% new best clip", app.obs_clipper.status["message"])
 
     def test_10_diagnostics_show_the_clip_settings_and_what_the_clipper_is_doing(self) -> None:
-        import diagnostics
-
         with web_app() as (app, api):
             text = app.get_diagnostics()
         self.assertIn("obs_clip_on_best:", text)

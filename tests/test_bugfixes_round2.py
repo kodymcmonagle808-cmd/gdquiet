@@ -27,7 +27,7 @@ import run_tracker as rt  # noqa: E402
 import window_audio  # noqa: E402
 from test_app import web_app  # noqa: E402
 from test_obs_bugfixes import Device, Policy  # noqa: E402
-from test_obs_clips import FakeObs, wait_for  # noqa: E402
+from test_obs_clips import FakeObs  # noqa: E402
 
 
 class DeathStatsTests(unittest.TestCase):

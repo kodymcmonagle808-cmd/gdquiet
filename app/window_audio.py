@@ -999,6 +999,18 @@ class AppRouteController:
         with self._lock:
             return bool(self._pending_unroute)
 
+    def set_target(self, target_id: str | None) -> None:
+        """Use a different recording output. Apps moved to the old one (and its mute)
+        are put back first: restoring after the switch unmuted the new output
+        instead and left the old one muted for good."""
+        with self._lock:
+            changed = target_id != self.target_id
+            busy = bool(self._routed) or self._target_was_muted is not None
+        if changed and (busy or self.fallback.has_active_effect):
+            self.restore()
+        with self._lock:
+            self.target_id = target_id
+
     def _move_back(self, policy: _AudioPolicyConfig, exes: set[str]) -> set[str]:
         """Point every running process of `exes` back at the default output. Returns the exes moved."""
         moved_back: set[str] = set()
@@ -1326,6 +1338,27 @@ class GameAudioHider:
             except Exception:
                 pass
             self._write_marker()
+
+    def drifted(self) -> bool:
+        """A quick look (a few ms): has Windows put a Geometry Dash it moved back on
+        another output? apply() does the full check and moves it again."""
+        with self._lock:
+            target = (self.target_id or "").lower()
+            pids = list(self._routed)
+            if not target or not pids:
+                return False
+            with com_scope():
+                policy = self._get_policy()
+                if policy is None:
+                    return False
+                for pid in pids:
+                    try:
+                        current = policy.get_app_output(pid)
+                    except Exception:
+                        continue
+                    if current is not None and target not in current.lower():
+                        return True
+        return False
 
     def _move_back(self, policy: _AudioPolicyConfig) -> None:
         for pid in self._game_pids():
@@ -1683,16 +1716,19 @@ def run_route_self_test(route_ctrl: AppRouteController, selected: Iterable[str])
 
         if playing_peak() < 0.01:
             return "unknown", "Play something in one of your muted apps (like a YouTube video), then press Test."
+    moved: list[str] = []
     try:
         route_ctrl.apply(selected_set)
         time.sleep(0.9)
         route_ctrl.apply(selected_set)
+        # Before restore() below, which empties it (read after, it was always empty,
+        # so every failure said the apps didn't move).
+        moved = route_ctrl.routed_apps
         with com_scope():
             heard = playing_peak()
             recorded = _loopback_peak(_output_device_by_id(route_ctrl.target_id), 1.0)
     finally:
         route_ctrl.restore()
-    moved = route_ctrl.routed_apps
     if recorded > 0.01 and heard < 0.01:
         return "pass", f"Works: muted apps went quiet in your headphones and OBS can record them from {target_name}."
     if recorded > 0.01:

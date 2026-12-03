@@ -439,8 +439,10 @@ class PerformanceMonitor:
             if 0 < dt <= 2.0 and drawn < 100_000:
                 counted = counter.pid is not None and _foreground_pid() == counter.pid
                 with self._lock:
+                    # time.monotonic, not the wall clock: Windows setting its clock back
+                    # stopped the history being trimmed, and it grew for that long.
                     self.stats.add(
-                        time.time(), drawn / dt, dt,
+                        time.monotonic(), drawn / dt, dt,
                         str(ctx.get("level_key") or ""), str(ctx.get("level_name") or ""),
                         bool(ctx.get("in_level")), counted,
                     )
@@ -459,9 +461,9 @@ class PerformanceMonitor:
     # ---- UI ----
 
     def snapshot(self, ping_on: bool = False) -> dict[str, Any]:
-        now = time.time()
+        now = time.time()   # the pings' clock
         with self._lock:
-            data = self.stats.snapshot(now)
+            data = self.stats.snapshot(time.monotonic())   # the FPS history's clock (see _sample_once)
             pings = list(self.pings)
         good = [ms for _t, ms in pings if ms is not None]
         data.update({

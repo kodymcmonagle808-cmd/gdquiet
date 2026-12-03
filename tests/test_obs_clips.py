@@ -241,7 +241,7 @@ class ClipCuttingTests(unittest.TestCase):
         self.trims: list[tuple] = []
         real_cut, real_trim = obs_clips.cut_video, obs_clips.trim_to_last
 
-        def fake_cut(src, dst, start, end=None):
+        def fake_cut(src, dst, start, end=None, cancel=None):
             self.cuts.append((Path(src).name, Path(dst).name, round(start, 1), None if end is None else round(end, 1)))
             Path(dst).write_bytes(b"clip")
 

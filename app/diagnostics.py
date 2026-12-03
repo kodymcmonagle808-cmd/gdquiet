@@ -61,9 +61,71 @@ def setup_logging(log_dir: Path | None) -> logging.Logger:
     return logger
 
 
-def install_crash_logging() -> None:
-    """Log uncaught exceptions from any thread (they'd otherwise vanish in the windowed exe)."""
+_crash_file: Any = None   # kept open for faulthandler for the life of the process
+_crash_path: Path | None = None
+
+
+def _enable_fault_log(crash_dir: Path) -> None:
+    """A hard crash (Python itself, or a library under it, like FFmpeg cutting a
+    clip) never reaches the hooks below, so GD Quiet just vanished with nothing
+    in its log. faulthandler writes where it was to crash.log instead; the next
+    start moves that into the log, so Copy diagnostics shows it.
+
+    On Windows faulthandler also writes down errors that Windows or a library
+    catches and survives (COM and .NET use them), so what's in crash.log only
+    counts if GD Quiet didn't close normally: a normal close deletes it
+    (mark_clean_exit)."""
+    global _crash_file, _crash_path
+    import faulthandler
+
+    path = crash_dir / "crash.log"
+    try:
+        previous = path.read_text(encoding="utf-8", errors="replace").strip() if path.is_file() else ""
+    except OSError:
+        previous = ""
+    if previous:
+        log().error("GD Quiet didn't close normally last time (a crash, or it was ended). "
+                    "What it wrote down last:\n%s", previous[-6000:])
+    try:
+        _crash_file = open(path, "w", encoding="utf-8")   # emptied: only a new crash writes to it
+        faulthandler.enable(file=_crash_file, all_threads=True)
+        _crash_path = path
+    except Exception:
+        _crash_file = None
+
+
+def mark_clean_exit() -> None:
+    """GD Quiet is closing normally: anything faulthandler wrote down this time
+    was survived, so crash.log goes (the next start then reports nothing)."""
+    global _crash_file, _crash_path
+    import faulthandler
+
+    if _crash_file is None:
+        return
+    try:
+        faulthandler.disable()
+    except Exception:
+        pass
+    try:
+        _crash_file.close()
+    except Exception:
+        pass
+    _crash_file = None
+    if _crash_path is not None:
+        try:
+            _crash_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        _crash_path = None
+
+
+def install_crash_logging(crash_dir: Path | None = None) -> None:
+    """Log uncaught exceptions from any thread (they'd otherwise vanish in the windowed
+    exe), and with `crash_dir`, hard crashes too (see _enable_fault_log)."""
     import sys
+
+    if crash_dir is not None:
+        _enable_fault_log(crash_dir)
 
     def thread_hook(args: threading.ExceptHookArgs) -> None:
         log().error(

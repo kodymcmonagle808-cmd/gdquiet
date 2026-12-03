@@ -85,11 +85,18 @@ def media_duration(path: str | Path) -> float | None:
     return None
 
 
-def cut_video(src: str | Path, dst: str | Path, start_s: float, end_s: float | None = None) -> None:
+class CutCancelled(RuntimeError):
+    """GD Quiet is closing: a cut in progress stops (its half-written file is removed)."""
+
+
+def cut_video(
+    src: str | Path, dst: str | Path, start_s: float, end_s: float | None = None,
+    cancel: threading.Event | None = None,
+) -> None:
     """Copy `src` from `start_s` to `end_s` (None = the end) into `dst`, without
     re-encoding. Video can only start on a keyframe, so the cut starts at the
     last keyframe at or before `start_s` (OBS puts one every couple of seconds):
-    the clip never misses the start."""
+    the clip never misses the start. Setting `cancel` stops it (CutCancelled)."""
     import av  # pyright: ignore[reportMissingImports]
 
     start_s = max(0.0, float(start_s))
@@ -123,6 +130,8 @@ def cut_video(src: str | Path, dst: str | Path, start_s: float, end_s: float | N
                 out.mux(pkt)
 
             for pkt in inp.demux(streams):
+                if cancel is not None and cancel.is_set():
+                    raise CutCancelled("GD Quiet closed before the clip was cut")
                 if pkt.pts is None or pkt.dts is None or pkt.time_base is None:
                     continue   # the empty packets that end each stream
                 tb = pkt.time_base
@@ -215,9 +224,9 @@ def auth_response(password: str, salt: str, challenge: str) -> str:
     return base64.b64encode(hashlib.sha256((secret + challenge).encode("utf-8")).digest()).decode("ascii")
 
 
-def encode_frame(text: str, opcode: int = 0x1) -> bytes:
+def encode_frame(text: str | bytes, opcode: int = 0x1) -> bytes:
     """A masked client frame (clients must mask everything they send)."""
-    payload = text.encode("utf-8")
+    payload = text if isinstance(text, bytes) else text.encode("utf-8")
     head = bytes([0x80 | opcode])
     n = len(payload)
     if n < 126:
@@ -271,8 +280,8 @@ class ObsSocket:
                     raise ObsError("OBS refused the password. Check it in OBS: Tools > WebSocket Server Settings.")
                 reason = payload[2:].decode("utf-8", "replace")
                 raise ObsError(f"OBS closed the connection{': ' + reason if reason else ''}.")
-            if opcode == 0x9:   # ping
-                self._send_raw(encode_frame(payload.decode("utf-8", "replace"), opcode=0xA))
+            if opcode == 0x9:   # ping: the pong carries back exactly the same bytes
+                self._send_raw(encode_frame(payload, opcode=0xA))
                 continue
             if opcode == 0xA:   # pong
                 continue
@@ -425,7 +434,9 @@ class ObsClipper:
         # Winning attempts waiting to be cut out of the recording (positions in it, seconds).
         self._pending: list[dict[str, Any]] = []
         self._own_recording = False    # GD Quiet started the recording (so it deletes it after)
+        self._own_started_at = 0.0     # when it did (time.monotonic()): to tell if it's still that one
         self._to_delete: list[str] = []  # GD Quiet's own recordings it couldn't delete yet (retried)
+        self._cancel = threading.Event()  # set as GD Quiet closes: a cut still running stops
         self.status: dict[str, Any] = {"ok": None, "message": "", "at": 0.0}
         # What the last talk with OBS found, for the OBS tab's setup checklist:
         # None = not known yet (no test or clip since GD Quiet started).
@@ -565,13 +576,19 @@ class ObsClipper:
             return
         done = threading.Event()
         self._enqueue({"kind": "leave", "done": done})
-        if done.wait(timeout) or not self._own_recording:
+        if not done.wait(timeout):
+            # Still cutting (a long attempt): stop the cut instead of exiting under it,
+            # which left a half-written clip that won't play. The recording is kept.
+            self._cancel.set()
+            done.wait(3.0)
+        if not self._own_recording:
             return
-        # Still busy (cutting a long clip), so the stop hasn't happened: stop GD
+        # Still busy (cutting a long clip), or OBS didn't answer the stop: stop GD
         # Quiet's recording now, so OBS doesn't keep recording after GD Quiet closes.
         try:
             with self._open() as obs:
-                if obs.request("GetRecordStatus").get("outputActive"):
+                rec = obs.request("GetRecordStatus")
+                if rec.get("outputActive") and self._still_ours(rec):
                     obs.request("StopRecord")
             self._own_recording = False
             self._note("stopped GD Quiet's recording as GD Quiet closed")
@@ -589,6 +606,21 @@ class ObsClipper:
                 pass
 
     STOP_WAIT_S = 20.0
+    # GD Quiet's recording has been running about as long as it's been since GD
+    # Quiet started it. One this much shorter isn't it: you stopped GD Quiet's (or
+    # paused it) and started your own, which GD Quiet mustn't stop or delete.
+    OWN_SLACK_S = 5.0
+
+    def _started_own(self) -> None:
+        self._own_recording = True
+        self._own_started_at = time.monotonic()
+
+    def _still_ours(self, rec: dict[str, Any]) -> bool:
+        """Whether the recording OBS reports (GetRecordStatus) is still the one GD Quiet started."""
+        if not self._own_started_at:
+            return True   # not known: as before
+        running_s = float(rec.get("outputDuration") or 0) / 1000.0
+        return running_s >= time.monotonic() - self._own_started_at - self.OWN_SLACK_S
 
     def _wait_until_stopped(self, obs: ObsSocket) -> bool:
         """OBS answers StopRecord before it has finished the file. Wait until it has:
@@ -609,7 +641,7 @@ class ObsClipper:
                 self._check(connected=True, auth=True)
                 if not obs.request("GetRecordStatus").get("outputActive"):
                     obs.request("StartRecord")
-                    self._own_recording = True
+                    self._started_own()
                     self._note("started recording for clips (you entered a level)")
         except ObsError as exc:
             self._note_failure(str(exc))
@@ -633,15 +665,23 @@ class ObsClipper:
     def _leave_level(self, job: dict[str, Any]) -> None:
         pending, self._pending = self._pending, []
         own, self._own_recording = self._own_recording, False
+        path = ""   # set once OBS has stopped the recording
         try:
             if not pending and not own:
                 return
             try:
                 with self._open() as obs:
-                    if not obs.request("GetRecordStatus").get("outputActive"):
+                    rec = obs.request("GetRecordStatus")
+                    if not rec.get("outputActive"):
                         if pending:
                             self._set(False, f"Couldn't cut {len(pending)} clip(s): OBS stopped recording before you left the level.")
                         return
+                    if own and not self._still_ours(rec):
+                        own = False
+                        self._note("the recording running isn't the one GD Quiet started (it was stopped or paused in OBS): "
+                                   "it's treated as yours, so it's kept")
+                        if not pending:
+                            return   # nothing to cut: leave your recording alone
                     path = str(obs.request("StopRecord").get("outputPath") or "")
                     stopped = self._wait_until_stopped(obs)
                     self._note(f"stopped recording (you left the level): {Path(path).name if path else 'no file name from OBS'}"
@@ -654,6 +694,17 @@ class ObsClipper:
                             self._set(False, f"Couldn't start your OBS recording again after cutting the clip(s): {exc}")
             except ObsError as exc:
                 self._note_failure(str(exc))
+                if not path:
+                    # Nothing was stopped (OBS didn't answer): keep the clips and GD Quiet's
+                    # claim on the recording, so leaving the next level, GD Quiet closing or
+                    # Geometry Dash closing tries again. Dropping them here left OBS recording
+                    # until it was closed, and the file (GBs) never deleted.
+                    self._pending = pending + self._pending
+                    self._own_recording = self._own_recording or own
+                    self._set(False, f"Couldn't stop the recording to cut the clip(s) yet. {exc} "
+                                     "GD Quiet tries again when you leave the next level."
+                              if pending else f"Couldn't stop GD Quiet's recording yet. {exc}")
+                    return
                 if pending:
                     self._set(False, f"Couldn't cut {len(pending)} clip(s) from the recording. {exc}")
                 return
@@ -686,7 +737,7 @@ class ObsClipper:
             while target.exists():
                 target = target_dir / f"{stem} ({n}){src.suffix}"
                 n += 1
-            _retry(lambda: cut_video(src, target, clip["start"], clip["end"]))
+            _retry(lambda: cut_video(src, target, clip["start"], clip["end"], cancel=self._cancel))
             self._set(True, f"Saved a clip: {target.name}")
             return True
         except Exception as exc:
@@ -695,7 +746,11 @@ class ObsClipper:
                     target.unlink()
             except OSError:
                 pass
-            self._set(False, f"Couldn't cut the {clip['reason']} clip out of the recording: {exc}")
+            if isinstance(exc, CutCancelled):
+                self._set(False, f"The {clip['reason']} clip wasn't cut: GD Quiet closed first. "
+                                 f"The recording it's in was kept: {src.name}")
+            else:
+                self._set(False, f"Couldn't cut the {clip['reason']} clip out of the recording: {exc}")
             return False
 
     def _save_one(self, job: dict[str, Any]) -> None:
@@ -732,7 +787,7 @@ class ObsClipper:
                         # Recording mode, and OBS wasn't recording: start it for the
                         # next attempt (not the Replay Buffer, which isn't being used).
                         obs.request("StartRecord")
-                        self._own_recording = True
+                        self._started_own()
                         self._note("started recording for clips (OBS wasn't recording)")
                         self._set(False, f"Missed the {reason} clip: OBS wasn't recording. It is now, so the next one saves.")
                         return

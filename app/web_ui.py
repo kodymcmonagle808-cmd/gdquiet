@@ -21,7 +21,7 @@ import psutil
 import webview
 
 from auth import DiscordAuth
-from diagnostics import build_report, install_crash_logging, log, setup_logging
+from diagnostics import build_report, install_crash_logging, log, mark_clean_exit, setup_logging
 from difficulty_icons import DifficultyIcons
 from perf_monitor import PerformanceMonitor
 from run_tracker import DeathStats, RunTracker
@@ -471,7 +471,7 @@ class GDQuietWebApp:
         self._maximized = False
 
         setup_logging(app_data_dir())
-        install_crash_logging()
+        install_crash_logging(None if os.environ.get("GDQUIET_NO_LOG_FILE") else app_data_dir())
         log().info("GD Quiet %s starting", APP_VERSION)
         self.cfg_lock = threading.RLock()
         self.cfg = load_config()
@@ -490,6 +490,9 @@ class GDQuietWebApp:
             fallback_marker_path=app_data_dir() / "route_fallback_mute.json",
             game_marker_path=app_data_dir() / "game_audio_moved.json",
         )
+        # Held for every change to what the audio worker applies (it's taken by
+        # _apply_recording_mode below, so it has to exist first).
+        self.apply_lock = threading.Lock()
         try:
             game = self.audio_ctrl.game
             still_wanted = bool(self.cfg.get("hide_game_audio", False)) and bool(self.cfg.get("recording_output_id"))
@@ -526,9 +529,10 @@ class GDQuietWebApp:
         self.discord_ctrl = DiscordDeafenController(
             toggle_cooldown_s=float(self.cfg.get("discord_cooldown_ms", 180)) / 1000.0
         )
-        self.apply_lock = threading.Lock()
         self._stuck_checked_at = 0.0   # 0: checked on the first idle tick after starting
         self._game_audio_checked_at = 0.0
+        self._game_audio_quick_at = 0.0
+        self._idle_work_at = 0.0
         self._clip_recording_checked_at = 0.0
         self._apply_cond = threading.Condition()
         self._pending_mute: bool | None = None
@@ -603,6 +607,19 @@ class GDQuietWebApp:
             self.auth, app_data_dir(), self._get_level_profiles, self._replace_level_profiles
         )
 
+        # Runs, deaths and alerts: set up before the OBS overlay server and the screen
+        # watcher start below, whose threads use them from their first reading (5.4.0
+        # restarted the watcher with "no attribute '_last_menu_at'" when it was after).
+        self.runs = RunTracker()
+        self.deaths = DeathStats(app_data_dir() / "deaths.json")
+        self._deaths_saved_at = 0.0
+        self._last_menu_at = 0.0
+        self._run_best_before = 0.0
+        # Bests seen this session, per level: the saved profile only catches up every
+        # few seconds, and a run right after a new best has to beat that new best.
+        self._session_bests: dict[str, float] = {}
+        self._alert: dict[str, Any] = {"id": 0, "text": ""}
+
         self.obs_clipper = ObsClipper(self._obs_clip_settings, log=log().info, get_options=self._obs_clip_options)
         self._clip_in_level = False   # what the clipper was last told: in a level or not
         self._clip_out_since: float | None = None   # when the game first read as out of the level
@@ -638,15 +655,6 @@ class GDQuietWebApp:
         self.level_sync.start()
         self.perf = PerformanceMonitor(app_data_dir() / "performance.json", self._perf_context)
         self.perf.start()
-        self.runs = RunTracker()
-        self.deaths = DeathStats(app_data_dir() / "deaths.json")
-        self._deaths_saved_at = 0.0
-        self._last_menu_at = 0.0
-        self._run_best_before = 0.0
-        # Bests seen this session, per level: the saved profile only catches up every
-        # few seconds, and a run right after a new best has to beat that new best.
-        self._session_bests: dict[str, float] = {}
-        self._alert: dict[str, Any] = {"id": 0, "text": ""}
 
         self._start_tray_icon()
         atexit.register(self._cleanup_sync)
@@ -665,6 +673,7 @@ class GDQuietWebApp:
 
     def _on_window_closing(self) -> bool:
         if self._force_exit:
+            self._hide_while_closing()
             self._shutdown_and_save()
             return True
         with self.cfg_lock:
@@ -675,8 +684,20 @@ class GDQuietWebApp:
             except Exception:
                 pass
             return False
+        self._hide_while_closing()
         self._shutdown_and_save()
         return True
+
+    def _hide_while_closing(self) -> None:
+        """pywebview runs this close handler on the window's own thread, so the window
+        froze ("Not responding") for the whole cleanup: seconds, more with clips to
+        finish. Hidden first, it just goes away while the cleanup runs."""
+        if self.window is None:
+            return
+        try:
+            self.window.hide()
+        except Exception:
+            pass
 
     def _shutdown_and_save(self) -> None:
         self._cleanup_sync()
@@ -1213,8 +1234,11 @@ class GDQuietWebApp:
             log().info("Geometry Dash's sound %s", "moved to the recording output" if value else "back on your headphones")
         if key in ("audio_mode", "keep_audio_in_recordings", "recording_output_id"):
             self._apply_recording_mode()
-            if self.audio_ctrl.has_active_effect:
-                self.audio_ctrl.restore()
+            # Under apply_lock, like the audio worker's own restores: without it, this
+            # could undo a mute the worker was putting on at the same moment.
+            with self.apply_lock:
+                if self.audio_ctrl.has_active_effect:
+                    self.audio_ctrl.restore()
             with self._apply_cond:
                 self._force_reapply = True
                 self._apply_cond.notify_all()
@@ -1431,8 +1455,9 @@ class GDQuietWebApp:
         self._save_cfg()
 
         if unchecked:
-            if self.audio_ctrl.has_active_effect:
-                self.audio_ctrl.restore_process(target)
+            with self.apply_lock:   # not in the middle of the audio worker's mute
+                if self.audio_ctrl.has_active_effect:
+                    self.audio_ctrl.restore_process(target)
             if self.current_want_mute:
                 # Routing (Keep audio in recordings) lets go of it on the next apply.
                 with self._apply_cond:
@@ -1448,9 +1473,9 @@ class GDQuietWebApp:
         with self.cfg_lock:
             self.cfg["selected_apps"] = []
         self._save_cfg()
-        if self.audio_ctrl.has_active_effect:
-            self.audio_ctrl.restore()
-        with self.apply_lock:
+        with self.apply_lock:   # not in the middle of the audio worker's mute
+            if self.audio_ctrl.has_active_effect:
+                self.audio_ctrl.restore()
             self._sync_media_pause(frozenset())   # music it paused plays again too
         return self.get_state()
 
@@ -3155,14 +3180,17 @@ class GDQuietWebApp:
                     and not self._force_reapply
                     and not self._apply_stop
                 ):
-                    if not self._apply_cond.wait(timeout=self.PENDING_UNROUTE_RETRY_S):
+                    if not self._apply_cond.wait(timeout=self._worker_wait_s()):
                         idle = True
                         break
                 if self._apply_stop:
                     return
-            self._check_game_audio()
-            self._check_clip_recording()
             if idle:
+                self._background_checks()
+                now_idle = time.monotonic()
+                if now_idle - self._idle_work_at < self.PENDING_UNROUTE_RETRY_S:
+                    continue   # woken early for the game-audio check: the rest keeps its pace
+                self._idle_work_at = now_idle
                 # Apps that were moved to the recording output but weren't running
                 # when we moved them back: try again now they may have started.
                 try:
@@ -3213,6 +3241,8 @@ class GDQuietWebApp:
                 # Skipping it on a re-apply lost a deafen or undeafen whenever one was
                 # waiting at the same moment (Discord then stayed deafened after a death).
                 self.discord_ctrl.set_deafened(want_mute, hk, auto_deaf)
+            # After the mute, not before: a mute waiting at your % never waits on these.
+            self._background_checks()
             if want_mute and getattr(self.audio_ctrl, "route_mode", False):
                 self._remember_routed_apps(self.audio_ctrl.route.routed_apps)
 
@@ -3260,13 +3290,35 @@ class GDQuietWebApp:
         with self.cfg_lock:
             keep = bool(self.cfg.get("keep_audio_in_recordings", True))
             target = str(self.cfg.get("recording_output_id") or "") or None
-        self.audio_ctrl.device_mode = False
-        self.audio_ctrl.route.target_id = target
-        self.audio_ctrl.route_mode = bool(keep and target)
-        self._apply_game_audio()
+        # Under apply_lock, like every other change the audio worker acts on: the
+        # game's sound and the recording output's mute change hands between the
+        # mute and "Hear Geometry Dash only in recordings" only while it's held.
+        with self.apply_lock:
+            self.audio_ctrl.device_mode = False
+            self.audio_ctrl.route.set_target(target)
+            self.audio_ctrl.route_mode = bool(keep and target)
+            self._apply_game_audio()
 
     GAME_AUDIO_CHECK_S = 3.0
+    # Geometry Dash can land back on your headphones (it happens as a level starts):
+    # a quick look (a few ms) this often catches it, instead of after up to 5 s.
+    GAME_AUDIO_QUICK_S = 0.5
     CLIP_RECORDING_CHECK_S = 5.0
+
+    def _background_checks(self) -> None:
+        """The audio worker's regular checks (each keeps its own pace)."""
+        self._check_game_audio()
+        self._check_clip_recording()
+
+    def _worker_wait_s(self) -> float:
+        """How long the audio worker sleeps with nothing to do: only briefly while
+        Geometry Dash is kept on the recording output (see GAME_AUDIO_QUICK_S)."""
+        try:
+            if self.audio_ctrl.game.active:
+                return self.GAME_AUDIO_QUICK_S
+        except Exception:
+            pass
+        return self.PENDING_UNROUTE_RETRY_S
 
     def _check_clip_recording(self) -> None:
         """Geometry Dash closed (or crashed) while in a level: GD Quiet never sees you
@@ -3288,14 +3340,26 @@ class GDQuietWebApp:
             pass
 
     def _check_game_audio(self) -> None:
-        """Every few seconds while "Hear Geometry Dash only in recordings" is on: put
-        Geometry Dash back on the recording output if it isn't there (a restarted
-        game, Windows resetting it, the device unmuted), whether or not audio is
-        being muted right now."""
+        """While "Hear Geometry Dash only in recordings" is on: put Geometry Dash back
+        on the recording output if it isn't there (a restarted game, Windows resetting
+        it as a level starts, the device unmuted), whether or not audio is being
+        muted right now. A full check every GAME_AUDIO_CHECK_S, and a quick look at
+        where Windows has it every GAME_AUDIO_QUICK_S in between (the worker wakes
+        that often while it's on: it used to sleep 5 s, so the game could play in
+        your headphones that long)."""
         now = time.monotonic()
         if now - self._game_audio_checked_at < self.GAME_AUDIO_CHECK_S:
-            return
+            # Between full checks, a quick look at where Windows has it.
+            if now - self._game_audio_quick_at < self.GAME_AUDIO_QUICK_S:
+                return
+            self._game_audio_quick_at = now
+            try:
+                if not self.audio_ctrl.game.drifted():
+                    return
+            except Exception:
+                return
         self._game_audio_checked_at = now
+        self._game_audio_quick_at = now
         try:   # never let this stop the audio worker
             with self.cfg_lock:
                 wanted = bool(self.cfg.get("hide_game_audio", False))
@@ -3692,8 +3756,20 @@ class GDQuietWebApp:
                 selected = list(self.cfg.get("selected_apps") or [])
             try:
                 with self.apply_lock:
+                    game = self.audio_ctrl.game
                     if self.audio_ctrl.route_mode:
                         result, message = run_route_self_test(self.audio_ctrl.route, selected)
+                        if result == "pass" and game.active and game.target_id == self.audio_ctrl.route.target_id:
+                            # Its sound is on that output too, so it can pass the "OBS hears it" half alone.
+                            message += " (Geometry Dash plays there too: pause it during the test for a sure result.)"
+                    elif game.active:
+                        # Only "Hear Geometry Dash only in recordings" is on: this test is for
+                        # muted apps, which then aren't sent to the recording output at all.
+                        result, message = (
+                            "unknown",
+                            "This test is for Keep audio in recordings. To check Hear Geometry Dash only in "
+                            "recordings, make a short OBS recording while you play and listen to it.",
+                        )
                     else:
                         result, message = (
                             "unknown",
@@ -4328,12 +4404,10 @@ class GDQuietWebApp:
         if self._closing:
             return
         self._closing = True
+        # Without this line a normal close and a crash looked the same in the log.
+        log().info("GD Quiet closing")
         try:
             self._flush_stats(force=True)
-        except Exception:
-            pass
-        try:
-            self.obs_clipper.shutdown()   # cut waiting clips, stop GD Quiet's own recording
         except Exception:
             pass
         try:
@@ -4394,11 +4468,20 @@ class GDQuietWebApp:
             self.discord_ctrl.set_deafened(False, hk, auto_deaf)
         except Exception:
             pass
+        # Last: finishing clips and stopping GD Quiet's OBS recording can take
+        # seconds. Your sound and Discord are already back by now (this used to
+        # run first, so muted apps waited on it, or stayed muted if GD Quiet was
+        # ended during the wait).
+        try:
+            self.obs_clipper.shutdown()   # cut waiting clips, stop GD Quiet's own recording
+        except Exception:
+            pass
         if self.tray_icon is not None:
             try:
                 self.tray_icon.stop()
             except Exception:
                 pass
+        mark_clean_exit()   # closed normally: next start doesn't report a crash
 
 
 class WebApi:

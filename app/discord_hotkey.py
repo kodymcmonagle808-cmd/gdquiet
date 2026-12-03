@@ -189,13 +189,17 @@ class GlobalHotkeyWatcher:
     """Listens globally via Win32 RegisterHotKey so a keybind works while GD is focused."""
 
     HOTKEY_ID = 1
+    READY_WAIT_S = 5.0
 
     def __init__(self, on_trigger: Callable[[], None]) -> None:
         self._on_trigger = on_trigger
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._thread_id: int = 0
-        self._stop_requested = False
+        # Each registration has its own stop flag and thread id: one given up on
+        # (or being replaced) can't be revived by the next one resetting a shared flag.
+        self._stop_event: threading.Event | None = None
+        self._worker_state: dict[str, int] | None = None
 
     def set_hotkey(self, hotkey: dict[str, Any] | None) -> tuple[bool, str]:
         """Register a new global hotkey, returning (active, status_message)."""
@@ -210,15 +214,18 @@ class GlobalHotkeyWatcher:
                 mods |= HOTKEY_MOD_FLAGS.get(name, 0)
 
             ready = threading.Event()
+            stop = threading.Event()
+            state = {"tid": 0}
             result: dict[str, Any] = {"ok": False, "msg": "Inactive"}
-            self._stop_requested = False
 
             def worker() -> None:
                 tid = int(kernel32.GetCurrentThreadId())
-                self._thread_id = tid
                 msg = wintypes.MSG()
                 # Ensure the thread has a message queue before RegisterHotKey or PostThreadMessageW.
                 user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 0)
+                state["tid"] = tid
+                if stop.is_set():
+                    return
 
                 ctypes.set_last_error(0)
                 if not user32.RegisterHotKey(None, self.HOTKEY_ID, mods, vk):
@@ -229,13 +236,17 @@ class GlobalHotkeyWatcher:
                         result["msg"] = f"Unavailable (err {err})"
                     ready.set()
                     return
+                if stop.is_set():
+                    # Given up on while registering (Windows was slow): don't keep the key.
+                    user32.UnregisterHotKey(None, self.HOTKEY_ID)
+                    return
 
                 result["ok"] = True
                 result["msg"] = "Active (Global)"
                 ready.set()
 
                 try:
-                    while not self._stop_requested:
+                    while not stop.is_set():
                         ret = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
                         if ret <= 0:
                             break
@@ -247,24 +258,36 @@ class GlobalHotkeyWatcher:
                 finally:
                     user32.UnregisterHotKey(None, self.HOTKEY_ID)
 
-            t = threading.Thread(target=worker, daemon=True)
-            self._thread = t
+            t = threading.Thread(target=worker, daemon=True, name="GDQuiet-Hotkey")
+            self._thread, self._stop_event, self._worker_state = t, stop, state
             t.start()
-            ready.wait(timeout=1.0)
+            # Up to a few seconds: right after signing in to Windows (Start with Windows)
+            # starting the thread can take over a second. Giving up after 1 s used to
+            # leave it running untracked: the key still worked but couldn't be turned
+            # off, and setting it again said "In use by another app".
+            if not ready.wait(timeout=self.READY_WAIT_S):
+                self._stop_locked()
+                return False, "Unavailable (Windows didn't answer in time). Try setting it again."
             if not result["ok"]:
                 t.join(timeout=0.3)
                 self._thread = None
                 self._thread_id = 0
+                self._stop_event = self._worker_state = None
+            else:
+                self._thread_id = state["tid"]
             return bool(result["ok"]), str(result["msg"])
 
     def _stop_locked(self) -> None:
-        self._stop_requested = True
-        if self._thread_id:
-            user32.PostThreadMessageW(self._thread_id, WM_QUIT, 0, 0)
+        if self._stop_event is not None:
+            self._stop_event.set()
+        tid = (self._worker_state or {}).get("tid") or self._thread_id
+        if tid:
+            user32.PostThreadMessageW(tid, WM_QUIT, 0, 0)
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=0.5)
         self._thread = None
         self._thread_id = 0
+        self._stop_event = self._worker_state = None
 
     def stop(self) -> None:
         with self._lock:

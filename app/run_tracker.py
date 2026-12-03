@@ -63,7 +63,10 @@ class RunTracker:
         gap = now - self._last_at
         new_context = not self._started or level != self.level or gap > GAP_S
         self._last_at = now
-        if new_context and self._started and level == self.level and gap <= CONTINUE_MAX_S                 and not self.completed and pct >= self.peak - DROP:
+        if (
+            new_context and self._started and level == self.level and gap <= CONTINUE_MAX_S
+            and not self.completed and pct >= self.peak - DROP
+        ):
             # The % went unreadable for a while (alt-tab, a covered window) and came
             # back where it was: the same run carries on, keeping where and when it
             # started, so its clip still starts at the beginning of the attempt.
