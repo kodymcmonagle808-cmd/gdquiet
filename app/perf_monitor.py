@@ -364,14 +364,15 @@ class PerformanceMonitor:
         with self._lock:
             if not self.stats.changed:
                 return
-            data = {"levels": self.stats.levels}
+            text = json.dumps({"levels": self.stats.levels})   # a snapshot, while the sampler can't change it
             self.stats.changed = False
         try:
             tmp = self._path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data), encoding="utf-8")
+            tmp.write_text(text, encoding="utf-8")
             tmp.replace(self._path)
         except Exception:
-            pass
+            with self._lock:
+                self.stats.changed = True   # try again at the next save
 
     # ---- threads ----
 

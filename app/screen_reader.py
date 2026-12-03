@@ -1602,8 +1602,13 @@ class ScreenPercentWatcher:
         if self._on_level_result is not None:
             try:
                 self._on_level_result(candidate, raw, error, status)
-            except Exception:
-                pass
+            except Exception as exc:
+                try:
+                    from diagnostics import log
+
+                    log().error("Handling a level reading failed: %s", exc, exc_info=True)
+                except Exception:
+                    pass
             return
         with self._level_lock:
             if candidate:

@@ -52,7 +52,7 @@ class MediaPauser:
         """`manager_factory` is for tests: an async callable returning a session manager."""
         self._lock = threading.Lock()
         self._factory = manager_factory
-        self._paused: list[Any] = []          # sessions GD Quiet paused
+        self._paused: list[tuple[Any, str]] = []   # (session, app) GD Quiet paused
         self.paused_apps: list[str] = []
         self.available: bool | None = None    # None until first tried
 
@@ -108,24 +108,26 @@ class MediaPauser:
             except Exception:
                 self.available = False
                 return list(self.paused_apps)
-            self._paused += paused
+            self._paused += list(zip(paused, names))
             self.paused_apps = sorted(set(self.paused_apps) | set(names))
             return list(self.paused_apps)
 
-    def resume(self) -> list[str]:
-        """Press play on everything this paused. Returns the apps resumed."""
+    def resume(self, apps: Iterable[str] | None = None) -> list[str]:
+        """Press play on what this paused (only these apps' music, if given). Returns the apps resumed."""
         with self._lock:
-            sessions, names = self._paused, self.paused_apps
-            self._paused, self.paused_apps = [], []
-            if not sessions:
+            only = None if apps is None else {str(a).lower() for a in apps}
+            chosen = [(s, a) for s, a in self._paused if only is None or a in only]
+            self._paused = [(s, a) for s, a in self._paused if not (only is None or a in only)]
+            self.paused_apps = sorted({a for _s, a in self._paused})
+            if not chosen:
                 return []
             try:
-                self._run(self._resume(sessions))
+                self._run(self._resume([s for s, _a in chosen]))
             except Exception:
                 pass
-            return names
+            return sorted({a for _s, a in chosen})
 
     @property
-    def active(self) -> bool:
+    def active(self) -> bool:  # noqa: D401
         with self._lock:
             return bool(self._paused)

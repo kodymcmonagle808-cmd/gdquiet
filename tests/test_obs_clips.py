@@ -36,6 +36,7 @@ class FakeObs:
         self.record_seconds = 0.0                # how far into the recording OBS is
         self.record_path = ""                    # what StopRecord says it wrote
         self.stop_lag = 0                        # status checks that still say "recording" after StopRecord
+        self.record_paused = False
         self.starts = 0
         self.requests: list[str] = []
         self._lag = 0
@@ -131,7 +132,8 @@ class FakeObs:
                 elif kind == "GetRecordStatus":
                     active = self.record_on or self._lag > 0
                     self._lag = max(0, self._lag - 1)
-                    data_out = {"outputActive": active, "outputDuration": int(self.record_seconds * 1000)}
+                    data_out = {"outputActive": active, "outputPaused": self.record_paused,
+                                "outputDuration": int(self.record_seconds * 1000)}
                 elif kind == "StartRecord":
                     if self._lag > 0:   # still finishing the last file
                         ok, comment = False, "Output is stopping."
@@ -243,9 +245,9 @@ class ClipCuttingTests(unittest.TestCase):
             self.cuts.append((Path(src).name, Path(dst).name, round(start, 1), None if end is None else round(end, 1)))
             Path(dst).write_bytes(b"clip")
 
-        def fake_trim(path, keep):
+        def fake_trim(path, keep, drop_end=0.0):
             self.trims.append((Path(path).name, round(keep, 1)))
-            return True
+            return "cut"
 
         obs_clips.cut_video = fake_cut
         obs_clips.trim_to_last = fake_trim
@@ -478,13 +480,23 @@ class RealVideoCutTests(unittest.TestCase):
         self.assertAlmostEqual(obs_clips.media_duration(cut) or 0.0, 6.0, delta=0.6)
         replay = d / f"replay{ext}"
         self.make(replay, options)
-        self.assertTrue(obs_clips.trim_to_last(replay, 7.0))
+        self.assertEqual(obs_clips.trim_to_last(replay, 7.0), "cut")
         self.assertAlmostEqual(obs_clips.media_duration(replay) or 0.0, 8.0, delta=1.2)
-        self.assertFalse(obs_clips.trim_to_last(replay, 60.0))   # already short: left alone
+        self.assertEqual(obs_clips.trim_to_last(replay, 60.0), "short")   # shorter than the attempt: left alone
         self.assertEqual(list(d.glob("*.cutting*")), [])
 
     def test_mkv(self) -> None:
         self.check(".mkv")
+
+    def test_a_late_clip_has_its_extra_end_cut_off(self) -> None:
+        import tempfile
+
+        replay = Path(tempfile.mkdtemp()) / "late.mkv"
+        self.make(replay)                                  # 20 s
+        # Saved 4 s late: keep the 5 s before the last 4 s (from 11 s to 16 s).
+        self.assertEqual(obs_clips.trim_to_last(replay, 5.0, drop_end_s=4.0), "cut")
+        self.assertAlmostEqual(self.first_second(replay), 10.0, delta=0.6)   # keyframe at or before 11 s
+        self.assertAlmostEqual(obs_clips.media_duration(replay) or 0.0, 6.0, delta=0.6)
 
     def test_mp4(self) -> None:
         self.check(".mp4")

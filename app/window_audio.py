@@ -1272,10 +1272,19 @@ class GameAudioHider:
                 self.status = "Your recording output isn't connected."
                 return
             if _is_default_output(target_id):
-                self.status = "Your recording output is also where you listen. Pick a different one."
+                # It's where you listen now: never keep it muted (everything would go
+                # silent). Geometry Dash plays there normally until it isn't the default.
+                self._move_back(policy)
+                if self.target_id == target_id:
+                    self._unmute_if_ours(target_id)
+                self.status = "Your recording output is also where you listen now, so Geometry Dash plays normally. Pick a different listening output."
+                self._write_marker()
                 return
             if self.target_id and self.target_id != target_id:
+                # A different recording output: put the old one back how it was first.
                 self._move_back(policy)
+                self._unmute_if_ours(self.target_id)
+                self.device_was_muted = None
             self.target_id = target_id
             try:
                 vol = dev.EndpointVolume
@@ -1323,6 +1332,17 @@ class GameAudioHider:
             policy.set_app_output(pid, None)
         self._routed.clear()
 
+    def _unmute_if_ours(self, target_id: str) -> None:
+        """Unmute `target_id` if it wasn't muted before GD Quiet muted it."""
+        if self.device_was_muted is not False:
+            return
+        dev = _output_device_by_id(target_id)
+        if dev is not None:
+            try:
+                dev.EndpointVolume.SetMute(0, None)
+            except Exception:
+                pass
+
     def release(self, keep_device_muted: bool = False) -> None:
         """Put Geometry Dash back on your headphones and unmute the recording output
         (unless `keep_device_muted`: something else is using it muted right now)."""
@@ -1330,17 +1350,35 @@ class GameAudioHider:
             policy = self._get_policy()
             if policy is not None:
                 self._move_back(policy)
-            if self.device_was_muted is False and self.target_id and not keep_device_muted:
-                dev = _output_device_by_id(self.target_id)
-                if dev is not None:
-                    try:
-                        dev.EndpointVolume.SetMute(0, None)
-                    except Exception:
-                        pass
+            if self.target_id and not keep_device_muted:
+                self._unmute_if_ours(self.target_id)
             self.target_id = None
             self.device_was_muted = None
             self.status = ""
             self._write_marker()
+
+    def marker_target(self) -> str | None:
+        """The recording output the crash-safety file says Geometry Dash was moved to."""
+        if self._marker_path is None or not self._marker_path.is_file():
+            return None
+        try:
+            return str(json.loads(self._marker_path.read_text(encoding="utf-8")).get("target_id") or "") or None
+        except Exception:
+            return None
+
+    def adopt_marker(self) -> bool:
+        """Starting with the setting still on, for the same output: carry on from the
+        crash-safety file (what the output was before) without moving anything back."""
+        if self._marker_path is None or not self._marker_path.is_file():
+            return False
+        try:
+            data = json.loads(self._marker_path.read_text(encoding="utf-8"))
+        except Exception:
+            return False
+        with self._lock:
+            was = data.get("device_was_muted")
+            self.device_was_muted = bool(was) if isinstance(was, bool) else None
+        return True
 
     def restore_from_marker(self) -> bool:
         """After a crash: move Geometry Dash back and unmute the device. True if there was anything."""

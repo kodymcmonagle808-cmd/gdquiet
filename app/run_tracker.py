@@ -20,6 +20,7 @@ from typing import Any
 
 FULL_RUN_MAX_START = 3.0     # a run starting at or below this % started from the beginning
 GAP_S = 2.0                  # no % for this long: the next reading starts a new context
+CONTINUE_MAX_S = 60.0        # ...unless it picks up where it left off within this long: the same run
 DROP = 1.0                   # the % falling this far below the run's peak means a new run
 COMPLETE = 99.95
 
@@ -59,8 +60,14 @@ class RunTracker:
         """
         if pct is None:
             return []
-        new_context = not self._started or level != self.level or now - self._last_at > GAP_S
+        gap = now - self._last_at
+        new_context = not self._started or level != self.level or gap > GAP_S
         self._last_at = now
+        if new_context and self._started and level == self.level and gap <= CONTINUE_MAX_S                 and not self.completed and pct >= self.peak - DROP:
+            # The % went unreadable for a while (alt-tab, a covered window) and came
+            # back where it was: the same run carries on, keeping where and when it
+            # started, so its clip still starts at the beginning of the attempt.
+            new_context = False
         if new_context:
             self._started = True
             self.level = level
@@ -120,14 +127,15 @@ class DeathStats:
         with self._lock:
             if not self._dirty:
                 return
-            data = {"levels": self._levels}
+            text = json.dumps({"levels": self._levels})   # a snapshot, taken while nothing can change it
             self._dirty = False
         try:
             tmp = self._path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data), encoding="utf-8")
+            tmp.write_text(text, encoding="utf-8")
             tmp.replace(self._path)
         except Exception:
-            pass
+            with self._lock:
+                self._dirty = True   # try again next time instead of losing these deaths
 
     def add(self, key: str, name: str, pct: float) -> None:
         if not key or not 0 <= pct < COMPLETE:

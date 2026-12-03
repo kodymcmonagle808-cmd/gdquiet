@@ -174,16 +174,27 @@ def _retry(action: Callable[[], Any], tries: int = 40) -> Any:
     return None
 
 
-def trim_to_last(path: str | Path, keep_s: float) -> bool:
-    """Cut a saved replay down to its last `keep_s` seconds, in place.
-    False when it's already about that short (nothing to cut)."""
+def trim_to_last(path: str | Path, keep_s: float, drop_end_s: float = 0.0) -> str:
+    """Cut a saved replay, in place, to the `keep_s` seconds before its last
+    `drop_end_s` seconds (a clip saved late has that much extra at the end).
+
+    Returns "cut", "same" (already about that long: nothing to cut) or "short"
+    (the replay doesn't reach back `keep_s` seconds: it's kept from its start).
+    """
     path = Path(path)
     duration = media_duration(path)
-    if not duration or duration <= keep_s + 1.0:
-        return False
+    if not duration:
+        return "same"
+    drop = drop_end_s if drop_end_s > 0.5 else 0.0
+    end = duration - drop if drop else None
+    start = duration - drop - keep_s
+    short = start < -1.0
+    start = max(0.0, start)
+    if start <= 1.0 and end is None:
+        return "short" if short else "same"
     tmp = path.with_name(f"{path.stem}.cutting{path.suffix}")
     try:
-        cut_video(path, tmp, duration - keep_s)
+        cut_video(path, tmp, start, end)
         _retry(lambda: os.replace(tmp, path))
     finally:
         if tmp.exists():
@@ -191,7 +202,7 @@ def trim_to_last(path: str | Path, keep_s: float) -> bool:
                 tmp.unlink()
             except OSError:
                 pass
-    return True
+    return "short" if short else "cut"
 
 
 class ObsError(RuntimeError):
@@ -449,6 +460,13 @@ class ObsClipper:
             with self._open() as obs:
                 version = obs.request("GetVersion").get("obsVersion", "")
                 self._check(connected=True, auth=True, version=str(version or ""))
+                if self._option("long_record", False):
+                    replay_on = bool(obs.request("GetReplayBufferStatus").get("outputActive"))
+                    self._check(replay=replay_on or None)
+                    self._set(True, f"Connected to OBS {version}. Clips come from your recording: GD Quiet starts "
+                                    "it when you enter a level" + ("." if replay_on else
+                                    ". The Replay Buffer is off, which is fine (it's only a backup)."))
+                    return dict(self.status)
                 if not obs.request("GetReplayBufferStatus").get("outputActive"):
                     obs.request("StartReplayBuffer")
                     self._set(True, f"Connected to OBS {version}. The Replay Buffer was off, so GD Quiet started it.")
@@ -522,6 +540,10 @@ class ObsClipper:
             "rename_to": rename_to, "folder": folder, "started_at": run_started_at,
         }, limit=True)
 
+    def note_skipped(self, reason: str) -> None:
+        """A clip couldn't be queued (MAX_QUEUED still saving): say so instead of dropping it silently."""
+        self._set(False, f"Skipped the {reason} clip: {self.MAX_QUEUED} clips were still being saved.")
+
     def level_entered(self) -> None:
         """You went into a level: with clipping from the recording on, make sure OBS is recording."""
         if self._option("long_record"):
@@ -539,10 +561,22 @@ class ObsClipper:
 
     def shutdown(self, timeout: float = 8.0) -> None:
         """GD Quiet is closing: finish waiting clips and stop GD Quiet's own recording."""
-        if self._pending or self._own_recording or self._busy or self._to_delete:
-            done = threading.Event()
-            self._enqueue({"kind": "leave", "done": done})
-            done.wait(timeout)
+        if not (self._pending or self._own_recording or self._busy or self._to_delete):
+            return
+        done = threading.Event()
+        self._enqueue({"kind": "leave", "done": done})
+        if done.wait(timeout) or not self._own_recording:
+            return
+        # Still busy (cutting a long clip), so the stop hasn't happened: stop GD
+        # Quiet's recording now, so OBS doesn't keep recording after GD Quiet closes.
+        try:
+            with self._open() as obs:
+                if obs.request("GetRecordStatus").get("outputActive"):
+                    obs.request("StopRecord")
+            self._own_recording = False
+            self._note("stopped GD Quiet's recording as GD Quiet closed")
+        except ObsError:
+            pass
 
     # ---- jobs ----
 
@@ -668,23 +702,39 @@ class ObsClipper:
         reason, rename_to, folder = job["reason"], job["rename_to"], job["folder"]
         started_at = job.get("started_at")
         trim = bool(started_at) and self._option("trim")
+        # When the clip was meant to be saved: one that waited in the queue (behind
+        # another clip or a long cut) must still end there, not when it got its turn.
+        due = float(job.get("due") or time.monotonic())
         saved = ""
         try:
             with self._open() as obs:
                 self._check(connected=True, auth=True)
                 replay_on = bool(obs.request("GetReplayBufferStatus").get("outputActive"))
-                need = time.monotonic() - started_at + LEAD_S if started_at else 0.0
+                need = due - started_at + LEAD_S if started_at else 0.0
                 # Clipping from the recording (beta): every attempt, short or long, is
-                # cut out of OBS's recording when you leave the level.
-                if trim and self._option("long_record"):
+                # cut out of OBS's recording when you leave the level. (The recording
+                # has to be cut anyway, so "Cut clips to the attempt" doesn't matter here.)
+                from_recording = bool(started_at) and self._option("long_record")
+                if from_recording:
                     rec = obs.request("GetRecordStatus")
-                    if rec.get("outputActive"):
-                        end = float(rec.get("outputDuration") or 0) / 1000.0
+                    # A paused recording doesn't count the paused time, so where the
+                    # attempt is in it can't be worked out: use the Replay Buffer then.
+                    if rec.get("outputActive") and not rec.get("outputPaused"):
+                        late = max(0.0, time.monotonic() - due)
+                        end = max(0.0, float(rec.get("outputDuration") or 0) / 1000.0 - late)
                         self._pending.append({
                             "reason": reason, "rename_to": rename_to, "folder": folder,
                             "start": max(0.0, end - need), "end": end, "at": time.time(),
                         })
                         self._set(True, f"The {reason} clip is cut from your OBS recording when you leave the level.")
+                        return
+                    if not rec.get("outputActive") and not replay_on:
+                        # Recording mode, and OBS wasn't recording: start it for the
+                        # next attempt (not the Replay Buffer, which isn't being used).
+                        obs.request("StartRecord")
+                        self._own_recording = True
+                        self._note("started recording for clips (OBS wasn't recording)")
+                        self._set(False, f"Missed the {reason} clip: OBS wasn't recording. It is now, so the next one saves.")
                         return
                 if not replay_on:
                     obs.request("StartReplayBuffer")
@@ -710,9 +760,12 @@ class ObsClipper:
                 return
             note = ""
             if trim and started_at:
-                keep = saved_at - started_at + LEAD_S
+                late = max(0.0, saved_at - due)
                 try:
-                    _retry(lambda: trim_to_last(saved, keep))
+                    result = _retry(lambda: trim_to_last(saved, need, late))
+                    if result == "short":
+                        note = (" (the Replay Buffer is shorter than this attempt, so the clip starts partway "
+                                "through: raise Maximum Replay Time in OBS, or try Clip attempts from your recording)")
                 except Exception as exc:
                     note = f" (couldn't cut it to the attempt: {exc})"
             if not rename_to:

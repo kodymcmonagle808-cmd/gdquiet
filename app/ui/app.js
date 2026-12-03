@@ -983,6 +983,12 @@
     msg.classList.toggle("ok", st.ok === true);
     msg.classList.toggle("bad", st.ok === false);
     lastClipState = c;
+    // Clips from the recording (beta): the Replay Buffer is only a backup, and Test leaves it alone.
+    const fromRec = Boolean(c.from_recording);
+    $("clip-test-title").textContent = fromRec ? "Check GD Quiet can reach OBS" : "Also turn on OBS's Replay Buffer";
+    $("clip-test-desc").textContent = fromRec
+      ? "Test connects to OBS. Clips come from your recording, which GD Quiet starts when you enter a level."
+      : "OBS: Settings › Output › Replay Buffer. Test connects to OBS and starts the Replay Buffer if it's off.";
     renderClipChecklist(c);
   }
 
@@ -1013,30 +1019,45 @@
       { id: "pass", title: "Copy the password into GD Quiet",
         desc: "Same window › Show Connect Info › copy Server Password, paste it above and press Save. Skip this if Enable Authentication is off.",
         auto: k.auth === false ? false : (k.auth ? true : null), bad: "OBS refused the password, or it needs one." },
-      { id: "rb", title: "Turn on the Replay Buffer",
-        desc: "OBS: Settings › Output › Replay Buffer › tick Enable Replay Buffer. (In Advanced output mode it's on the Replay Buffer tab.)",
-        auto: k.replay ?? null, bad: "The Replay Buffer was off. GD Quiet starts it when it can; test again." },
-      { id: "rblen", title: "Set the Replay Buffer's length",
-        desc: "Maximum Replay Time is the longest attempt the Replay Buffer can clip. 5 minutes covers most levels; it's kept in memory, so don't go much higher. GD Quiet cuts each clip down to the attempt. With Clip attempts from your recording (beta) on, clips come from your recording instead and this doesn't matter." },
+      c.from_recording
+        ? { id: "rb", title: "Replay Buffer (optional)",
+            desc: "With Clip attempts from your recording on, clips come from your recording. The Replay Buffer is only a backup for when OBS isn't recording, so you can leave it off.",
+            auto: k.replay ? true : null }
+        : { id: "rb", title: "Turn on the Replay Buffer",
+            desc: "OBS: Settings › Output › Replay Buffer › tick Enable Replay Buffer. (In Advanced output mode it's on the Replay Buffer tab.)",
+            auto: k.replay ?? null, bad: "The Replay Buffer was off. GD Quiet starts it when it can; test again." },
+      c.from_recording
+        ? { id: "recfmt", title: "Record as MKV or Hybrid MP4",
+            desc: "OBS: Settings › Output › Recording › Recording Format. If OBS crashes, those keep what was recorded, so the clip can still be cut." }
+        : { id: "rblen", title: "Set the Replay Buffer's length",
+            desc: "Maximum Replay Time is the longest attempt the Replay Buffer can clip. 5 minutes covers most levels; it's kept in memory, so don't go much higher. GD Quiet cuts each clip down to the attempt." },
       { id: "recpath", title: "Check where OBS saves recordings",
         desc: "OBS: Settings › Output › Recording Path. Clips are saved there. With Clip attempts from your recording (beta) it needs room for one level's worth of recording while you play; GD Quiet deletes its own recording when you leave the level." },
       { id: "capture", title: "Capture Geometry Dash in your scene",
         desc: "Add a Game Capture (or Window Capture) source for Geometry Dash to the scene you play in. The Replay Buffer and the recording both record whatever OBS shows." },
-      { id: "open", title: "Keep OBS open with the Replay Buffer running",
-        desc: "It only keeps footage while it's running (Controls › Start Replay Buffer). GD Quiet starts it if it's off, but the clip it missed can't be saved." },
+      c.from_recording
+        ? { id: "open", title: "Keep OBS open while you play",
+            desc: "GD Quiet starts recording when you enter a level and cuts the clips when you leave it. Clips are only cut while OBS is open." }
+        : { id: "open", title: "Keep OBS open with the Replay Buffer running",
+            desc: "It only keeps footage while it's running (Controls › Start Replay Buffer). GD Quiet starts it if it's off, but the clip it missed can't be saved." },
       { id: "gdq", title: "Turn on Save a clip automatically",
         desc: "And pick On a new best and/or When you complete a level. Clips are only saved for runs from 0%: practice mode and start positions never clip.",
         auto: c.enabled && (c.on_best || c.on_complete) ? true : false },
       { id: "test", title: "Press Test connection",
-        desc: "It connects to OBS and checks the Replay Buffer.",
+        desc: c.from_recording ? "It connects to OBS." : "It connects to OBS and checks the Replay Buffer.",
         auto: st.ok === true ? true : (st.ok === false ? false : null), bad: st.message || "" },
     ];
   }
+  let clipCheckSig = "";
   function renderClipChecklist(c) {
     const list = $("clipcheck");
     if (!list) return;
     const manual = clipManualTicks();
     const items = clipChecklistItems(c);
+    // Only rebuild when something shown changed.
+    const sig = JSON.stringify([items, manual]);
+    if (sig === clipCheckSig) return;
+    clipCheckSig = sig;
     let done = 0;
     list.replaceChildren(...items.map((it, i) => {
       const isAuto = "auto" in it;
@@ -1151,8 +1172,8 @@
     if (!ovBgDragging) {
       $("ov-bg").value = String(st.background ?? 100);
       $("ov-bg-val").textContent = `${st.background ?? 100}%`;
+      $("ov-bg").style.setProperty("--fill", `${st.background ?? 100}%`);
     }
-    $("ov-bg").style.setProperty("--fill", `${st.background ?? 100}%`);
     document.querySelectorAll("[data-ov-part]").forEach((box) => (box.checked = st[box.dataset.ovPart] !== false));
 
     const frame = $("ov-frame");
@@ -1555,6 +1576,30 @@
     $("lvl-raw").textContent = "Raw OCR: " + (raw ? raw.slice(0, 120) : on ? "(nothing read yet)" : "(off)");
     renderLevels(state.levels || []);
     renderLevelSync(state);
+  }
+
+  // Copy text: Windows' own clipboard through GD Quiet first (the web view's can
+  // fail without saying so), then the web view's. True if it was copied.
+  async function copyText(text) {
+    try {
+      if (api() && (await api().copy_text(text))) return true;
+    } catch (_) {
+      /* fall through to the web view's clipboard */
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (_) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      ta.remove();
+      return ok;
+    }
   }
 
   function timeAgo(unixSeconds) {
@@ -2496,21 +2541,7 @@
       btn.disabled = true;
       try {
         const text = await api().get_diagnostics();
-        let copied = false;
-        try {
-          await navigator.clipboard.writeText(text);
-          copied = true;
-        } catch (_) {
-          // Clipboard blocked: fall back to a hidden textarea + execCommand.
-          const ta = document.createElement("textarea");
-          ta.value = text;
-          ta.style.position = "fixed";
-          ta.style.opacity = "0";
-          document.body.appendChild(ta);
-          ta.select();
-          copied = document.execCommand("copy");
-          ta.remove();
-        }
+        const copied = await copyText(text);
         btn.textContent = copied ? "Copied - paste it to report a problem" : "Couldn't copy";
       } finally {
         btn.disabled = false;
@@ -2839,18 +2870,17 @@
         const inp = document.querySelector(`.view input[data-num-key="${key}"]`);
         if (!inp) return;
         const val = parseFloat(inp.value);
-        if (Number.isNaN(val)) return;
-        await mutate((a) => a.set_setting(key, val));
-        flashSaved();
+        // Not a number: send it anyway, so GD Quiet says "That needs to be a number."
+        await mutate((a) => a.set_setting(key, Number.isNaN(val) ? inp.value : val));
+        if (!Number.isNaN(val)) flashSaved();
       });
     });
     document.querySelectorAll(".view input[data-num-key]").forEach((inp) => {
       inp.addEventListener("keydown", async (e) => {
         if (e.key !== "Enter") return;
         const val = parseFloat(inp.value);
-        if (Number.isNaN(val)) return;
-        await mutate((a) => a.set_setting(inp.dataset.numKey, val));
-        flashSaved();
+        await mutate((a) => a.set_setting(inp.dataset.numKey, Number.isNaN(val) ? inp.value : val));
+        if (!Number.isNaN(val)) flashSaved();
       });
     });
     document.querySelectorAll("button.toggle[data-bool-key]").forEach((tog) => {
@@ -2950,20 +2980,7 @@
       btn.disabled = true;
       try {
         const text = await api().get_memory_report();
-        let copied = false;
-        try {
-          await navigator.clipboard.writeText(text);
-          copied = true;
-        } catch (_) {
-          const ta = document.createElement("textarea");
-          ta.value = text;
-          ta.style.position = "fixed";
-          ta.style.opacity = "0";
-          document.body.appendChild(ta);
-          ta.select();
-          copied = document.execCommand("copy");
-          ta.remove();
-        }
+        const copied = await copyText(text);
         btn.textContent = copied ? "Copied" : "Couldn't copy";
       } finally {
         btn.disabled = false;
@@ -3023,13 +3040,9 @@
 
     $("obs-copy-btn").addEventListener("click", async () => {
       const inp = $("obs-url-input");
-      if (navigator.clipboard && inp.value) {
-        try {
-          await navigator.clipboard.writeText(inp.value);
-        } catch (_) {}
-      }
-      await mutate((a) => a.copy_obs_url());
-      $("obs-copy-btn").textContent = "Copied";
+      const copied = Boolean(inp.value) && (await copyText(inp.value));
+      if (copied) await mutate((a) => a.copy_obs_url());
+      $("obs-copy-btn").textContent = copied ? "Copied" : "Couldn't copy";
       setTimeout(() => ($("obs-copy-btn").textContent = "Copy URL"), 1400);
     });
     $("obs-toggle-btn").addEventListener("click", async () => {

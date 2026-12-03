@@ -15,13 +15,22 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "6.5.5"
+APP_VERSION = "6.5.6"
 PATCH_NOTES = """
-- Fixed: with "Clip attempts from your recording" (beta), GD Quiet's own recordings could be left in your OBS folder instead of deleted, looking like extra clips even with "On a new best" off. It now waits for OBS to finish the file, and retries a delete if OBS still has it open
-- Fixed: leaving a level and going straight back in could stop the recording for good, so the next clip was missed. GD Quiet now waits for OBS to finish stopping before it starts again, and a quick exit and retry doesn't stop the recording at all
-- Fixed: if you record yourself, your recording could stop after a clip was cut from it instead of carrying on
-- GD Quiet no longer records anything when both "On a new best" and "When you complete a level" are off
-- Each recording start, stop and delete is now in the log (Copy diagnostics), so problems show up
+- 39 bug fixes from a full check of GD Quiet. The ones you'd notice most:
+- Fixed: "Save setup" wiped the level's best %, attempts, its own mixer levels, favorite and grouping. Now it only saves the setup
+- Fixed: clips could include footage after the moment, miss the start of the attempt, or quietly start partway in when the Replay Buffer was too short (it now says so)
+- Fixed: "Clip attempts from your recording" (beta): starts recording when you switch it on mid-level, works with "Cut clips to the attempt" off, stops OBS recording if GD Quiet closes mid-cut, and handles a paused recording
+- Fixed: "Hear Geometry Dash only in recordings": unplugging your headphones could silence every app, changing the recording output left the old one muted, and the game's sound blipped into your headphones on startup
+- Fixed: renaming the recording output switched on "Keep audio in recordings", and renaming a second output lost the first one's name
+- Fixed: music paused by the Audio mixer stayed paused when you unticked its app mid-run
+- Fixed: new-best alerts and clips stopped after resetting a level's stats, and alerts showed the level's ID
+- Fixed: Copy diagnostics could copy nothing (and the OBS URL button said "Copied" anyway). Copying now uses Windows' clipboard
+- Fixed: the clip checklist ignored clicks, and told recording-beta users about the Replay Buffer they don't need
+- Fixed: the OBS overlay showed no best for screen-reading players, and its background slider flickered while dragging
+- Fixed: the screen test left watching switched on, lagged the window, and always said 30 seconds
+- Fixed: damaged level sync data could crash syncing or put bad numbers into your levels
+- Less log spam, so Copy diagnostics keeps the lines that matter, and it now shows your clip settings and what clips are doing
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

@@ -292,6 +292,52 @@ def hotkey_problem(spec: Any, purpose: str) -> str:
     )
 
 
+def set_clipboard_text(text: str, user32: Any = None, kernel32: Any = None) -> bool:
+    """Put `text` on the Windows clipboard. True if it worked.
+
+    The web view's own clipboard (navigator.clipboard) can fail without saying
+    so, which left an old Copy diagnostics on the clipboard; this is Windows' own.
+    """
+    CF_UNICODETEXT, GMEM_MOVEABLE = 13, 0x0002
+    u32 = user32 or ctypes.windll.user32
+    k32 = kernel32 or ctypes.windll.kernel32
+    try:
+        k32.GlobalAlloc.restype = ctypes.c_void_p
+        k32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
+        k32.GlobalLock.restype = ctypes.c_void_p
+        k32.GlobalLock.argtypes = [ctypes.c_void_p]
+        k32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+        k32.GlobalFree.argtypes = [ctypes.c_void_p]
+        u32.SetClipboardData.restype = ctypes.c_void_p
+        u32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+    except Exception:
+        pass   # test doubles
+    data = (str(text) + "\0").encode("utf-16-le")
+    for _attempt in range(5):   # another app can have the clipboard open for a moment
+        if u32.OpenClipboard(None):
+            break
+        time.sleep(0.05)
+    else:
+        return False
+    try:
+        u32.EmptyClipboard()
+        handle = k32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+        if not handle:
+            return False
+        pointer = k32.GlobalLock(handle)
+        if not pointer:
+            k32.GlobalFree(handle)
+            return False
+        ctypes.memmove(pointer, data, len(data))
+        k32.GlobalUnlock(handle)
+        if not u32.SetClipboardData(CF_UNICODETEXT, handle):
+            k32.GlobalFree(handle)
+            return False
+        return True   # Windows owns the memory now
+    finally:
+        u32.CloseClipboard()
+
+
 MEMORY_READ_KEYS = ("memory_read_percent", "memory_read_level_id", "memory_read_level_name")
 
 
@@ -445,7 +491,12 @@ class GDQuietWebApp:
             game_marker_path=app_data_dir() / "game_audio_moved.json",
         )
         try:
-            if self.audio_ctrl.game.restore_from_marker():
+            game = self.audio_ctrl.game
+            still_wanted = bool(self.cfg.get("hide_game_audio", False)) and bool(self.cfg.get("recording_output_id"))
+            if still_wanted and game.marker_target() == str(self.cfg.get("recording_output_id")):
+                # Still on, same output: carry on (moving it back first would blip it into the headphones).
+                game.adopt_marker()
+            elif game.restore_from_marker():
                 log().info("Moved Geometry Dash's sound back to your headphones (GD Quiet closed while it was moved)")
         except Exception:
             pass
@@ -812,6 +863,8 @@ class GDQuietWebApp:
         except Exception:
             return None
 
+    TEST_CHART_POINTS = 400
+
     def get_state(self) -> dict[str, Any]:
         with self.cfg_lock:
             cfg_copy = dict(self.cfg)
@@ -831,14 +884,20 @@ class GDQuietWebApp:
             last_pct = self.test_session.last_percent
             milestones = list(self.test_session.milestones)
             samples = list(self.test_session.samples)
+            if len(samples) > self.TEST_CHART_POINTS:
+                # Fast memory reading records up to 250 readings a second: the chart only
+                # needs a few hundred, and sending them all 4 times a second lagged the window.
+                step = len(samples) / self.TEST_CHART_POINTS
+                samples = [samples[int(i * step)] for i in range(self.TEST_CHART_POINTS - 1)] + [samples[-1]]
             if active_test and remaining <= 0.0:
                 self.test_session.stop()
                 active_test = False
                 completed_test = True
+                self._end_screen_test()
             passed, headline, detail = self.test_session.summary() if completed_test else (False, "", "")
 
         if active_test:
-            st_code, st_head = "testing", "TESTING (30S)"
+            st_code, st_head = "testing", f"TESTING ({int(round(duration))}S)"
         elif not cfg_copy.get("watch_enabled", True):
             st_code, st_head = "paused", "WATCHER PAUSED"
         elif apps_muted or deafened:
@@ -904,7 +963,10 @@ class GDQuietWebApp:
             verdict = f"{headline} — {detail}"
         else:
             test_status_text = "Ready to test"
-            verdict = 'Start a level in Geometry Dash with "Show Percentage" enabled, then select Start 30s test.'
+            verdict = (
+                'Start a level in Geometry Dash with "Show Percentage" enabled, '
+                f"then select Start {int(round(duration))}s test."
+            )
 
         pending_upd = None
         show_banner = False
@@ -1143,6 +1205,8 @@ class GDQuietWebApp:
         if turn_on_levels:
             log().info("Setting changed: level_label_enabled = True (for memory level reading)")
 
+        if key in ("obs_clip_enabled", "obs_clip_long_attempts", "obs_clip_on_best", "obs_clip_on_complete"):
+            self._refresh_clip_recording()
         if key == "hide_game_audio":
             with self.apply_lock:
                 self._apply_game_audio()
@@ -1224,6 +1288,13 @@ class GDQuietWebApp:
         """Pause the music of `wanted` apps once per mute (not on every re-apply,
         so pressing play yourself mid-run sticks), and play it again after."""
         try:
+            dropped = self._media_paused_for - wanted
+            if wanted and dropped:
+                # Apps taken off the list (or set back to mute) mid-run: their music plays again now.
+                resumed = self.media.resume(dropped)
+                if resumed:
+                    log().info("Played music again: %s", ", ".join(resumed))
+                self._media_paused_for = self._media_paused_for & wanted
             if wanted and wanted != self._media_paused_for:
                 self.media.pause(wanted - self._media_paused_for)
                 self._media_paused_for = wanted
@@ -1379,6 +1450,8 @@ class GDQuietWebApp:
         self._save_cfg()
         if self.audio_ctrl.has_active_effect:
             self.audio_ctrl.restore()
+        with self.apply_lock:
+            self._sync_media_pause(frozenset())   # music it paused plays again too
         return self.get_state()
 
     # ---- Audio mixer ----
@@ -1740,7 +1813,10 @@ class GDQuietWebApp:
                     name, level_id = str(existing.get("name") or ""), existing.get("level_id")
                 else:
                     name, level_id = split_level_id(self._active_level_name)
-                profiles[self._active_level_key] = build_level_profile(name, self.cfg, enabled, level_id)
+                built = build_level_profile(name, self.cfg, enabled, level_id)
+                # Keep everything else on the level (stats, its own mixer levels,
+                # unmute at, favorite, grouping, difficulty...).
+                profiles[self._active_level_key] = {**existing, **built} if isinstance(existing, dict) else built
                 self.cfg["level_profiles"] = profiles
             self._save_cfg()
             self._footer_message = f"Saved profile for {self._active_level_name}."
@@ -2137,10 +2213,15 @@ class GDQuietWebApp:
                 profile = {**existing, "name": level_name, "level_id": lid}
             if threshold not in (None, ""):
                 pct = _finite_pct(threshold)
-                if pct is not None:
-                    profile["mute_at_percent"] = pct
+                if pct is None:
+                    self._footer_message = "That needs to be a number."
+                    return self.get_state()
+                profile["mute_at_percent"] = pct
+                profile["enabled"] = True   # like the Levels tab: giving it a % means using it
             profiles[key] = profile
             self.cfg["level_profiles"] = profiles
+            if key == self._active_level_key and profile_enabled(profile) and profile_threshold(profile) is not None:
+                self._apply_enabled_level(profile)
         self._save_cfg()
         self._footer_message = f"{'Updated' if existing else 'Added'} {format_level_label(level_name, lid)}."
         log().info("Level %s by hand: %s, %% %s", "updated" if existing else "added", format_level_label(level_name, lid), profile.get("mute_at_percent"))
@@ -2280,6 +2361,12 @@ class GDQuietWebApp:
 
     STAT_KEYS = ("best_percent", "attempts", "gd_best", "gd_attempts", "gd_practice_best")
 
+    def _forget_session_best(self, key: str) -> None:
+        """The level's stats were reset or it was removed: the best this session goes too."""
+        self._session_bests.pop(key, None)
+        if key == self._active_level_key:
+            self._run_best_before = 0.0
+
     def reset_level_stats(self, key: str) -> dict[str, Any]:
         """Clear a level's best % and attempts (e.g. a wrong best from an older version).
 
@@ -2299,6 +2386,7 @@ class GDQuietWebApp:
             profiles[key] = updated
             self.cfg["level_profiles"] = profiles
         self._stats_pending.pop(key, None)
+        self._forget_session_best(key)
         if self._stats_key == key:
             self._stats_best = 0.0
             self._stats_key = ""
@@ -2312,6 +2400,7 @@ class GDQuietWebApp:
             profiles = dict(self.cfg.get("level_profiles") or {})
             removed = profiles.pop(key, None)
             self.cfg["level_profiles"] = profiles
+        self._forget_session_best(key)
         if key == self._active_level_key:
             self._active_level_key = ""
             self._active_level_difficulty = None
@@ -2393,6 +2482,13 @@ class GDQuietWebApp:
             f"  Geometry Dash only in recordings: {'on' if cfg_copy.get('hide_game_audio') else 'off'}, "
             f"moved now: {game.active}, status: {game.status or 'ok'}, moved again: {game.reroutes}x"
         )
+        clipper = self.obs_clipper
+        clip_status = clipper.status or {}
+        audio.append(
+            f"  OBS clips: last: {clip_status.get('message') or '(nothing yet)'}; "
+            f"GD Quiet recording: {'yes' if clipper._own_recording else 'no'}, clips waiting: {len(clipper._pending)}, "
+            f"recordings to delete: {len(clipper._to_delete)}, in a level: {self._clip_in_level}"
+        )
         try:
             audio += self.audio_ctrl.report()
         except Exception as exc:
@@ -2433,9 +2529,11 @@ class GDQuietWebApp:
                     if not self.cfg.get("watch_enabled", True):
                         self.cfg["watch_enabled"] = True
                         need_enable_watch = True
+                self._test_turned_watching_on = need_enable_watch
                 self.test_session.start()
 
         if stopped_early:
+            self._end_screen_test()
             return self.get_state()
 
         if need_enable_watch:
@@ -2443,6 +2541,16 @@ class GDQuietWebApp:
         if self.current_want_mute:
             self._apply_mute_state(False)
         return self.get_state()
+
+    def _end_screen_test(self) -> None:
+        """The screen test ended: pause watching again if the test switched it on."""
+        if not getattr(self, "_test_turned_watching_on", False):
+            return
+        self._test_turned_watching_on = False
+        with self.cfg_lock:
+            self.cfg["watch_enabled"] = False
+        self._save_cfg()
+        self._apply_mute_state(False)
 
     # ---- Screen Reading & Audio Pipeline ----
 
@@ -2718,6 +2826,7 @@ class GDQuietWebApp:
                 if self.test_session.remaining_seconds() <= 0.0:
                     self.test_session.stop()
                     testing = False
+                    self._end_screen_test()
 
         # Level-label results normally arrive via _on_level_result; this path is a fallback.
         if reading.level_name_candidate or reading.level_label_raw is not None or reading.level_detection_error:
@@ -2821,7 +2930,11 @@ class GDQuietWebApp:
             in_level = None
         if in_level is False:
             self._last_menu_at = now
-        self._tell_clipper_level(in_level)
+        if in_level is None:
+            # No game memory: a level is open while there's a % to read.
+            self._tell_clipper_level(reading.percent is not None, leave_after=self.LEAVE_LEVEL_NO_MEMORY_S)
+        else:
+            self._tell_clipper_level(in_level)
         key = self._active_level_key
         was = (self.runs.level, self.runs.start, self.runs._started)
         events = self.runs.update(key, reading.percent, now, entered_level=now - self._last_menu_at < 5.0)
@@ -2831,10 +2944,14 @@ class GDQuietWebApp:
             if event["type"] == "run_end":
                 self._on_run_end(event)
             elif event["type"] == "complete" and event.get("full") is not False:
-                self._announce(f"{self._active_level_name or 'Level'} complete!", sound=True)
+                self._announce(f"{self._level_display_name() or 'Level'} complete!", sound=True)
                 self._auto_clip("complete", 100.0, event.get("started_at"))
         if events or (self.runs.level, self.runs.start, self.runs._started) != was:
             self._run_best_before = self._best_to_beat(key)
+
+    def _level_display_name(self) -> str:
+        """The level's name for alerts and the overlay, without its ID."""
+        return split_level_id(self._active_level_name)[0] if self._active_level_name else ""
 
     def _best_to_beat(self, key: str) -> float:
         """The best a run on this level has to beat: saved, or reached this session."""
@@ -2855,7 +2972,7 @@ class GDQuietWebApp:
         self.deaths.add(key, self._active_level_name, peak)
         beats = peak > self._run_best_before + 0.005
         if beats and self._run_best_before > 0:
-            self._announce(f"New best on {self._active_level_name or 'this level'}: {peak:g}%", sound=True)
+            self._announce(f"New best on {self._level_display_name() or 'this level'}: {peak:g}%", sound=True)
             self._auto_clip("best", peak, event.get("started_at"))
         if beats:
             # Remember it now, so the next run (judged before the profile is saved)
@@ -3014,7 +3131,9 @@ class GDQuietWebApp:
                 old_best = float(profile.get("best_percent") or 0.0)
                 if pending["best"] > old_best:
                     updated["best_percent"] = pending["best"]
-                    log().info("New best on %s: %g%%", profile.get("name") or key, pending["best"])
+                    # Saved every few seconds mid-run: not worth a line each time
+                    # (the alert at the end of the run is logged).
+                    log().debug("Best so far on %s: %g%%", profile.get("name") or key, pending["best"])
                 if pending["attempts"]:
                     updated["attempts"] = int(profile.get("attempts") or 0) + int(pending["attempts"])
                 if updated != profile:
@@ -3342,19 +3461,35 @@ class GDQuietWebApp:
         if not device_id:
             self._footer_message = "Choose an output first."
             return self.get_state()
+        with self.cfg_lock:
+            previous = self.cfg.get("recording_output_renamed")
+        if isinstance(previous, dict) and previous.get("id") and previous.get("id") != device_id:
+            # Another output is still called "GD Quiet": give it its name back first,
+            # or its original name would be forgotten (only one rename is remembered).
+            if rename_output_device(str(previous["id"]), str(previous.get("name") or "Speakers")):
+                log().info("Restored output name to %r before renaming another", previous.get("name"))
+                previous = None
+            else:
+                self._footer_message = (
+                    "Rename back the output you renamed before first (it may be unplugged): use Restore name."
+                )
+                return self.get_state()
         original = get_output_label(device_id)
         if original is None or not rename_output_device(device_id, "GD Quiet"):
             self._footer_message = "Couldn't rename that output."
             return self.get_state()
         with self.cfg_lock:
-            previous = self.cfg.get("recording_output_renamed")
             # Keep the very first original name if it's renamed again.
             if not (isinstance(previous, dict) and previous.get("id") == device_id):
                 self.cfg["recording_output_renamed"] = {"id": device_id, "name": original}
             self.cfg["recording_output_id"] = device_id
             self._remember_recording_output(device_id)
-            self.cfg["keep_audio_in_recordings"] = True
-            self.cfg["keep_audio_in_recordings_chosen"] = True
+            if not self.cfg.get("hide_game_audio", False):
+                # Naming it is a step of Keep audio in recordings. Not for someone using
+                # it only for "Hear Geometry Dash only in recordings": they chose to keep
+                # muted apps out of OBS.
+                self.cfg["keep_audio_in_recordings"] = True
+                self.cfg["keep_audio_in_recordings_chosen"] = True
         self._save_cfg()
         self._apply_recording_mode()
         self._outputs_at = 0.0  # refresh the device list so the new name shows
@@ -3667,18 +3802,32 @@ class GDQuietWebApp:
                 # Only record when there's something to clip: clips on, from the
                 # recording, and at least one of new best / complete switched on.
                 "long_record": bool(self.cfg.get("obs_clip_enabled", False))
-                and bool(self.cfg.get("obs_clip_long_attempts", True))
+                and bool(self.cfg.get("obs_clip_long_attempts", False))
                 and (bool(self.cfg.get("obs_clip_on_best", True)) or bool(self.cfg.get("obs_clip_on_complete", True))),
             }
 
     LEAVE_LEVEL_AFTER_S = 1.5
+    LEAVE_LEVEL_NO_MEMORY_S = 6.0   # going by the % only: it can vanish for a moment (alt-tab, a covered window)
 
-    def _tell_clipper_level(self, in_level: bool | None) -> None:
+    def _refresh_clip_recording(self) -> None:
+        """A clip setting changed while you're in a level: start recording now if
+        clipping from the recording just turned on, or finish up and stop GD
+        Quiet's recording if it just turned off (instead of waiting for the next level)."""
+        if not self._clip_in_level or self._closing:
+            return
+        if self._obs_clip_options()["long_record"]:
+            self.obs_clipper.level_entered()
+        else:
+            self.obs_clipper.level_left()
+
+    def _tell_clipper_level(self, in_level: bool | None, leave_after: float | None = None) -> None:
         """Entering or leaving a level: with clipping from the recording, OBS records while you're in one.
         Leaving only counts after LEAVE_LEVEL_AFTER_S out of the level, so a misread
         or a quick exit-and-retry doesn't stop the recording."""
         if in_level is None or self._closing:
             return
+        if leave_after is None:
+            leave_after = self.LEAVE_LEVEL_AFTER_S
         now = time.monotonic()
         if in_level:
             self._clip_out_since = None
@@ -3691,7 +3840,7 @@ class GDQuietWebApp:
         if self._clip_out_since is None:
             self._clip_out_since = now
             return
-        if now - self._clip_out_since >= self.LEAVE_LEVEL_AFTER_S:
+        if now - self._clip_out_since >= leave_after:
             self._clip_in_level = False
             self._clip_out_since = None
             self.obs_clipper.level_left()
@@ -3709,11 +3858,13 @@ class GDQuietWebApp:
         level = split_level_id(self._active_level_name)[0] if self._active_level_name else "Geometry Dash"
         what = "complete" if kind == "complete" else f"{percent:g}% new best"
         reason = f"{level} {what}"
-        self.obs_clipper.save_clip(
+        queued = self.obs_clipper.save_clip(
             reason, delay_s=COMPLETE_DELAY_S if kind == "complete" else CLIP_DELAY_S,
             rename_to=reason if rename else None, folder=level if rename and folders else None,
             run_started_at=started_at or None,
         )
+        if not queued:
+            self.obs_clipper.note_skipped(reason)
 
     def set_overlay_style(self, style: Any) -> dict[str, Any]:
         """The OBS overlay's look (OBS tab). The overlay picks it up within half a second."""
@@ -3731,6 +3882,7 @@ class GDQuietWebApp:
             "checks": dict(self.obs_clipper.checks),
             "on_best": bool(cfg.get("obs_clip_on_best", True)),
             "on_complete": bool(cfg.get("obs_clip_on_complete", True)),
+            "from_recording": bool(cfg.get("obs_clip_long_attempts", False)),
         }
 
     # ---- OBS Overlay ----
@@ -3783,7 +3935,13 @@ class GDQuietWebApp:
             profile = (self.cfg.get("level_profiles") or {}).get(self._active_level_key)
         if isinstance(profile, dict) and isinstance(profile.get("gd_best"), (int, float)):
             return float(profile["gd_best"])
-        return self._stats_best if self._stats_key and self._stats_key == self._active_level_key else None
+        bests = []
+        if isinstance(profile, dict) and isinstance(profile.get("best_percent"), (int, float)):
+            bests.append(float(profile["best_percent"]))
+        if self._stats_key and self._stats_key == self._active_level_key:
+            bests.append(float(self._stats_best))
+        best = max(bests) if bests else 0.0
+        return best if best > 0 else None
 
     def _queue_obs_overlay_control(self, payload: dict[str, Any]) -> bool:
         if self._closing:
@@ -3822,8 +3980,18 @@ class GDQuietWebApp:
         return self.get_state()
 
     def copy_obs_url(self) -> dict[str, Any]:
-        self._footer_message = f"Copied {self.obs_overlay_server.url}"
+        if set_clipboard_text(self.obs_overlay_server.url):
+            self._footer_message = f"Copied {self.obs_overlay_server.url}"
+        else:
+            self._footer_message = "Couldn't copy the URL: select it and press Ctrl+C."
         return self.get_state()
+
+    def copy_text(self, text: str) -> bool:
+        """The Copy buttons (diagnostics, memory report): Windows' clipboard. True if it worked."""
+        try:
+            return set_clipboard_text(str(text or ""))
+        except Exception:
+            return False
 
     def preview_obs_overlay(self) -> dict[str, Any]:
         if not self.obs_overlay_server.running and not self._start_obs_overlay(persist=True):
@@ -4169,10 +4337,6 @@ class GDQuietWebApp:
         except Exception:
             pass
         try:
-            self.audio_ctrl.show_game()   # Geometry Dash back on your headphones
-        except Exception:
-            pass
-        try:
             self.level_sync.stop()
         except Exception:
             pass
@@ -4207,6 +4371,11 @@ class GDQuietWebApp:
         if self._apply_thread is not threading.current_thread():
             self._apply_thread.join(timeout=3.0)
         got_lock = self.apply_lock.acquire(timeout=3.0)
+        try:
+            # After the worker has stopped, so nothing can move it back afterwards.
+            self.audio_ctrl.show_game()   # Geometry Dash back on your headphones
+        except Exception:
+            pass
         try:
             self.audio_ctrl.restore()
         except Exception:
@@ -4459,6 +4628,9 @@ class WebApi:
 
     def copy_obs_url(self) -> dict[str, Any]:
         return self._app.copy_obs_url()
+
+    def copy_text(self, text: str) -> bool:
+        return self._app.copy_text(text)
 
     def preview_obs_overlay(self) -> dict[str, Any]:
         return self._app.preview_obs_overlay()

@@ -3071,7 +3071,7 @@ class RobustnessTests(unittest.TestCase):
                 self.assertTrue(app.current_want_mute)
                 app._on_screen_reading(reading(0.0, False))
                 app._on_screen_reading(reading(0.0, False))
-                self.assertIn("New best on Clubstep (14): 60%", app._alert["text"])
+                self.assertIn("New best on Clubstep: 60%", app._alert["text"])   # no level ID in alerts
                 self.assertEqual(some(app.deaths.summary("id:14"))["total"], 1)
                 # Practice: die at 70%, respawn at a checkpoint at 55%: past 50% but not muted.
                 for i in range(141):

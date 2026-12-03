@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 import json
+import math
 from pathlib import Path
 import threading
 import time
@@ -70,8 +71,24 @@ def edits_fingerprint(profiles: dict[str, Any]) -> str:
 def _stats_epoch(profile: dict[str, Any]) -> int:
     try:
         return int(profile.get("stats_epoch") or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
+
+
+def _time(value: Any, default: float = 0.0) -> float:
+    """A timestamp from the cloud or the state file, or `default` if it isn't a real number."""
+    if isinstance(value, bool):
+        return default
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    return number if math.isfinite(number) else default
+
+
+def _stat(value: Any) -> bool:
+    """A play stat that can be compared: a real, finite number."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def merge_levels(
@@ -98,8 +115,8 @@ def merge_levels(
     for key, profile in local.items():
         prev = baseline.get(key)
         # Older versions stored the full fingerprint; accept either.
-        if prev and prev.get("fp") in (edit_fingerprint(profile), fingerprint(profile)):
-            local_t[key] = float(prev.get("t") or 0.0)
+        if isinstance(prev, dict) and prev.get("fp") in (edit_fingerprint(profile), fingerprint(profile)):
+            local_t[key] = _time(prev.get("t"))
         elif first_sync and key in remote_levels:
             local_t[key] = 0.0  # first sync on this PC: the cloud copy wins
         else:
@@ -107,18 +124,17 @@ def merge_levels(
 
     tombstones: dict[str, float] = {}
     for key, t in local_tombstones.items():
-        try:
-            tombstones[key] = float(t)
-        except (TypeError, ValueError):
-            continue
+        stamp = _time(t, -1.0)
+        if stamp >= 0:
+            tombstones[key] = stamp
     for key in baseline:
         if key not in local:
             tombstones[key] = max(tombstones.get(key, 0.0), now)
     for key, t in remote_deleted.items():
-        try:
-            tombstones[key] = max(tombstones.get(key, 0.0), float(t))
-        except (TypeError, ValueError):
-            continue
+        stamp = _time(t, -1.0)
+        if stamp >= 0:
+            # (An infinite time, which would delete the level for good, isn't a real one: skipped.)
+            tombstones[key] = max(tombstones.get(key, 0.0), stamp)
 
     levels: dict[str, dict[str, Any]] = {}
     stamps: dict[str, float] = {}
@@ -128,10 +144,7 @@ def merge_levels(
             candidates.append((local_t[key], 1, local[key]))  # local wins ties
         remote = remote_levels.get(key)
         if isinstance(remote, dict):
-            try:
-                rt = float(remote.get("updated_at") or 0.0)
-            except (TypeError, ValueError):
-                rt = 0.0
+            rt = _time(remote.get("updated_at"))
             candidates.append((rt, 0, {k: v for k, v in remote.items() if k != "updated_at"}))
         if key in tombstones:
             candidates.append((tombstones[key], 2, None))  # deletion wins ties
@@ -148,9 +161,12 @@ def merge_levels(
                 if isinstance(c[2], dict) and c[2] is not profile and _stats_epoch(c[2]) == epoch
             ]
             for stat in STAT_FIELDS:
-                values = [p.get(stat) for p in [profile, *others] if isinstance(p.get(stat), (int, float))]
+                values = [p.get(stat) for p in [profile, *others] if _stat(p.get(stat))]
                 if values and max(values) != profile.get(stat):
                     profile = {**profile, stat: max(values)}
+                elif not values and stat in profile and not _stat(profile.get(stat)) and profile.get(stat) is not None:
+                    # Not a usable number (NaN, text...): drop it rather than let it in.
+                    profile = {k: v for k, v in profile.items() if k != stat}
             levels[key] = profile
             stamps[key] = t
 
@@ -372,8 +388,16 @@ class LevelSync:
             self._message = ""
         received = sorted(k for k in set(levels) | set(local) if levels.get(k) != local.get(k))
         sent = sorted(k for k in set(cloud_levels) | set(remote_levels) if cloud_levels.get(k) != remote_levels.get(k))
+        # Attempts and bests going up while you play sync every minute: not worth a
+        # line each time. Log when something else (a %, apps, a new level...) moved.
+        def edit_of(profiles: dict[str, Any], key: str) -> str:
+            p = profiles.get(key)
+            return edit_fingerprint({k: v for k, v in p.items() if k != "updated_at"}) if isinstance(p, dict) else ""
+
+        sent_edits = [k for k in sent if edit_of(cloud_levels, k) != edit_of(remote_levels, k)]
+        received_edits = [k for k in received if edit_of(levels, k) != edit_of(local, k)]
         if received or sent:
-            log().info(
+            (log().info if (sent_edits or received_edits) else log().debug)(
                 "Level sync: sent %s, received %s",
                 ", ".join(sent) or "nothing",
                 ", ".join(received) or "nothing",
