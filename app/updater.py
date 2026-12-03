@@ -15,9 +15,9 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "6.6.1"
+APP_VERSION = "6.6.2"
 PATCH_NOTES = """
-- Settings: Window & updates now sits next to OCR & screen capture, so they're side by side instead of one long column
+- OBS tab: the Auto-clip setup checklist now sits next to Auto-clips instead of under it, so you can tick it off while you set clips up
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

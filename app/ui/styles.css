@@ -312,7 +312,7 @@ h1{font-size:16.5px;font-weight:600;margin:0;letter-spacing:-.01em}
 .span2{grid-column:span 2}
 /* Two columns that each stack on their own, so a tall panel never leaves a gap beside a short one. */
 .cols-even{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
-.settings-wide,.settings-row{margin-top:14px}
+.settings-wide,.split-row{margin-top:14px}
 .setrow{display:grid;grid-template-columns:minmax(0,1fr) 108px 48px;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
 .setrow .l{font-size:12.5px;color:var(--ink);line-height:1.35}
 .val{display:flex;align-items:center;gap:4px;justify-content:flex-end}
