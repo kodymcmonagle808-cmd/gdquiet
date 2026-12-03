@@ -3697,6 +3697,32 @@ class StagesLevelsClipsTests(unittest.TestCase):
             app._check_game_audio()                      # too soon: waits a few seconds
             self.assertEqual(calls, ["{rec}"])
 
+    def test_leaving_a_level_only_counts_after_a_moment(self) -> None:
+        with web_app() as (app, api):
+            told: list[str] = []
+            app.obs_clipper.level_entered = fake(lambda: told.append("enter"))
+            app.obs_clipper.level_left = fake(lambda: told.append("leave"))
+            app._tell_clipper_level(True)
+            app._tell_clipper_level(False)            # a misread / quick retry through the menu
+            app._tell_clipper_level(True)
+            self.assertEqual(told, ["enter"])         # never stopped, never restarted
+            app._tell_clipper_level(False)
+            app._clip_out_since = __import__("time").monotonic() - 2.0    # really out for 2 s
+            app._tell_clipper_level(False)
+            self.assertEqual(told, ["enter", "leave"])
+            app._tell_clipper_level(True)
+            self.assertEqual(told, ["enter", "leave", "enter"])
+
+    def test_no_recording_when_neither_new_best_nor_complete_clips(self) -> None:
+        with web_app() as (app, api):
+            api.set_setting("obs_clip_enabled", True)
+            api.set_setting("obs_clip_long_attempts", True)
+            self.assertTrue(app._obs_clip_options()["long_record"])
+            api.set_setting("obs_clip_on_best", False)
+            self.assertTrue(app._obs_clip_options()["long_record"])    # completions still clip
+            api.set_setting("obs_clip_on_complete", False)
+            self.assertFalse(app._obs_clip_options()["long_record"])
+
     def test_gd_quiets_recording_stops_if_geometry_dash_closes_in_a_level(self) -> None:
         import web_ui
 

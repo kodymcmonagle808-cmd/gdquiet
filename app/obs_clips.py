@@ -414,6 +414,7 @@ class ObsClipper:
         # Winning attempts waiting to be cut out of the recording (positions in it, seconds).
         self._pending: list[dict[str, Any]] = []
         self._own_recording = False    # GD Quiet started the recording (so it deletes it after)
+        self._to_delete: list[str] = []  # GD Quiet's own recordings it couldn't delete yet (retried)
         self.status: dict[str, Any] = {"ok": None, "message": "", "at": 0.0}
         # What the last talk with OBS found, for the OBS tab's setup checklist:
         # None = not known yet (no test or clip since GD Quiet started).
@@ -533,17 +534,40 @@ class ObsClipper:
 
     def level_left(self) -> None:
         """You left the level: cut waiting clips out of the recording, stop it if GD Quiet started it."""
-        if self._pending or self._own_recording or self._busy:   # a clip being saved may still add one
+        if self._pending or self._own_recording or self._busy or self._to_delete:   # a clip being saved may still add one
             self._enqueue({"kind": "leave"})
 
     def shutdown(self, timeout: float = 8.0) -> None:
         """GD Quiet is closing: finish waiting clips and stop GD Quiet's own recording."""
-        if self._pending or self._own_recording or self._busy:
+        if self._pending or self._own_recording or self._busy or self._to_delete:
             done = threading.Event()
             self._enqueue({"kind": "leave", "done": done})
             done.wait(timeout)
 
     # ---- jobs ----
+
+    def _note(self, message: str) -> None:
+        """Log a step (for diagnostics) without changing the status shown in the app."""
+        if self._log is not None:
+            try:
+                self._log("OBS clips: %s", message)
+            except Exception:
+                pass
+
+    STOP_WAIT_S = 20.0
+
+    def _wait_until_stopped(self, obs: ObsSocket) -> bool:
+        """OBS answers StopRecord before it has finished the file. Wait until it has:
+        until then the file can't be cut or deleted, and a new recording can't start."""
+        end = time.monotonic() + self.STOP_WAIT_S
+        while time.monotonic() < end:
+            try:
+                if not obs.request("GetRecordStatus").get("outputActive"):
+                    return True
+            except ObsError:
+                return False
+            time.sleep(0.25)
+        return False
 
     def _enter_level(self, _job: dict[str, Any]) -> None:
         try:
@@ -552,9 +576,25 @@ class ObsClipper:
                 if not obs.request("GetRecordStatus").get("outputActive"):
                     obs.request("StartRecord")
                     self._own_recording = True
+                    self._note("started recording for clips (you entered a level)")
         except ObsError as exc:
             self._note_failure(str(exc))
             self._set(False, f"Couldn't start OBS recording for clips. {exc}")
+
+    def _delete_leftovers(self) -> None:
+        """Delete GD Quiet's own finished recordings (the clips are already cut from them).
+        One OBS still has open stays on the list and is tried again next time."""
+        still: list[str] = []
+        for path in self._to_delete:
+            try:
+                _retry(lambda: os.remove(path), tries=8)
+                self._note(f"deleted GD Quiet's recording {Path(path).name}")
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                self._note(f"couldn't delete GD Quiet's recording {Path(path).name} yet: {exc}")
+                still.append(path)
+        self._to_delete = still
 
     def _leave_level(self, job: dict[str, Any]) -> None:
         pending, self._pending = self._pending, []
@@ -569,12 +609,15 @@ class ObsClipper:
                             self._set(False, f"Couldn't cut {len(pending)} clip(s): OBS stopped recording before you left the level.")
                         return
                     path = str(obs.request("StopRecord").get("outputPath") or "")
+                    stopped = self._wait_until_stopped(obs)
+                    self._note(f"stopped recording (you left the level): {Path(path).name if path else 'no file name from OBS'}"
+                               + ("" if stopped else ", OBS was still finishing it"))
                     if not own:
                         # Your own recording: carry on in a new file (you're in the menus, so nothing's missed).
                         try:
                             obs.request("StartRecord")
-                        except ObsError:
-                            pass
+                        except ObsError as exc:
+                            self._set(False, f"Couldn't start your OBS recording again after cutting the clip(s): {exc}")
             except ObsError as exc:
                 self._note_failure(str(exc))
                 if pending:
@@ -588,11 +631,9 @@ class ObsClipper:
             for clip in pending:
                 all_cut = self._cut_from_recording(path, clip) and all_cut
             if own and all_cut:
-                try:
-                    _retry(lambda: os.remove(path))
-                except OSError:
-                    pass
+                self._to_delete.append(path)
         finally:
+            self._delete_leftovers()
             done = job.get("done")
             if done is not None:
                 done.set()

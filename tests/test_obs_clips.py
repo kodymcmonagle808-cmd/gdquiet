@@ -35,7 +35,10 @@ class FakeObs:
         self.record_on = False
         self.record_seconds = 0.0                # how far into the recording OBS is
         self.record_path = ""                    # what StopRecord says it wrote
+        self.stop_lag = 0                        # status checks that still say "recording" after StopRecord
+        self.starts = 0
         self.requests: list[str] = []
+        self._lag = 0
         self.server = socket.socket()
         self.server.bind(("127.0.0.1", 0))
         self.server.listen(5)
@@ -126,11 +129,18 @@ class FakeObs:
                     value = "Simple" if name == "Mode" else (str(int(self.replay_len)) if self.replay_len else None)
                     data_out = {"parameterValue": value, "defaultParameterValue": None}
                 elif kind == "GetRecordStatus":
-                    data_out = {"outputActive": self.record_on, "outputDuration": int(self.record_seconds * 1000)}
+                    active = self.record_on or self._lag > 0
+                    self._lag = max(0, self._lag - 1)
+                    data_out = {"outputActive": active, "outputDuration": int(self.record_seconds * 1000)}
                 elif kind == "StartRecord":
-                    self.record_on, self.record_seconds = True, 0.0
+                    if self._lag > 0:   # still finishing the last file
+                        ok, comment = False, "Output is stopping."
+                    else:
+                        self.record_on, self.record_seconds = True, 0.0
+                        self.starts += 1
                 elif kind == "StopRecord":
                     self.record_on = False
+                    self._lag = self.stop_lag
                     data_out = {"outputPath": self.record_path}
                 self._send(conn, {"op": 7, "d": {
                     "requestType": kind, "requestId": req["requestId"],
@@ -339,6 +349,60 @@ class ClipCuttingTests(unittest.TestCase):
         self.clipper.save_clip("x", delay_s=0, run_started_at=time.monotonic() - 30.0)   # never entered a level
         self.assertTrue(wait_for(lambda: "SaveReplayBuffer" in self.obs.requests and not self.clipper._busy))
         self.assertEqual(self.clipper._pending, [])
+
+    def test_going_straight_back_into_a_level_still_records(self) -> None:
+        # OBS says it's still recording for a moment after StopRecord (finishing the file).
+        self.obs.stop_lag = 4
+        rec = self.dir / "first.mkv"
+        rec.write_bytes(b"recording")
+        self.obs.record_path = str(rec)
+        self.clipper.level_entered()
+        self.assertTrue(wait_for(lambda: self.obs.record_on and not self.clipper._busy))
+        self.clipper.level_left()
+        self.clipper.level_entered()                    # straight back in
+        self.assertTrue(wait_for(lambda: not self.clipper._busy))
+        self.assertTrue(self.obs.record_on)             # a new recording started
+        self.assertEqual(self.obs.starts, 2)
+        self.assertFalse(rec.exists())                  # and the finished one was deleted
+
+    def test_your_own_recording_restarts_after_obs_finishes_the_file(self) -> None:
+        self.obs.stop_lag = 4
+        self.obs.record_on, self.obs.record_seconds = True, 500.0
+        self.obs.replay_on = False
+        rec = self.dir / "mine2.mkv"
+        rec.write_bytes(b"recording")
+        self.obs.record_path = str(rec)
+        self.clipper.save_clip("x complete", delay_s=0, run_started_at=time.monotonic() - 20.0)
+        self.assertTrue(wait_for(lambda: bool(self.clipper._pending)))
+        self.clipper.level_left()
+        self.assertTrue(wait_for(lambda: bool(self.cuts) and not self.clipper._busy))
+        self.assertTrue(self.obs.record_on)             # your recording carries on
+        self.assertTrue(rec.exists())
+
+    def test_a_recording_obs_still_has_open_is_deleted_later(self) -> None:
+        rec = self.dir / "locked.mkv"
+        rec.write_bytes(b"recording")
+        self.obs.record_path = str(rec)
+        real_remove = obs_clips.os.remove
+        fails = {"left": 9}   # more than one round of retries
+
+        def flaky_remove(path):
+            if fails["left"] > 0:
+                fails["left"] -= 1
+                raise PermissionError("in use")
+            real_remove(path)
+
+        obs_clips.os.remove = flaky_remove
+        self.addCleanup(setattr, obs_clips.os, "remove", real_remove)
+        self.clipper.level_entered()
+        self.assertTrue(wait_for(lambda: self.obs.record_on and not self.clipper._busy))
+        self.clipper.level_left()
+        self.assertTrue(wait_for(lambda: not self.clipper._busy, timeout=10))
+        self.assertTrue(rec.exists())                       # OBS still had it: kept for later
+        self.assertEqual(self.clipper._to_delete, [str(rec)])
+        self.clipper.level_left()                           # next time round it goes
+        self.assertTrue(wait_for(lambda: not self.clipper._busy and not rec.exists(), timeout=10))
+        self.assertEqual(self.clipper._to_delete, [])
 
     def test_long_attempts_off_never_records(self) -> None:
         self.options["long_record"] = False

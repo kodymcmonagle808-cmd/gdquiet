@@ -15,9 +15,13 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "6.5.4"
+APP_VERSION = "6.5.5"
 PATCH_NOTES = """
-- "Clip long attempts from your recording" (beta) is now "Clip attempts from your recording": with it on, every clip, short or long, is cut out of your OBS recording so it shows just that attempt. The Replay Buffer is only used if OBS isn't recording. Still beta and off by default (OBS tab)
+- Fixed: with "Clip attempts from your recording" (beta), GD Quiet's own recordings could be left in your OBS folder instead of deleted, looking like extra clips even with "On a new best" off. It now waits for OBS to finish the file, and retries a delete if OBS still has it open
+- Fixed: leaving a level and going straight back in could stop the recording for good, so the next clip was missed. GD Quiet now waits for OBS to finish stopping before it starts again, and a quick exit and retry doesn't stop the recording at all
+- Fixed: if you record yourself, your recording could stop after a clip was cut from it instead of carrying on
+- GD Quiet no longer records anything when both "On a new best" and "When you complete a level" are off
+- Each recording start, stop and delete is now in the log (Copy diagnostics), so problems show up
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

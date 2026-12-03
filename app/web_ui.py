@@ -554,6 +554,7 @@ class GDQuietWebApp:
 
         self.obs_clipper = ObsClipper(self._obs_clip_settings, log=log().info, get_options=self._obs_clip_options)
         self._clip_in_level = False   # what the clipper was last told: in a level or not
+        self._clip_out_since: float | None = None   # when the game first read as out of the level
         self.obs_overlay_server = OverlayServer(
             get_status=self._get_obs_overlay_status,
             on_control=self._queue_obs_overlay_control,
@@ -3663,17 +3664,36 @@ class GDQuietWebApp:
         with self.cfg_lock:
             return {
                 "trim": bool(self.cfg.get("obs_clip_trim", True)),
-                "long_record": bool(self.cfg.get("obs_clip_enabled", False)) and bool(self.cfg.get("obs_clip_long_attempts", True)),
+                # Only record when there's something to clip: clips on, from the
+                # recording, and at least one of new best / complete switched on.
+                "long_record": bool(self.cfg.get("obs_clip_enabled", False))
+                and bool(self.cfg.get("obs_clip_long_attempts", True))
+                and (bool(self.cfg.get("obs_clip_on_best", True)) or bool(self.cfg.get("obs_clip_on_complete", True))),
             }
 
+    LEAVE_LEVEL_AFTER_S = 1.5
+
     def _tell_clipper_level(self, in_level: bool | None) -> None:
-        """Entering or leaving a level: with clipping from the recording, OBS records while you're in one."""
-        if in_level is None or in_level == self._clip_in_level or self._closing:
+        """Entering or leaving a level: with clipping from the recording, OBS records while you're in one.
+        Leaving only counts after LEAVE_LEVEL_AFTER_S out of the level, so a misread
+        or a quick exit-and-retry doesn't stop the recording."""
+        if in_level is None or self._closing:
             return
-        self._clip_in_level = in_level
+        now = time.monotonic()
         if in_level:
-            self.obs_clipper.level_entered()
-        else:
+            self._clip_out_since = None
+            if not self._clip_in_level:
+                self._clip_in_level = True
+                self.obs_clipper.level_entered()
+            return
+        if not self._clip_in_level:
+            return
+        if self._clip_out_since is None:
+            self._clip_out_since = now
+            return
+        if now - self._clip_out_since >= self.LEAVE_LEVEL_AFTER_S:
+            self._clip_in_level = False
+            self._clip_out_since = None
             self.obs_clipper.level_left()
 
     def _auto_clip(self, kind: str, percent: float, started_at: float | None = None) -> None:
