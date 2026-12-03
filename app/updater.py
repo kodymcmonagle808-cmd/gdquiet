@@ -15,11 +15,9 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "6.5.8"
+APP_VERSION = "6.5.9"
 PATCH_NOTES = """
-- Fixed: opening or updating GD Quiet while Geometry Dash sat on a death or pause screen past your % muted your apps and deafened Discord until your next attempt (38 seconds in one log). GD Quiet now waits for the % to move before it mutes
-- After a death, Discord is undeafened straight away. It used to wait until the music GD Quiet paused had started playing again, which can take a few seconds
-- "Unmute & undeafen all" undeafens Discord first too
+- Game memory is out of beta: the Beta tag is gone from its tab and page. The warning stays: lists may treat memory reading as a hack, so ask your list's moderators before submitting a record made with it on
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

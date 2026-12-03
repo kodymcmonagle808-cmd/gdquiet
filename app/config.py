@@ -71,7 +71,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "insane_demon": 40.0,
         "extreme_demon": 30.0,
     },
-    # Game memory tab (beta). Nothing is read until the warning is accepted.
+    # Game memory tab. Nothing is read until the warning is accepted.
     "memory_reading_accepted": False,
     "memory_read_percent": False,
     "memory_read_level_id": False,
