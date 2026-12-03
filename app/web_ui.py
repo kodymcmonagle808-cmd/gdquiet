@@ -3236,11 +3236,13 @@ class GDQuietWebApp:
                     self.audio_ctrl.apply_levels(levels)
                 else:
                     self.audio_ctrl.restore()
-                self._sync_media_pause(pause_now)
                 # Always: it only presses the hotkey when Discord's state has to change.
                 # Skipping it on a re-apply lost a deafen or undeafen whenever one was
                 # waiting at the same moment (Discord then stayed deafened after a death).
+                # Before the music: pausing or playing it goes through Windows' media
+                # controls and the app (up to a few seconds), and Discord waited on that.
                 self.discord_ctrl.set_deafened(want_mute, hk, auto_deaf)
+                self._sync_media_pause(pause_now)
             # After the mute, not before: a mute waiting at your % never waits on these.
             self._background_checks()
             if want_mute and getattr(self.audio_ctrl, "route_mode", False):
@@ -3794,8 +3796,8 @@ class GDQuietWebApp:
             apps |= {str(a).lower() for a in (self.cfg.get("routed_apps_history") or [])}
         with self.apply_lock:
             self.audio_ctrl.restore()
+            self.discord_ctrl.set_deafened(False, hk, auto_deaf)   # before the music (see _apply_worker)
             self._sync_media_pause(frozenset())
-            self.discord_ctrl.set_deafened(False, hk, auto_deaf)
             # Also apps left muted by an earlier run (a crash, say): GD Quiet no
             # longer knows it muted them, but they're on its mute list.
             fixed: list[str] = []

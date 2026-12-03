@@ -1100,8 +1100,11 @@ class PercentStateDebouncer:
         self._change_gap: float | None = None
         self._changes = 0
         self.stalled = False
+        # Seen the % go up since watching started. Until it has, it hasn't been seen
+        # playing: GD Quiet may have opened on a death or pause screen.
+        self._rose = False
 
-    def _track_stall(self, prev: float | None, percent: float, ts: float) -> None:
+    def _track_stall(self, prev: float | None, percent: float, ts: float, prev_at: float = 0.0) -> None:
         """Learn how often the % changes, and flag when it has stopped (death or pause).
 
         Only the % going up means you're playing again. After a death the % can
@@ -1116,6 +1119,10 @@ class PercentStateDebouncer:
             self._changed_at = ts
             return
         if prev is None or percent != prev:
+            if prev is not None and percent > prev and (
+                percent - prev <= self.MAX_JUMP_PER_FRAME + self.MAX_RISE_PER_S * max(0.0, ts - prev_at)
+            ):
+                self._rose = True   # going up like a run does (not a one-frame misread jump)
             if prev is not None and percent > prev and self._changed_at > 0:
                 gap = ts - self._changed_at
                 if gap <= self.STALL_MAX_GAP_S:
@@ -1124,7 +1131,10 @@ class PercentStateDebouncer:
             self._changed_at = ts
             self.stalled = False
             return
-        if self._changes >= self.STALL_MIN_CHANGES and self._change_gap is not None and self._changed_at > 0:
+        if not self._rose:
+            # The same % since watching started, never seen moving: stopped (dead or paused).
+            self.stalled = True
+        elif self._changes >= self.STALL_MIN_CHANGES and self._change_gap is not None and self._changed_at > 0:
             frozen_for = ts - self._changed_at
             self.stalled = frozen_for >= max(self.STALL_MIN_S, self.STALL_FACTOR * self._change_gap)
 
@@ -1167,7 +1177,7 @@ class PercentStateDebouncer:
         prev_seen_at = self.last_seen_at
         self.last_seen_at = ts
         self.last_percent = percent
-        self._track_stall(prev_percent, percent, ts)
+        self._track_stall(prev_percent, percent, ts, prev_seen_at)
 
         past_zone = (unmute_at_100 and percent >= 99.95) or (
             mute_until is not None and mute_until > threshold and percent >= mute_until
@@ -1193,12 +1203,18 @@ class PercentStateDebouncer:
             return self.is_muted, True
 
         self._low_streak = 0
-        if self.stalled and (
-            (unmute_on_death if unmute_on_pause is None else unmute_on_pause) if self.paused_at(ts) else unmute_on_death
-        ):
+        pause_unmutes = unmute_on_death if unmute_on_pause is None else unmute_on_pause
+        if self.stalled and (pause_unmutes if self.paused_at(ts) else unmute_on_death):
             # Died (or paused) above the threshold: audio back now. It mutes
             # again as soon as the % moves (resume, or respawn at a checkpoint).
             self.is_muted = False
+            self._pending_jump = False
+            return False, True
+        if not self._rose and not self.is_muted and (unmute_on_death or pause_unmutes):
+            # GD Quiet started (or the % came back) on a % above the threshold that
+            # hasn't moved yet: a death or pause screen, not a run. Muting here kept
+            # you muted until you played again (38 s in a real log after an update).
+            # It mutes the moment the % goes up.
             self._pending_jump = False
             return False, True
         if not self.is_muted and self._is_suspicious_jump(prev_percent, percent, prev_seen_at, ts):

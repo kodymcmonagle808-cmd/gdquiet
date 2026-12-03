@@ -2744,11 +2744,9 @@ class UnmuteOnDeathTests(unittest.TestCase):
 
     def test_off_by_default_in_the_debouncer_and_ignored_until_learned(self) -> None:
         deb = screen_reader.PercentStateDebouncer()
-        t = 100.0
-        out = None
-        for _ in range(100):  # a constant % (no movement learned): never counts as a death
-            out = deb.update(60.0, threshold=50.0, unmute_at_100=True, now=t, unmute_on_death=True)
-            t += 0.016
+        # Moving, but too little seen to know its pace yet: a freeze doesn't count as a death.
+        _out, t, pct = self.play(deb, 55.0, 0.05, 3, t0=100.0)
+        out, t = self.frozen(deb, pct, t, 1.0)
         self.assertEqual(out, (True, True))
         deb = screen_reader.PercentStateDebouncer()
         _out, t, pct = self.play(deb, 45.0, 0.05, 200, t0=100.0)

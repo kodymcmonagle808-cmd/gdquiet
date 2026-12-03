@@ -15,25 +15,11 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "6.5.7"
+APP_VERSION = "6.5.8"
 PATCH_NOTES = """
-- Fixed: "Hear Geometry Dash only in recordings" let the game play in your headphones for up to 5 seconds when a level started. GD Quiet now notices within half a second
-- Fixed: "Clip attempts from your recording" (beta): if OBS didn't answer as you left a level, GD Quiet forgot the recording it started, so OBS kept recording until you closed it and the file (GBs) was never deleted. It now tries again
-- Fixed: "Clip attempts from your recording" (beta): if you stopped GD Quiet's recording in OBS and started your own mid-level, leaving the level stopped your recording and deleted it. A recording GD Quiet didn't start is now left alone
-- Fixed: closing GD Quiet while a long clip was still being cut left a half-written clip that wouldn't play. The cut now stops cleanly and the recording it's in is kept
-- Fixed: closing GD Quiet kept muted apps silent while it finished clips (several seconds), or for good if it was ended during that. Your sound comes back first now
-- Fixed: GD Quiet's window froze ("Not responding") while it closed. It now goes away straight away
-- A mute at your % no longer waits on GD Quiet's regular check of where Geometry Dash's sound is playing
-- Fixed: changing Keep audio in recordings, the audio mode or the recording output, clearing the app list, or unticking an app could undo a mute that was going on at that moment
-- Fixed: the watch hotkey could get stuck when GD Quiet started with Windows: it kept working but couldn't be changed or turned off ("In use by another app")
-- Fixed: the Processing tab's FPS chart could grow huge if Windows changed its clock
-- Fixed: changing the recording output while apps were muted left the old output muted
-- Fixed: the recording output Test always said the apps didn't move when it failed, even when they had
-- Fixed: GD Quiet's screen watcher could hit an error and restart right as GD Quiet opened
-- If GD Quiet ever crashes, the next start writes where it crashed into the log (Copy diagnostics shows it), and closing GD Quiet is logged too, so a crash can be told apart from closing it
-- GD Quiet answers OBS's keep-alive pings exactly as the WebSocket standard asks
-- "Hear Geometry Dash only in recordings": a Discord screen share still hears the game (Discord takes the sound straight from it). The setting now says how to keep it out: turn off Sound in Discord's screen share
-- The recording output Test explains itself when only "Hear Geometry Dash only in recordings" is on
+- Fixed: opening or updating GD Quiet while Geometry Dash sat on a death or pause screen past your % muted your apps and deafened Discord until your next attempt (38 seconds in one log). GD Quiet now waits for the % to move before it mutes
+- After a death, Discord is undeafened straight away. It used to wait until the music GD Quiet paused had started playing again, which can take a few seconds
+- "Unmute & undeafen all" undeafens Discord first too
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
