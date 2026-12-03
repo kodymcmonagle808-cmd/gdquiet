@@ -280,6 +280,13 @@ def hotkey_problem(spec: Any, purpose: str) -> str:
         return ""
     if not key:
         return ""
+    mods = spec.get("modifiers")
+    mods = {str(m).lower() for m in mods} if isinstance(mods, list) else set()
+    if purpose == "watch" and mods & {"ctrl", "alt"}:
+        # Windows only takes that exact combo for GD Quiet: the plain key still reaches
+        # the game. (The Discord hotkey is pressed for you mid-run, so the game would
+        # get its key whatever is held with it.)
+        return ""
     if purpose == "deafen":
         return (
             f"{key} is a Geometry Dash key. GD Quiet presses your Discord hotkey while you play, "
@@ -288,7 +295,7 @@ def hotkey_problem(spec: Any, purpose: str) -> str:
         )
     return (
         f"{key} is a Geometry Dash key. While it's GD Quiet's hotkey the game wouldn't get it. "
-        f"Use something like Ctrl+Shift+F11."
+        f"Hold Ctrl or Alt with it (like Ctrl+Alt+{key}), or use something like Ctrl+Shift+F11."
     )
 
 

@@ -2401,7 +2401,7 @@
     if (mods.includes("alt")) parts.push("Alt");
     parts.push(keyLabel);
 
-    return { modifiers: mods, vk: vk, label: parts.join(" + ") };
+    return { modifiers: mods, vk: vk, label: parts.join("+") };
   }
 
   function startRecording(target) {
@@ -2411,10 +2411,10 @@
     }
     if (target === "watch") {
       $("ov-record-hk").textContent = "Press keys...";
-      $("ov-hk-kbd").textContent = "Listening...";
+      $("ov-hk-kbd").textContent = "Press a key or combo...";
     } else if (target === "deafen") {
       $("deafen-record-btn").textContent = "Press keys...";
-      $("deafen-hk-input").value = "Listening...";
+      $("deafen-hk-input").value = "Key or combo...";
     }
   }
 

@@ -15,9 +15,11 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "6.5.9"
+APP_VERSION = "6.5.10"
 PATCH_NOTES = """
-- Game memory is out of beta: the Beta tag is gone from its tab and page. The warning stays: lists may treat memory reading as a hack, so ask your list's moderators before submitting a record made with it on
+- Hotkeys can be combos: hold Ctrl, Shift or Alt (up to all three) and press a key when you click Record, like Alt+F5 or Ctrl+Alt+F5. The app now says so, and combos show as "Ctrl+Alt+F5"
+- The watch hotkey can use a Geometry Dash key in a combo with Ctrl or Alt (like Ctrl+Alt+R): the game still gets the key on its own
+- Fixed: the Discord setup suggested Ctrl+Shift+D, which GD Quiet refuses (D is a Geometry Dash key). It now suggests Ctrl+Alt+F5
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
