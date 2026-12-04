@@ -15,9 +15,13 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "6.6.2"
+APP_VERSION = "6.6.3"
 PATCH_NOTES = """
-- OBS tab: the Auto-clip setup checklist now sits next to Auto-clips instead of under it, so you can tick it off while you set clips up
+- Much less lag: GD Quiet reads the screen less often (every 30 ms while playing, 200 ms in the menus, instead of 15 and 45 ms) and never keeps a CPU core busy, so it no longer slows Geometry Dash down on slower PCs
+- In the menus it no longer reads the whole top of the screen twice every frame
+- Game memory: the big search for Geometry Dash's data is done once and shared, instead of once by each part of GD Quiet, and if it can't find it, it tries less and less often instead of every 5 seconds
+- Game memory "Fast" % reading now reads every 10 ms instead of every 4 ms (still faster than the game draws)
+- While GD Quiet is minimized or in the tray, its window stops refreshing itself 25 times a second
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

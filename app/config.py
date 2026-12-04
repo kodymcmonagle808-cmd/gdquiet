@@ -39,8 +39,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "unmute_on_pause": True,
     "missing_timeout_s": 1.0,
     "remute_interval_s": 0.40,
-    "scan_interval_playing_ms": 15,
-    "scan_interval_idle_ms": 45,
+    # How often the screen is read for the %. 15 / 45 ms (before 6.6.3) kept a
+    # CPU core busy and lagged the game on many PCs.
+    "scan_interval_playing_ms": 30,
+    "scan_interval_idle_ms": 200,
     "preview_interval_ms": 250,
     "discord_cooldown_ms": 180,
     "sound_feedback": False,
@@ -84,7 +86,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "memory_read_stats": True,          # GD's own best % and attempts
     "memory_instant_unmute": True,      # unmute the moment you leave a level
     "memory_screen_fallback": True,     # read the screen when memory can't be read
-    "memory_read_speed": "normal",      # % reads: "fast" (every 4 ms), "normal", "saver" (every 50 ms)
+    "memory_read_speed": "normal",      # % reads: "fast" (every 10 ms), "normal" (20 ms), "saver" (50 ms)
     "memory_level_speed": "normal",     # level checks: "fast" (4/s), "normal" (2/s), "saver" (1/s)
     "memory_auto_add_local": True,      # auto-add your own and editor levels (no level ID)
     "overlay_level_info": True,         # OBS overlay shows the level's difficulty and attempts
@@ -180,7 +182,15 @@ def load_config() -> dict[str, Any]:
     # the app sticks; everyone else follows the current default.
     if not data.get("keep_audio_in_recordings_chosen"):
         data["keep_audio_in_recordings"] = DEFAULT_CONFIG["keep_audio_in_recordings"]
+    # Scan speeds still at the old defaults move to the new, lighter ones (6.6.3).
+    # A speed someone typed in themselves is kept.
+    for key, old in _OLD_SCAN_DEFAULTS.items():
+        if data.get(key) == old:
+            data[key] = DEFAULT_CONFIG[key]
     return data
+
+
+_OLD_SCAN_DEFAULTS = {"scan_interval_playing_ms": 15, "scan_interval_idle_ms": 45}
 
 
 _LEGACY_KEYS = ("level_detection_beta", "level_name_corrections")

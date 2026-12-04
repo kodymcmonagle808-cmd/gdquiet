@@ -23,6 +23,7 @@ from __future__ import annotations
 import ctypes
 import re
 import struct
+import threading
 import time
 from ctypes import wintypes
 from dataclasses import dataclass, replace
@@ -449,6 +450,30 @@ def level_from_raw(
     return LevelInfo(name, level_id) if name or level_id else None
 
 
+# Finding GameManager means reading the whole game exe and checking every pointer in
+# its data section: hundreds of thousands of reads, seconds of CPU. Every reader of
+# the same game (the % reader, the level reader) shares what one of them found, and
+# only one searches at a time, so it's done once instead of once per reader.
+_SEARCH_LOCK = threading.Lock()
+_FOUND_LAYOUTS: dict[tuple[int, int], tuple[dict[str, int], int]] = {}   # (pid, exe base) -> (vtables, GM static)
+
+RETRY_MAX_S = 60.0
+SEARCH_PAUSE_EVERY = 4096   # reads between short pauses during a big search
+
+
+def retry_delay(failures: int, first: float = 5.0) -> float:
+    """How long to wait before searching again after `failures` failed searches in a
+    row: 5 s, 10 s, 20 s, 40 s, then once a minute. Searching every 5 s forever (an
+    unsupported Geometry Dash, say) kept a CPU core busy and lagged the game."""
+    return min(RETRY_MAX_S, first * (2 ** max(0, min(failures, 8) - 1)))
+
+
+def forget_found_layouts() -> None:
+    """"Search again": the next search starts from scratch."""
+    with _SEARCH_LOCK:
+        _FOUND_LAYOUTS.clear()
+
+
 class GameLevelReader:
     """Reads the level being played (name and ID) from Geometry Dash's memory.
 
@@ -470,6 +495,7 @@ class GameLevelReader:
         self._handle = None
         self._proc_checked_at = 0.0
         self._failed_at = 0.0
+        self._failures = 0   # failed searches in a row (see retry_delay)
         self.layout = X64
         self._layouts: tuple[Layout, ...] = (X64,)
         self.bits: int | None = None   # 32 or 64 once the game is open
@@ -521,6 +547,7 @@ class GameLevelReader:
                 pass
         self._pid = self._handle = None
         self.bits = None
+        self._failures = 0
         self._forget_layout()
 
     def close(self) -> None:
@@ -596,6 +623,22 @@ class GameLevelReader:
         if module is None:
             return False
         base, size = module
+        key = (int(self._pid or 0), base)
+        with _SEARCH_LOCK:   # another reader searching: wait for it and use what it found
+            found = _FOUND_LAYOUTS.get(key)
+            if found is not None:
+                vt, gm_static = found
+                if self._qword(gm_static) == vt.get("GameManager"):
+                    self._vt, self._gm_static = dict(vt), gm_static
+                    return True
+                _FOUND_LAYOUTS.pop(key, None)   # the game moved things: search again
+            if not self._search_layout(base, size):
+                return False
+            if self._gm_static is not None:
+                _FOUND_LAYOUTS[key] = (dict(self._vt), self._gm_static)
+            return True
+
+    def _search_layout(self, base: int, size: int) -> bool:
         image = self._read(base, size) or b""
         if len(image) < size:
             return False
@@ -612,6 +655,8 @@ class GameLevelReader:
                 if value in seen or value % ptr or not self.layout.is_user_ptr(value) or base <= value < base + size:
                     continue
                 seen.add(value)
+                if len(seen) % SEARCH_PAUSE_EVERY == 0:
+                    time.sleep(0.001)   # let the game have the CPU now and then
                 if self._qword(value) == self._vt["GameManager"]:
                     self._gm_static = base + rva + index * ptr
                     return True
@@ -631,12 +676,14 @@ class GameLevelReader:
         if not self._ensure_process():
             return None
         if self._gm_static is None:
-            if time.monotonic() - self._failed_at < self.RETRY_S:
+            if self._failures and time.monotonic() - self._failed_at < retry_delay(self._failures, self.RETRY_S):
                 return None
             if not self._find_layout():
                 self._failed_at = time.monotonic()
+                self._failures += 1
                 self.status, self.message = "unavailable", "Couldn't find the level in Geometry Dash's memory yet."
                 return None
+            self._failures = 0
         gm = self._qword(self._gm_static) if self._gm_static is not None else None
         if gm is None or not self._is(gm, "GameManager"):
             self._forget_layout()

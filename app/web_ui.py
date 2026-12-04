@@ -839,6 +839,7 @@ class GDQuietWebApp:
     def _show_window(self) -> None:
         if self.window is None:
             return
+        self._window_hidden_cache = None   # the page speeds back up straight away
         try:
             self.window.show()
             self.window.restore()
@@ -880,7 +881,7 @@ class GDQuietWebApp:
             return self._cached_preview_url
         try:
             thumb = reading.preview_image.copy()
-            thumb.thumbnail((520, 180), Image.Resampling.LANCZOS)
+            thumb.thumbnail((520, 180), Image.Resampling.BILINEAR)   # LANCZOS cost far more, 4x a second
             buf = io.BytesIO()
             thumb.save(buf, format="PNG")
             encoded = base64.b64encode(buf.getvalue()).decode("ascii")
@@ -893,7 +894,9 @@ class GDQuietWebApp:
 
     TEST_CHART_POINTS = 400
 
-    def get_state(self) -> dict[str, Any]:
+    def get_state(self, want_preview: bool = True) -> dict[str, Any]:
+        """Everything the page shows. `want_preview`: the Screen capture page (the only
+        place the capture preview shows) is open; otherwise the preview isn't encoded."""
         with self.cfg_lock:
             cfg_copy = dict(self.cfg)
 
@@ -961,7 +964,7 @@ class GDQuietWebApp:
                 "status_text": reading.status_text,
                 "scan_ms": reading.scan_ms,
                 "diagnostic": diag,
-                "preview_data_url": self._get_preview_data_url(reading),
+                "preview_data_url": self._get_preview_data_url(reading) if want_preview else None,
             }
         else:
             self._cached_preview_url = None
@@ -3596,7 +3599,38 @@ class GDQuietWebApp:
         pct = reading.percent if reading is not None else None
         if pct is None and time.monotonic() - getattr(self, "_last_percent_seen_at", 0.0) < self.LIVE_HOLD_S:
             pct = getattr(self, "_last_percent_value", None)
-        return {"percent": pct}
+        return {"percent": pct, "hidden": self._window_hidden()}
+
+    WINDOW_CHECK_S = 0.5
+
+    def _window_hidden(self) -> bool:
+        """True while GD Quiet's window is minimized or hidden in the tray, so the page
+        stops refreshing itself many times a second for nobody to see."""
+        now = time.monotonic()
+        cached = getattr(self, "_window_hidden_cache", None)
+        if cached is not None and now - cached[0] < self.WINDOW_CHECK_S:
+            return cached[1]
+        hidden = False
+        try:
+            user32 = ctypes.windll.user32
+            own_pid = os.getpid()
+            shown = []
+
+            @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+            def callback(hwnd: int, _lparam: int) -> bool:
+                pid = wintypes.DWORD()
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                if pid.value == own_pid and user32.IsWindowVisible(hwnd) and not user32.IsIconic(hwnd)                         and user32.GetWindowTextLengthW(hwnd) > 0:
+                    shown.append(hwnd)
+                    return False
+                return True
+
+            user32.EnumWindows(callback, 0)
+            hidden = not shown and self.window is not None
+        except Exception:
+            hidden = False
+        self._window_hidden_cache = (now, hidden)
+        return hidden
 
     def _memory_reading_state(self, cfg_copy: dict[str, Any]) -> dict[str, Any]:
         watcher = getattr(self, "watcher", None)
@@ -4499,8 +4533,8 @@ class WebApi:
     def __init__(self, app: GDQuietWebApp) -> None:
         self._app = app
 
-    def get_state(self) -> dict[str, Any]:
-        return self._app.get_state()
+    def get_state(self, want_preview: bool = True) -> dict[str, Any]:
+        return self._app.get_state(want_preview)
 
     def window_minimize(self) -> None:
         self._app.window_minimize()

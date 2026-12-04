@@ -29,7 +29,7 @@ import threading
 import time
 from typing import Any, Callable
 
-from memory_reader import GameLevelReader, rtti_vtable, writable_sections
+from memory_reader import SEARCH_PAUSE_EVERY, GameLevelReader, retry_delay, rtti_vtable, writable_sections
 
 LIBCOCOS = "libcocos2d.dll"
 DIRECTOR_CLASSES = ("CCDisplayLinkDirector@cocos2d", "CCDirector@cocos2d")
@@ -91,6 +91,7 @@ class FrameCounter:
         self._vtable: int | None = None
         self._offset: int | None = None
         self._failed_at = 0.0
+        self._failures = 0   # failed searches in a row while the game was open
         self.message = ""
 
     def close(self) -> None:
@@ -122,13 +123,16 @@ class FrameCounter:
             return False
         layout = r.layout
         director = None
+        checked = 0
         for rva, length in writable_sections(image):
             chunk = image[rva:rva + length]
             for (value,) in struct.iter_unpack(layout.ptr_fmt, chunk[: len(chunk) // layout.ptr * layout.ptr]):
-                if (
-                    value and value % layout.ptr == 0 and layout.is_user_ptr(value)
-                    and not base <= value < base + size and r._qword(value) == vtable
-                ):
+                if not (value and value % layout.ptr == 0 and layout.is_user_ptr(value)) or base <= value < base + size:
+                    continue
+                checked += 1
+                if checked % SEARCH_PAUSE_EVERY == 0:
+                    time.sleep(0.001)   # let the game have the CPU now and then
+                if r._qword(value) == vtable:
                     director = value
                     break
             if director:
@@ -155,11 +159,15 @@ class FrameCounter:
     def frames(self) -> int | None:
         """The total number of frames drawn so far, or None if it can't be read."""
         if self._director is None:
-            if time.monotonic() - self._failed_at < self.RETRY_S:
+            if self._failures and time.monotonic() - self._failed_at < retry_delay(self._failures, self.RETRY_S):
                 return None
             if not self._locate():
                 self._failed_at = time.monotonic()
+                # Only a search that ran counts (backing off when the game isn't open
+                # would just make it slower to notice once it is).
+                self._failures = self._failures + 1 if self.reader._pid is not None else 1
                 return None
+            self._failures = 0
         director = self._director
         if director is None:
             return None

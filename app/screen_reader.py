@@ -765,7 +765,9 @@ def memory_level_label(
 
 
 # How often game memory is read, by the speed settings on the Game memory tab.
-MEMORY_READ_WAIT_S = {"fast": 0.004, "saver": 0.05}            # "normal" uses the scan interval
+# "normal" uses the scan interval while playing. "fast" was every 4 ms: far more often
+# than GD draws a frame, so it only cost CPU.
+MEMORY_READ_WAIT_S = {"fast": 0.01, "normal": 0.02, "saver": 0.05}
 MEMORY_LEVEL_WAIT_S = {"fast": 0.25, "normal": 0.5, "saver": 1.0}
 
 
@@ -1539,6 +1541,10 @@ class ScreenPercentWatcher:
         self._level_pending_raw: str | None = None
         self._level_pending_error: str | None = None
         self._level_thread: threading.Thread | None = None
+        # When the whole capture was last read after the narrow band around the %
+        # missed (see _scan_image).
+        self._full_scan_at = 0.0
+        self._hit_at = 0.0   # when _scan_image last found a %
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -1551,6 +1557,14 @@ class ScreenPercentWatcher:
 
     def stop(self) -> None:
         self._stop.set()
+
+    FULL_SCAN_RECENT_S = 2.0   # a % seen this recently: the whole capture is read every frame
+    FULL_SCAN_EVERY_S = 1.0    # otherwise at most this often
+
+    # Never spend more than about half the time reading the screen: after each read,
+    # wait at least as long as it took (up to MAX_BUSY_WAIT_S). Slow PCs then read a
+    # little less often instead of keeping a CPU core busy and lagging the game.
+    MAX_BUSY_WAIT_S = 0.25
 
     def _scan_image(
         self,
@@ -1574,10 +1588,19 @@ class ScreenPercentWatcher:
                 prefer_luma=prefer_luma,
             )
             if pct is not None and bbox is not None:
+                self._hit_at = time.monotonic()
                 hit_frac = (x0 + (bbox[0] + bbox[2]) * 0.5) / img.width
                 return pct, raw_text, hit_frac, used_luma
             if x0 == 0 and x1 == img.width:
                 return None, raw_text, last_x_frac, prefer_luma
+            # The band missed. Reading the whole capture as well doubles the OCR, so
+            # in the menus (no % seen for a while) do it at most once a second.
+            now = time.monotonic()
+            seen_at = max(self._debouncer.last_seen_at, self._hit_at)
+            recently_seen = seen_at > 0 and now - seen_at < self.FULL_SCAN_RECENT_S
+            if not recently_seen and now - self._full_scan_at < self.FULL_SCAN_EVERY_S:
+                return None, raw_text, last_x_frac, prefer_luma
+            self._full_scan_at = now
 
         pct, raw_text, bbox, used_luma = ocr.read_percent_with_meta(
             img,
@@ -1585,6 +1608,7 @@ class ScreenPercentWatcher:
             prefer_luma=prefer_luma,
         )
         if pct is not None and bbox is not None:
+            self._hit_at = time.monotonic()
             hit_frac = ((bbox[0] + bbox[2]) * 0.5) / max(1, img.width)
             return pct, raw_text, hit_frac, used_luma
         return None, raw_text, last_x_frac, prefer_luma
@@ -1674,6 +1698,12 @@ class ScreenPercentWatcher:
 
     def request_memory_rescan(self) -> None:
         """"Search again": find everything in Geometry Dash's memory from scratch."""
+        try:
+            from memory_reader import forget_found_layouts
+
+            forget_found_layouts()
+        except Exception:
+            pass
         self._rescan_memory = self._rescan_level_memory = True
 
     def memory_report(self) -> list[str]:
@@ -2179,6 +2209,7 @@ class ScreenPercentWatcher:
                             paused=self._debouncer.paused_at(),
                         )
                     )
-                    self._stop.wait(play_wait_s if is_playing else idle_wait_s)
+                    base_wait = play_wait_s if is_playing else idle_wait_s
+                    self._stop.wait(max(base_wait, min(self.MAX_BUSY_WAIT_S, scan_ms / 1000.0)))
         finally:
             ocr.close()

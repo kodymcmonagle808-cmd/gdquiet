@@ -2493,15 +2493,16 @@ class GDQuietTests(unittest.TestCase):
             app = web_ui.GDQuietWebApp()
             try:
                 api = web_ui.WebApi(app)
-                self.assertEqual(api.get_live(), {"percent": None})
+                self.assertEqual(api.get_live()["percent"], None)
+                self.assertIs(api.get_live()["hidden"], False)   # no window in tests
                 app._latest_reading = fake(SimpleNamespace(percent=35.12))
-                self.assertEqual(api.get_live(), {"percent": 35.12})
+                self.assertEqual(api.get_live()["percent"], 35.12)
                 # A one-frame gap keeps the last value instead of flashing "--".
                 app._last_percent_seen_at, app._last_percent_value = time.monotonic(), 35.12
                 app._latest_reading = fake(SimpleNamespace(percent=None))
-                self.assertEqual(api.get_live(), {"percent": 35.12})
+                self.assertEqual(api.get_live()["percent"], 35.12)
                 app._last_percent_seen_at = time.monotonic() - 5
-                self.assertEqual(api.get_live(), {"percent": None})   # really gone: show "--"
+                self.assertEqual(api.get_live()["percent"], None)   # really gone: show "--"
             finally:
                 app._cleanup_sync()
 
