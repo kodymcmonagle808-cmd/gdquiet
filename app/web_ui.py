@@ -12,6 +12,7 @@ import re
 import sys
 import threading
 import time
+import urllib.error
 import tkinter as tk
 from typing import Any
 import webbrowser
@@ -23,9 +24,11 @@ import webview
 from auth import DiscordAuth
 from diagnostics import build_report, install_crash_logging, log, mark_clean_exit, setup_logging
 from difficulty_icons import DifficultyIcons
+from level_lookup import LevelLookup
 from perf_monitor import PerformanceMonitor
 from run_tracker import DeathStats, RunTracker
 import autostart
+import online_api
 from level_sync import LevelSync
 from config import (
     DEFAULT_CONFIG, app_data_dir, clean_app_list, clean_app_volumes, clean_overlay_style, clean_stages, config_path,
@@ -607,6 +610,8 @@ class GDQuietWebApp:
         self._stats_last_flush = 0.0
 
         self.difficulty_icons = DifficultyIcons(app_data_dir())
+        # Difficulty and stars by level ID, for levels not read from game memory.
+        self.level_lookup = LevelLookup(app_data_dir())
         self.auth = DiscordAuth(app_data_dir() / "session.bin")
         self.auth.load()
         self._merge_duplicate_levels(reason="startup")
@@ -2078,9 +2083,12 @@ class GDQuietWebApp:
             "switched off" if isinstance(profile, dict) else "not saved",
             "; watching turned on" if watch_turned_on else "",
         )
-        if not level_is_on and self._pause_auto_watching(
+        paused = not level_is_on and self._pause_auto_watching(
             f"Watching paused: {self._active_level_name} isn't switched on."
-        ):
+        )
+        # After the pause above: a looked-up difficulty can switch the level on again.
+        self._look_up_level_online(key, name_and_id[1], difficulty, profile)
+        if paused:
             return
         if added and start_pct is not None:
             self._footer_message = (
@@ -2099,6 +2107,65 @@ class GDQuietWebApp:
             if self._level_allows_mute():
                 self._apply_mute_state(True, force_reapply=True)
             else:
+                self._apply_mute_state(False)
+
+    def _look_up_level_online(
+        self, key: str, level_id: Any, difficulty: str | None, profile: Any,
+    ) -> None:
+        """No difficulty from game memory: ask GD's level server by the level's ID
+        (see level_lookup.py), when "Look up difficulty online" is on."""
+        if difficulty or not level_id:
+            return
+        if isinstance(profile, dict) and profile.get("difficulty"):
+            return
+        with self.cfg_lock:
+            if not self.cfg.get("online_level_lookup", True):
+                return
+        try:
+            self.level_lookup.request(level_id, lambda info: self._on_level_looked_up(key, info))
+        except Exception as exc:
+            log().warning("Level lookup failed: %s", exc)
+
+    def _on_level_looked_up(self, key: str, info: dict[str, Any]) -> None:
+        """A level's difficulty and stars arrived (from the lookup's own thread)."""
+        difficulty = str(info.get("difficulty") or "")
+        if difficulty not in DIFFICULTIES and difficulty != "unrated":
+            return
+        stars = info.get("stars")
+        changed = turned_on = False
+        start_pct: float | None = None
+        with self.cfg_lock:
+            profiles = dict(self.cfg.get("level_profiles") or {})
+            profile = profiles.get(key)
+            if isinstance(profile, dict) and not profile.get("difficulty"):
+                updated = dict(profile)
+                updated["difficulty"] = difficulty
+                if isinstance(stars, int) and stars > 0 and not updated.get("stars"):
+                    updated["stars"] = stars
+                # Like a level added from game memory: "Starting % by difficulty" sets it up.
+                if updated.get("auto_added") and updated.get("mute_at_percent") is None and not updated.get("enabled"):
+                    start_pct = self._starting_percent(difficulty)
+                    if start_pct is not None:
+                        updated["mute_at_percent"] = start_pct
+                        updated["enabled"] = True
+                profiles[key] = updated
+                self.cfg["level_profiles"] = profiles
+                changed = True
+                if start_pct is not None and key == self._active_level_key:
+                    turned_on = self._apply_enabled_level(updated)
+        if key == self._active_level_key and not self._active_level_difficulty:
+            self._active_level_difficulty = difficulty
+        if changed:
+            self._save_cfg()
+            log().info(
+                "Looked up %s online: %s%s", key, DIFFICULTY_NAMES.get(difficulty, difficulty),
+                f", muting at {start_pct:g}%" if start_pct is not None else "",
+            )
+        if start_pct is not None and key == self._active_level_key:
+            self._footer_message = (
+                f"Added {self._active_level_name} ({DIFFICULTY_NAMES.get(difficulty, difficulty)}), muting at {start_pct:g}%."
+            )
+            if turned_on and self.current_want_mute and not self._level_allows_mute():
                 self._apply_mute_state(False)
 
     # ---- Levels page ----
@@ -2474,6 +2541,36 @@ class GDQuietWebApp:
     def sync_levels_now(self) -> dict[str, Any]:
         self.level_sync.request_sync()
         return self.get_state()
+
+    REPORT_KINDS = ("lag", "crash", "bug", "other")
+
+    def send_report(self, kind: str, note: str) -> dict[str, Any]:
+        """"Send report" (Settings): the diagnostics text and the player's note, sent to
+        GD Quiet's Cloudflare helper. Only ever sent from this button."""
+        kind = kind if kind in self.REPORT_KINDS else "other"
+        note = str(note or "").strip()[:2000]
+        if not online_api.enabled():
+            return {"ok": False, "message": "Sending reports is turned off on this PC. Use Copy diagnostics instead."}
+        text = self.get_diagnostics()
+        # The log can name the Discord account ("Signed in as ..."): not needed to fix anything.
+        text = re.sub(r"Signed in as .+?\.(?=\s|$)", "Signed in as (name removed).", text)
+        try:
+            result = online_api.post_json(
+                online_api.REPORT_URL,
+                {"kind": kind, "app_version": APP_VERSION, "note": note, "report": text},
+                f"GDQuiet/{APP_VERSION}",
+            )
+        except urllib.error.HTTPError as exc:
+            if exc.code == 429:
+                return {"ok": False, "message": "You've sent a few reports already. Try again in an hour."}
+            log().warning("Sending a report failed: HTTP %s", exc.code)
+            return {"ok": False, "message": f"Couldn't send the report (error {exc.code}). Use Copy diagnostics instead."}
+        except Exception as exc:
+            log().warning("Sending a report failed: %s", exc)
+            return {"ok": False, "message": "Couldn't send the report. Check your internet, or use Copy diagnostics."}
+        report_id = str((result or {}).get("id") or "") if isinstance(result, dict) else ""
+        log().info("Sent a %s report%s", kind, f" ({report_id})" if report_id else "")
+        return {"ok": True, "message": f"Sent. Thanks! Report ID: {report_id}" if report_id else "Sent. Thanks!"}
 
     def get_diagnostics(self) -> str:
         """Text for the "Copy diagnostics" button: settings, state and recent events."""
@@ -4739,6 +4836,9 @@ class WebApi:
 
     def get_diagnostics(self) -> str:
         return self._app.get_diagnostics()
+
+    def send_report(self, kind: str, note: str) -> dict[str, Any]:
+        return self._app.send_report(kind, note)
 
     def discord_sign_in(self) -> dict[str, Any]:
         return self._app.discord_sign_in()

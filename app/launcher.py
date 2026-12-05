@@ -54,12 +54,18 @@ from pathlib import Path
 from typing import Any, Callable
 
 # Raise this whenever this file changes: GD Quiet replaces an older launcher with the new one.
-LAUNCHER_VERSION = 3
+LAUNCHER_VERSION = 4
 
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=30"
 DOWNLOAD_PREFIX = f"https://github.com/{GITHUB_REPO}/releases/download/"
 DOWNLOAD_PAGE = f"https://github.com/{GITHUB_REPO}/releases/download/installer/GDQuiet-Setup.exe"
+# GD Quiet's Cloudflare helper (cloudflare/ in the repo): the release list and the app
+# zip without GitHub's 60-checks-an-hour limit. GitHub is always the backup, and the
+# zip must still match GitHub's SHA-256. Same address as app/online_api.py.
+API_BASE = "https://gdquiet-api.kodymcmonagle808.workers.dev"
+API_RELEASES_URL = f"{API_BASE}/v1/releases"
+API_DOWNLOAD_PREFIX = f"{API_BASE}/dl/"
 APP_ASSET = "GDQuiet-App.zip"
 APP_EXE = "GDQuietApp.exe"
 VERSION_FILE = "version.txt"
@@ -205,15 +211,31 @@ def pick_release(releases: Any, installed: str | None, betas: bool, target_tag: 
     url = str(asset.get("browser_download_url") or "")
     if not digest.lower().startswith("sha256:") or not url.startswith(DOWNLOAD_PREFIX):
         return None   # nothing to check it against, or not from this project: don't install
+    mirror = str(asset.get("mirror_url") or "")
     return {
         "version": tag.lstrip("vV"),
         "url": url,
+        "mirror": mirror if mirror.startswith(API_DOWNLOAD_PREFIX) else "",
         "sha256": digest[7:].strip().lower(),
         "size": int(asset.get("size") or 0),
     }
 
 
+def _api_enabled() -> bool:
+    return not os.environ.get("GDQUIET_NO_ONLINE_API")
+
+
 def fetch_releases(timeout_s: float = CHECK_TIMEOUT_S) -> list[Any]:
+    """The release list: from GD Quiet's Cloudflare helper, else from GitHub."""
+    if _api_enabled():
+        try:
+            req = urllib.request.Request(API_RELEASES_URL, headers={"Accept": "application/json", "User-Agent": "GDQuiet-Launcher"})
+            with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            if isinstance(data, list) and data:
+                return data
+        except Exception:
+            pass   # GitHub below
     req = urllib.request.Request(
         RELEASES_URL, headers={"Accept": "application/vnd.github+json", "User-Agent": "GDQuiet-Launcher"}
     )
@@ -223,12 +245,25 @@ def fetch_releases(timeout_s: float = CHECK_TIMEOUT_S) -> list[Any]:
 
 
 def download(update: dict[str, Any], dest: Path, progress: Callable[[int, int], None] | None = None) -> Path:
-    """Download the app zip and check its size and SHA-256. Raises LaunchError."""
+    """Download the app zip (from the Cloudflare helper if it has it, else GitHub)
+    and check its size and SHA-256. Raises LaunchError."""
+    mirror = str(update.get("mirror") or "")
+    if mirror.startswith(API_DOWNLOAD_PREFIX) and _api_enabled():
+        try:
+            return _download_from(mirror, update, dest, progress)
+        except LaunchError:
+            pass   # GitHub below
+    return _download_from(str(update["url"]), update, dest, progress)
+
+
+def _download_from(
+    url: str, update: dict[str, Any], dest: Path, progress: Callable[[int, int], None] | None
+) -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_suffix(".part")
     hasher, done = hashlib.sha256(), 0
     total = int(update.get("size") or 0)
-    req = urllib.request.Request(update["url"], headers={"User-Agent": "GDQuiet-Launcher"})
+    req = urllib.request.Request(url, headers={"User-Agent": "GDQuiet-Launcher"})
     try:
         with urllib.request.urlopen(req, timeout=DOWNLOAD_TIMEOUT_S) as resp, part.open("wb") as out:
             total = total or int(resp.headers.get("Content-Length") or 0)

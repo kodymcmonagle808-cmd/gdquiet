@@ -5,6 +5,8 @@
 - No log file is written.
 - GDQUIET_NO_GAME_ACCESS stops background readers (the Processing tab's FPS
   monitor, the difficulty faces) from opening a Geometry Dash that's running.
+- GDQUIET_NO_ONLINE_API keeps update checks off GD Quiet's Cloudflare helper
+  (tests that mock GitHub see only GitHub; online_api tests turn it back on).
 """
 
 import os
@@ -15,3 +17,4 @@ if not os.environ.get("GDQUIET_TEST_APPDATA"):
 os.environ["APPDATA"] = os.environ["GDQUIET_TEST_APPDATA"]
 os.environ["GDQUIET_NO_LOG_FILE"] = "1"
 os.environ["GDQUIET_NO_GAME_ACCESS"] = "1"
+os.environ["GDQUIET_NO_ONLINE_API"] = "1"

@@ -815,3 +815,10 @@ ol.steps code{font-family:var(--mono);font-size:11.5px;color:var(--accent-ink);b
 #rec-steps:not([hidden]) + #game-audio-row{border-top:1px solid var(--line);margin-top:2px;padding-top:12px}
 #game-audio-row{align-items:flex-start;padding-bottom:12px}
 #game-audio-row > .toggle{margin-top:2px}
+/* Settings: Report a problem */
+.report-desc{font-size:11.5px;color:var(--muted);line-height:1.5;margin:0 0 9px}
+.report-row{display:flex;gap:8px;align-items:center}
+.report-row .report-kind{width:104px;flex:none}
+.report-row .report-note{flex:1;min-width:0;text-align:left}
+.report-status{font-size:11.5px;color:var(--muted);margin-top:7px;min-height:15px}
+.report-status.ok{color:var(--accent-ink)}

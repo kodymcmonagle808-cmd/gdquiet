@@ -1,0 +1,19 @@
+# GD Quiet's online helper. Deploy from this folder with: npx wrangler deploy
+name = "gdquiet-api"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "gdquiet"
+database_id = "e25b0d29-e5a1-41e1-821e-1be92bebca27"
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "gdquiet-files"
+
+# Secrets (not in this file):
+#   REPORT_SALT   random text for hashing reporters' addresses (rate limiting only)
+#   PUBLISH_KEY   lets the release workflow push the release list and files
+#   GITHUB_TOKEN  optional: a read-only token raises GitHub's limit for the release list

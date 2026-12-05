@@ -1,0 +1,299 @@
+// GD Quiet's online helper (Cloudflare Worker).
+//
+//   GET  /v1/releases          GitHub's release list, cached (each asset gets a mirror_url)
+//   GET  /v1/releases/latest   the newest stable release, same shape as GitHub's /releases/latest
+//   GET  /dl/<tag>/<file>      a release file from R2; the first request copies it from GitHub
+//   POST /v1/report            a lag/crash report the player chose to send (stored in D1)
+//
+//   POST /v1/admin/releases    the release workflow pushes GitHub's release list  } Bearer
+//   PUT  /v1/admin/file/<sha>  the release workflow uploads a release file         } PUBLISH_KEY
+//
+// GitHub rate-limits Cloudflare's shared addresses, so the list normally comes
+// from the release workflow's push; asking GitHub directly is only a backup.
+//
+// The app and launcher always fall back to GitHub, and check every download
+// against GitHub's SHA-256, so this Worker being down never stops anything.
+
+const REPO = "kodymcmonagle808-cmd/gdquiet";
+const GITHUB_API = `https://api.github.com/repos/${REPO}/releases?per_page=100`;
+const DOWNLOAD_PREFIX = `https://github.com/${REPO}/releases/download/`;
+const MIRRORED_FILES = new Set(["GDQuiet-App.zip", "GDQuiet-Setup.exe"]);
+const MAX_FILE_BYTES = 300 * 1024 * 1024;
+
+const RELEASES_KEY = "cache/releases.json";   // last good release list, in R2 (shared by every location)
+const RELEASES_FRESH_S = 300;                 // ask GitHub at most every 5 minutes
+const PUSHED_FRESH_S = 6 * 3600;              // a list the release workflow pushed is trusted this long
+const EDGE_CACHE_S = 60;
+
+const REPORT_MAX_BYTES = 200 * 1024;
+const REPORTS_PER_HOUR = 5;
+
+const VERSION_TAG = /^v\d+(\.\d+)*(-[0-9A-Za-z.-]+)?$/;
+
+export default {
+  async fetch(request, env, ctx) {
+    try {
+      return await route(request, env, ctx);
+    } catch (err) {
+      return json({ error: "internal", detail: String(err && err.message || err) }, 500);
+    }
+  },
+};
+
+async function route(request, env, ctx) {
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/\/+$/, "") || "/";
+  const method = request.method;
+
+  if (path === "/" && method === "GET") return json({ ok: true, service: "gdquiet-api" });
+  if (path === "/v1/releases" && method === "GET") return releasesResponse(url, env, ctx, false);
+  if (path === "/v1/releases/latest" && method === "GET") return releasesResponse(url, env, ctx, true);
+
+  let m = path.match(/^\/dl\/([^/]+)\/([^/]+)$/);
+  if (m && (method === "GET" || method === "HEAD")) return download(decodeURIComponent(m[1]), decodeURIComponent(m[2]), env, ctx, method);
+
+  if (path === "/v1/report" && method === "POST") return report(request, env);
+
+  if (path === "/v1/admin/releases" && method === "POST") return pushReleases(request, env);
+  m = path.match(/^\/v1\/admin\/file\/([0-9a-f]{64})$/);
+  if (m && method === "PUT") return uploadFile(m[1], request, env);
+
+  return json({ error: "not found" }, 404);
+}
+
+// ---------------------------------------------------------------- releases
+
+async function fetchGithubReleases(env) {
+  const headers = { "Accept": "application/vnd.github+json", "User-Agent": "GDQuiet-API" };
+  if (env.GITHUB_TOKEN) headers["Authorization"] = `Bearer ${env.GITHUB_TOKEN}`;
+  const resp = await fetch(GITHUB_API, { headers });
+  if (!resp.ok) throw new Error(`GitHub ${resp.status}`);
+  const data = await resp.json();
+  if (!Array.isArray(data)) throw new Error("GitHub sent something unexpected");
+  return data;
+}
+
+/** The release list: from R2 if it's fresh, else from GitHub (R2's copy if GitHub fails). */
+async function releaseList(env, ctx) {
+  const stored = await env.FILES.get(RELEASES_KEY);
+  let cached = null;
+  if (stored) {
+    try { cached = await stored.json(); } catch (_) { cached = null; }
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const fresh = cached && cached.pushed ? PUSHED_FRESH_S : RELEASES_FRESH_S;
+  if (cached && Array.isArray(cached.releases) && now - (cached.at || 0) < fresh) {
+    return cached.releases;
+  }
+  try {
+    const releases = await fetchGithubReleases(env);
+    ctx.waitUntil(env.FILES.put(RELEASES_KEY, JSON.stringify({ at: now, releases }), {
+      httpMetadata: { contentType: "application/json" },
+    }));
+    return releases;
+  } catch (err) {
+    if (cached && Array.isArray(cached.releases)) return cached.releases;   // GitHub down or rate-limited
+    throw err;
+  }
+}
+
+function withMirrors(releases, origin) {
+  return releases.map((release) => ({
+    ...release,
+    assets: (release.assets || []).map((asset) =>
+      MIRRORED_FILES.has(asset.name)
+        ? { ...asset, mirror_url: `${origin}/dl/${encodeURIComponent(release.tag_name)}/${encodeURIComponent(asset.name)}` }
+        : asset
+    ),
+  }));
+}
+
+function versionKey(tag) {
+  const [main, pre] = String(tag).replace(/^[vV]/, "").split("-", 2);
+  return { parts: main.split(".").map((n) => parseInt(n, 10) || 0), pre: pre || null };
+}
+
+function compareTags(a, b) {
+  const x = versionKey(a), y = versionKey(b);
+  for (let i = 0; i < Math.max(x.parts.length, y.parts.length); i++) {
+    const d = (x.parts[i] || 0) - (y.parts[i] || 0);
+    if (d) return d;
+  }
+  if (x.pre === y.pre) return 0;
+  if (x.pre === null) return 1;   // 6.6.3 is newer than 6.6.3-beta1
+  if (y.pre === null) return -1;
+  return x.pre < y.pre ? -1 : 1;
+}
+
+function latestStable(releases) {
+  let best = null;
+  for (const r of releases) {
+    if (!r || r.draft || r.prerelease || !VERSION_TAG.test(String(r.tag_name || ""))) continue;
+    if (!best || compareTags(r.tag_name, best.tag_name) > 0) best = r;
+  }
+  return best;
+}
+
+async function releasesResponse(url, env, ctx, latestOnly) {
+  const cache = caches.default;
+  const cacheKey = new Request(url.origin + url.pathname, { method: "GET" });
+  const hit = await cache.match(cacheKey);
+  if (hit) return hit;
+
+  const releases = withMirrors(await releaseList(env, ctx), url.origin);
+  let body;
+  if (latestOnly) {
+    body = latestStable(releases);
+    if (!body) return json({ error: "no release" }, 404);
+  } else {
+    body = releases;
+  }
+  const resp = json(body, 200, { "Cache-Control": `public, max-age=${EDGE_CACHE_S}` });
+  ctx.waitUntil(cache.put(cacheKey, resp.clone()));
+  return resp;
+}
+
+// ---------------------------------------------------------------- downloads
+
+async function download(tag, name, env, ctx, method) {
+  if (!MIRRORED_FILES.has(name)) return json({ error: "not found" }, 404);
+  const releases = await releaseList(env, ctx);
+  const release = releases.find((r) => r && r.tag_name === tag && !r.draft);
+  const asset = release && (release.assets || []).find((a) => a && a.name === name);
+  if (!asset) return json({ error: "not found" }, 404);
+
+  const github = String(asset.browser_download_url || "");
+  const digest = String(asset.digest || "").toLowerCase();
+  if (!github.startsWith(DOWNLOAD_PREFIX) || !digest.startsWith("sha256:")) return Response.redirect(github || `https://github.com/${REPO}/releases`, 302);
+
+  // Stored by content, so a rebuilt file (the permanent installer) never serves an old copy.
+  const key = `assets/${digest.slice(7)}`;
+  const object = method === "HEAD" ? await env.FILES.head(key) : await env.FILES.get(key);
+  if (object) {
+    const headers = new Headers({
+      "Content-Type": "application/octet-stream",
+      "Content-Disposition": `attachment; filename="${name}"`,
+      "Content-Length": String(object.size),
+      "Cache-Control": "public, max-age=31536000, immutable",
+      "X-GDQuiet-Source": "r2",
+    });
+    return new Response(method === "HEAD" ? null : object.body, { headers });
+  }
+  // Not copied yet: send this download to GitHub and copy the file meanwhile.
+  if ((asset.size || 0) > 0 && asset.size <= MAX_FILE_BYTES) ctx.waitUntil(mirror(github, key, asset.size, env));
+  return Response.redirect(github, 302);
+}
+
+async function mirror(github, key, size, env) {
+  if (await env.FILES.head(key)) return;
+  const resp = await fetch(github, { headers: { "User-Agent": "GDQuiet-API" }, redirect: "follow" });
+  if (!resp.ok || !resp.body) return;
+  const length = Number(resp.headers.get("Content-Length") || size);
+  if (length !== size) return;
+  // R2 needs the length up front; FixedLengthStream also refuses a short or long body.
+  const { readable, writable } = new FixedLengthStream(length);
+  const pumping = resp.body.pipeTo(writable);
+  await env.FILES.put(key, readable, { httpMetadata: { contentType: "application/octet-stream" } });
+  await pumping;
+}
+
+// ---------------------------------------------------------------- reports
+
+async function sha256Hex(text) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function clip(value, max) {
+  return typeof value === "string" ? value.slice(0, max) : "";
+}
+
+async function report(request, env) {
+  const length = Number(request.headers.get("Content-Length") || 0);
+  if (length > REPORT_MAX_BYTES) return json({ error: "too big" }, 413);
+  const raw = await request.text();
+  if (raw.length > REPORT_MAX_BYTES) return json({ error: "too big" }, 413);
+  let data;
+  try { data = JSON.parse(raw); } catch (_) { return json({ error: "bad json" }, 400); }
+  if (!data || typeof data !== "object") return json({ error: "bad json" }, 400);
+
+  const kind = ["lag", "crash", "bug", "other"].includes(data.kind) ? data.kind : "other";
+  const text = clip(data.report, REPORT_MAX_BYTES);
+  if (!text.trim()) return json({ error: "empty report" }, 400);
+
+  // Only a salted hash of the address is kept, and only to stop floods.
+  const ip = request.headers.get("CF-Connecting-IP") || "";
+  const sender = await sha256Hex(`${env.REPORT_SALT || "gdquiet"}|${ip}`);
+  const now = Math.floor(Date.now() / 1000);
+  const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM reports WHERE sender = ? AND created_at > ?")
+    .bind(sender, now - 3600).first();
+  if (recent && recent.n >= REPORTS_PER_HOUR) return json({ error: "too many reports, try again later" }, 429);
+
+  const id = crypto.randomUUID();
+  await env.DB.prepare(
+    "INSERT INTO reports (id, created_at, kind, app_version, note, report, country, sender) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+  ).bind(
+    id, now, kind, clip(data.app_version, 40), clip(data.note, 2000), text,
+    clip(request.cf && request.cf.country, 4), sender,
+  ).run();
+  return json({ ok: true, id: id.slice(0, 8) });
+}
+
+// ---------------------------------------------------------------- admin (release workflow)
+
+async function authorized(request, env) {
+  const given = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+  if (!env.PUBLISH_KEY || !given) return false;
+  // Compare hashes, so the time taken says nothing about the key.
+  return (await sha256Hex(given)) === (await sha256Hex(env.PUBLISH_KEY));
+}
+
+async function pushReleases(request, env) {
+  if (!(await authorized(request, env))) return json({ error: "unauthorized" }, 401);
+  let releases;
+  try { releases = await request.json(); } catch (_) { return json({ error: "bad json" }, 400); }
+  if (!Array.isArray(releases)) return json({ error: "expected a list" }, 400);
+  const now = Math.floor(Date.now() / 1000);
+  await env.FILES.put(RELEASES_KEY, JSON.stringify({ at: now, pushed: true, releases }), {
+    httpMetadata: { contentType: "application/json" },
+  });
+  return json({ ok: true, releases: releases.length });
+}
+
+/** Store a release file under its SHA-256, checking it really has that hash. */
+async function uploadFile(sha, request, env) {
+  if (!(await authorized(request, env))) return json({ error: "unauthorized" }, 401);
+  const key = `assets/${sha}`;
+  if (await env.FILES.head(key)) return json({ ok: true, stored: "already" });
+  const length = Number(request.headers.get("Content-Length") || 0);
+  if (!length || length > MAX_FILE_BYTES || !request.body) return json({ error: "bad length" }, 400);
+  const pending = `pending/${sha}-${crypto.randomUUID()}`;
+  const [toStore, toHash] = request.body.tee();
+  const digest = new crypto.DigestStream("SHA-256");
+  const fixed = new FixedLengthStream(length);
+  const hashing = toHash.pipeTo(digest);
+  const piping = toStore.pipeTo(fixed.writable);
+  await env.FILES.put(pending, fixed.readable, { httpMetadata: { contentType: "application/octet-stream" } });
+  await Promise.all([piping, hashing]);
+  const got = [...new Uint8Array(await digest.digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  if (got !== sha) {
+    await env.FILES.delete(pending);
+    return json({ error: "sha256 mismatch" }, 400);
+  }
+  // R2 has no rename: copy by streaming the checked object to its final key.
+  const checked = await env.FILES.get(pending);
+  await env.FILES.put(key, checked.body, { httpMetadata: { contentType: "application/octet-stream" } });
+  await env.FILES.delete(pending);
+  return json({ ok: true, stored: "new" });
+}
+
+// ---------------------------------------------------------------- helpers
+
+function json(body, status = 200, headers = {}) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json; charset=utf-8", ...headers },
+  });
+}
+
+export { compareTags, latestStable };

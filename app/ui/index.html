@@ -1084,12 +1084,16 @@
                   <button type="button" class="toggle" data-bool-key="level_auto_add" aria-label="Auto-add levels"></button>
                 </div>
                 <div class="togrow" id="set-demons-only-row" hidden>
-                  <div><span>Only mute on demons</span><span class="sub-desc">Levels that aren't demons never mute. Needs level reading on the Game memory tab to know a level's difficulty; until it's known, levels mute as usual.</span></div>
+                  <div><span>Only mute on demons</span><span class="sub-desc">Levels that aren't demons never mute. Needs level reading on the Game memory tab, or Look up difficulty online, to know a level's difficulty; until it's known, levels mute as usual.</span></div>
                   <button type="button" class="toggle" data-bool-key="level_demons_only" aria-label="Only mute on demons"></button>
                 </div>
                 <div class="togrow" id="set-diff-start-row" hidden>
-                  <div><span>Starting % by difficulty</span><span class="sub-desc">Auto-added levels get the % below for their difficulty and start switched on. Leave a box empty for no %. Needs level reading on the Game memory tab.</span></div>
+                  <div><span>Starting % by difficulty</span><span class="sub-desc">Auto-added levels get the % below for their difficulty and start switched on. Leave a box empty for no %. Needs level reading on the Game memory tab, or Look up difficulty online.</span></div>
                   <button type="button" class="toggle" data-bool-key="level_difficulty_start" aria-label="Starting percent by difficulty"></button>
+                </div>
+                <div class="togrow" id="set-online-lookup-row" hidden>
+                  <div><span>Look up difficulty online</span><span class="sub-desc">Without game memory, asks Geometry Dash's level server for a level's difficulty and stars by its ID (once per level). Only the level ID is sent.</span></div>
+                  <button type="button" class="toggle" data-bool-key="online_level_lookup" aria-label="Look up difficulty online"></button>
                 </div>
                 <div class="diff-pcts" id="set-diff-pcts" hidden></div>
               </div>
@@ -1212,6 +1216,19 @@
                 <button type="button" class="btn ghost sm" id="copy-diag-btn">Copy diagnostics</button>
                 <button type="button" class="btn danger sm" id="reset-defaults-btn">Reset to defaults</button>
               </div>
+            </div>
+          </div>
+
+          <div class="panel-group">
+            <div class="panel-title">Report a problem</div>
+            <div class="panel pad">
+              <p class="report-desc">Sends the same text as Copy diagnostics (settings, levels and recent events, with folder paths and your Discord name taken out) plus your note to GD Quiet's developer. Nothing is sent until you click Send report.</p>
+              <div class="report-row">
+                <div class="select-sm report-kind"><select class="inp" id="report-kind" aria-label="Kind of problem"><option value="lag">Lag</option><option value="crash">Crash</option><option value="bug">Bug</option><option value="other">Other</option></select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg></div>
+                <input class="inp report-note" id="report-note" maxlength="2000" placeholder="What happened? (optional)" aria-label="What happened" />
+                <button type="button" class="btn sm" id="send-report-btn">Send report</button>
+              </div>
+              <div class="report-status" id="report-status" role="status"></div>
             </div>
           </div>
         </div>

@@ -53,6 +53,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "level_label_enabled": True,
     "level_label_region": None,
     "level_auto_add": True,
+    # Ask Geometry Dash's level server for a level's difficulty and stars by its ID,
+    # when game memory isn't reading them (level_lookup.py).
+    "online_level_lookup": True,
     # Levels tab: list startpos copies under the level they're a copy of (off until turned on).
     "level_group_startpos": False,
     "level_only_mute": False,

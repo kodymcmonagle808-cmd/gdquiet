@@ -13,15 +13,15 @@ import urllib.request
 from dataclasses import dataclass
 from functools import cmp_to_key
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
-APP_VERSION = "6.6.3"
+import online_api
+
+APP_VERSION = "6.6.4"
 PATCH_NOTES = """
-- Much less lag: GD Quiet reads the screen less often (every 30 ms while playing, 200 ms in the menus, instead of 15 and 45 ms) and never keeps a CPU core busy, so it no longer slows Geometry Dash down on slower PCs
-- In the menus it no longer reads the whole top of the screen twice every frame
-- Game memory: the big search for Geometry Dash's data is done once and shared, instead of once by each part of GD Quiet, and if it can't find it, it tries less and less often instead of every 5 seconds
-- Game memory "Fast" % reading now reads every 10 ms instead of every 4 ms (still faster than the game draws)
-- While GD Quiet is minimized or in the tray, its window stops refreshing itself 25 times a second
+- Updates are more reliable: GD Quiet now checks for and downloads updates through its own server first, so busy networks (school, LAN cafes, shared Wi-Fi) no longer get blocked by GitHub's limit. Every download is still checked against GitHub's fingerprint, and GitHub is used whenever the server can't answer
+- New "Report a problem" in Settings: sends your diagnostics and a note straight to the developer (nothing is sent until you click Send report)
+- New "Look up difficulty online" (Settings, level detection): without game memory, a level's difficulty and stars are looked up by its ID once, so "Only mute on demons" and "Starting % by difficulty" work with the screen too
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
@@ -51,6 +51,8 @@ class UpdateInfo:
     release_notes: str
     is_installer: bool = False
     is_downgrade: bool = False
+    # The same file from GD Quiet's Cloudflare helper (tried first; GitHub is the backup).
+    mirror_url: str = ""
 
 
 def parse_version(version_str: str) -> tuple[int, ...]:
@@ -229,7 +231,20 @@ def combined_release_notes(
     return "\n\n".join(parts)
 
 
+def _from_helper(url: str, current_version: str) -> Any:
+    """Release info from GD Quiet's Cloudflare helper, or None to ask GitHub."""
+    if not online_api.enabled():
+        return None
+    try:
+        return online_api.get_json(url, f"GDQuiet/{current_version}")
+    except Exception:
+        return None
+
+
 def _fetch_release_list(current_version: str, timeout_s: float) -> list | None:
+    helped = _from_helper(online_api.RELEASES_URL, current_version)
+    if isinstance(helped, list):
+        return helped
     req = urllib.request.Request(
         RELEASES_LIST_API_URL,
         headers={"Accept": "application/vnd.github+json", "User-Agent": f"GDQuiet/{current_version}"},
@@ -272,9 +287,16 @@ def check_for_update(
             "User-Agent": f"GDQuiet/{current_version}",
         },
     )
+    # GD Quiet's Cloudflare helper first (GitHub allows 60 checks an hour per address).
+    helped = _from_helper(online_api.RELEASES_URL if include_prereleases else online_api.LATEST_URL, current_version)
     try:
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        if (isinstance(helped, list) and include_prereleases) or (
+            isinstance(helped, dict) and helped.get("tag_name") and not include_prereleases
+        ):
+            data = helped
+        else:
+            with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         if not include_prereleases and exc.code in (403, 429):
             fallback = _fallback_latest_from_web(current_version, timeout_s)
@@ -335,6 +357,9 @@ def check_for_update(
         )
 
     download_url = str(asset.get("browser_download_url") or "")
+    mirror_url = str(asset.get("mirror_url") or "")
+    if not online_api.is_mirror_url(mirror_url):
+        mirror_url = ""
     asset_name = str(asset.get("name") or "GDQuiet-Setup.exe")
     size_bytes = _as_int(asset.get("size"))
     digest = str(asset.get("digest") or "").strip()
@@ -359,6 +384,7 @@ def check_for_update(
         sha256=sha256,
         release_notes=release_notes,
         is_installer=_is_installer_asset_name(asset_name),
+        mirror_url=mirror_url,
     )
 
 
@@ -390,6 +416,7 @@ def check_latest_stable_release(
         release_notes=info.release_notes,
         is_installer=info.is_installer,
         is_downgrade=can_downgrade,
+        mirror_url=info.mirror_url,
     )
 
 
@@ -439,13 +466,29 @@ def download_update(
     progress_cb: Callable[[int, int], None] | None = None,
     timeout_s: float = 30.0,
 ) -> Path:
+    """Download the update: from GD Quiet's Cloudflare helper when it has it, else
+    GitHub. Either way the file must match GitHub's SHA-256."""
     if not update.download_url.startswith("https://"):
         raise UpdateError("Invalid release download URL.")
+    if update.mirror_url and update.sha256 and online_api.enabled() and online_api.is_mirror_url(update.mirror_url):
+        try:
+            return _download_from(update.mirror_url, update, target_exe, progress_cb, timeout_s)
+        except UpdateError:
+            pass   # GitHub below
+    return _download_from(update.download_url, update, target_exe, progress_cb, timeout_s)
 
+
+def _download_from(
+    url: str,
+    update: UpdateInfo,
+    target_exe: Path,
+    progress_cb: Callable[[int, int], None] | None,
+    timeout_s: float,
+) -> Path:
     is_inst = bool(update.is_installer) or _is_installer_asset_name(update.asset_name)
     staged = _choose_staging_path(target_exe, update.latest_version, is_installer=is_inst)
     req = urllib.request.Request(
-        update.download_url,
+        url,
         headers={"User-Agent": f"GDQuiet/{update.current_version}"},
     )
 
