@@ -789,57 +789,6 @@
 
             <div class="panel-group">
               <div class="panel-head-row">
-                <div class="panel-title">Look</div>
-                <button type="button" class="btn ghost sm" id="ov-reset-btn">Reset look</button>
-              </div>
-              <div class="panel pad ov-look" id="ov-look">
-                <div class="ov-row">
-                  <span class="ov-label">Size</span>
-                  <div class="seg" id="ov-size" role="group" aria-label="Overlay size">
-                    <button type="button" data-size="full">Full <small>560 &times; 300</small></button>
-                    <button type="button" data-size="compact">Compact <small>360 &times; 150</small></button>
-                  </div>
-                </div>
-                <div class="ov-row">
-                  <span class="ov-label">Color</span>
-                  <div class="ov-swatches"><button type="button" class="ov-swatch" data-accent="#82d1e0" style="--sw:#82d1e0" title="Teal" aria-label="Teal"></button><button type="button" class="ov-swatch" data-accent="#4fb06d" style="--sw:#4fb06d" title="Green" aria-label="Green"></button><button type="button" class="ov-swatch" data-accent="#d9a441" style="--sw:#d9a441" title="Gold" aria-label="Gold"></button><button type="button" class="ov-swatch" data-accent="#d9625d" style="--sw:#d9625d" title="Red" aria-label="Red"></button><button type="button" class="ov-swatch" data-accent="#a78bfa" style="--sw:#a78bfa" title="Purple" aria-label="Purple"></button><button type="button" class="ov-swatch" data-accent="#f472b6" style="--sw:#f472b6" title="Pink" aria-label="Pink"></button><button type="button" class="ov-swatch" data-accent="#eceff4" style="--sw:#eceff4" title="White" aria-label="White"></button><label class="ov-swatch custom" title="Pick any color"><input type="color" id="ov-accent" aria-label="Overlay color" /></label></div>
-                </div>
-                <div class="ov-row">
-                  <span class="ov-label">Background</span>
-                  <input type="range" id="ov-bg" min="0" max="100" value="100" aria-label="Background opacity" />
-                  <span class="ov-bg-val" id="ov-bg-val">100%</span>
-                </div>
-                <div class="ov-label ov-show-label">Show</div>
-                <div class="ov-parts"><label class="ov-part"><input type="checkbox" data-ov-part="show_percent" /> <span>Percent</span></label><label class="ov-part"><input type="checkbox" data-ov-part="show_bar" /> <span>Progress bar</span></label><label class="ov-part"><input type="checkbox" data-ov-part="show_level" /> <span>Level name</span></label><label class="ov-part"><input type="checkbox" data-ov-part="show_difficulty" /> <span>Difficulty</span></label><label class="ov-part"><input type="checkbox" data-ov-part="show_best" /> <span>Best %</span></label><label class="ov-part"><input type="checkbox" data-ov-part="show_attempts" /> <span>Attempts</span></label><label class="ov-part"><input type="checkbox" data-ov-part="show_state" /> <span>Muted / clear state</span></label><label class="ov-part"><input type="checkbox" data-ov-part="show_threshold" /> <span>Threshold</span></label><label class="ov-part"><input type="checkbox" data-ov-part="show_controls" /> <span>Buttons (pause, threshold)</span></label></div>
-              </div>
-            </div>
-          </div>
-
-          <div class="stack">
-            <div class="panel-group">
-              <div class="panel-head-row">
-                <div class="panel-title">Preview</div>
-                <span class="ov-hint" id="ov-preview-hint">Live: this is what OBS shows</span>
-              </div>
-              <div class="panel pad">
-                <div class="ov-stage" id="ov-stage">
-                  <iframe id="ov-frame" title="OBS overlay preview" tabindex="-1" hidden></iframe>
-                  <div class="ov-off" id="ov-off">
-                    <b>The overlay is off</b>
-                    <p>Turn it on to see the preview here and use it in OBS.</p>
-                    <button type="button" class="btn primary sm" id="ov-start-btn">Turn on the overlay</button>
-                  </div>
-                </div>
-                <p class="cap-note ov-howto">In OBS: <b>Sources</b> &rsaquo; <b>+</b> &rsaquo; <b>Browser</b>, paste the URL, and set the size shown under Size. Right-click it &rsaquo; <b>Interact</b> to use its buttons.</p>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="cols-cap split-row">
-          <div class="stack">
-            <div class="panel-group">
-              <div class="panel-head-row">
                 <div class="panel-title">Auto-clips</div>
                 <span class="okbadge off" id="clip-badge"><span class="dot"></span><span id="clip-badge-txt">Off</span></span>
               </div>
@@ -882,6 +831,49 @@
           <div class="stack">
             <div class="panel-group">
               <div class="panel-head-row">
+                <div class="panel-title">Preview</div>
+                <span class="ov-hint" id="ov-preview-hint">Live: this is what OBS shows</span>
+              </div>
+              <div class="panel pad">
+                <div class="ov-stage" id="ov-stage">
+                  <iframe id="ov-frame" title="OBS overlay preview" tabindex="-1" hidden></iframe>
+                  <div class="ov-off" id="ov-off">
+                    <b>The overlay is off</b>
+                    <p>Turn it on to see the preview here and use it in OBS.</p>
+                    <button type="button" class="btn primary sm" id="ov-start-btn">Turn on the overlay</button>
+                  </div>
+                </div>
+                <p class="cap-note ov-howto">In OBS: <b>Sources</b> &rsaquo; <b>+</b> &rsaquo; <b>Browser</b>, paste the URL, and set the size shown under Size. Right-click it &rsaquo; <b>Interact</b> to use its buttons.</p>
+              </div>
+            </div>
+            <div class="panel-group">
+              <div class="panel-head-row">
+                <div class="panel-title">Look</div>
+                <button type="button" class="btn ghost sm" id="ov-reset-btn">Reset look</button>
+              </div>
+              <div class="panel pad ov-look" id="ov-look">
+                <div class="ov-row">
+                  <span class="ov-label">Size</span>
+                  <div class="seg" id="ov-size" role="group" aria-label="Overlay size">
+                    <button type="button" data-size="full">Full <small>560 &times; 300</small></button>
+                    <button type="button" data-size="compact">Compact <small>360 &times; 150</small></button>
+                  </div>
+                </div>
+                <div class="ov-row">
+                  <span class="ov-label">Color</span>
+                  <div class="ov-swatches"><button type="button" class="ov-swatch" data-accent="#82d1e0" style="--sw:#82d1e0" title="Teal" aria-label="Teal"></button><button type="button" class="ov-swatch" data-accent="#4fb06d" style="--sw:#4fb06d" title="Green" aria-label="Green"></button><button type="button" class="ov-swatch" data-accent="#d9a441" style="--sw:#d9a441" title="Gold" aria-label="Gold"></button><button type="button" class="ov-swatch" data-accent="#d9625d" style="--sw:#d9625d" title="Red" aria-label="Red"></button><button type="button" class="ov-swatch" data-accent="#a78bfa" style="--sw:#a78bfa" title="Purple" aria-label="Purple"></button><button type="button" class="ov-swatch" data-accent="#f472b6" style="--sw:#f472b6" title="Pink" aria-label="Pink"></button><button type="button" class="ov-swatch" data-accent="#eceff4" style="--sw:#eceff4" title="White" aria-label="White"></button><label class="ov-swatch custom" title="Pick any color"><input type="color" id="ov-accent" aria-label="Overlay color" /></label></div>
+                </div>
+                <div class="ov-row">
+                  <span class="ov-label">Background</span>
+                  <input type="range" id="ov-bg" min="0" max="100" value="100" aria-label="Background opacity" />
+                  <span class="ov-bg-val" id="ov-bg-val">100%</span>
+                </div>
+                <div class="ov-label ov-show-label">Show</div>
+                <div class="ov-parts"><label class="ov-part"><input type="checkbox" data-ov-part="show_percent" /> <span>Percent</span></label><label class="ov-part"><input type="checkbox" data-ov-part="show_bar" /> <span>Progress bar</span></label><label class="ov-part"><input type="checkbox" data-ov-part="show_level" /> <span>Level name</span></label><label class="ov-part"><input type="checkbox" data-ov-part="show_difficulty" /> <span>Difficulty</span></label><label class="ov-part"><input type="checkbox" data-ov-part="show_best" /> <span>Best %</span></label><label class="ov-part"><input type="checkbox" data-ov-part="show_attempts" /> <span>Attempts</span></label><label class="ov-part"><input type="checkbox" data-ov-part="show_state" /> <span>Muted / clear state</span></label><label class="ov-part"><input type="checkbox" data-ov-part="show_threshold" /> <span>Threshold</span></label><label class="ov-part"><input type="checkbox" data-ov-part="show_controls" /> <span>Buttons (pause, threshold)</span></label></div>
+              </div>
+            </div>
+            <div class="panel-group">
+              <div class="panel-head-row">
                 <div class="panel-title">Auto-clip setup checklist</div>
                 <span class="okbadge off" id="clipcheck-badge"><span class="dot"></span><span id="clipcheck-badge-txt">0 of 0 done</span></span>
               </div>
@@ -892,6 +884,7 @@
             </div>
           </div>
         </div>
+
       </section>
 
       <section class="view" id="view-levels">
@@ -1098,6 +1091,51 @@
                 <div class="diff-pcts" id="set-diff-pcts" hidden></div>
               </div>
             </div>
+            <div class="panel-group">
+              <div class="panel-title">Window &amp; updates</div>
+              <div class="panel pad-rows">
+                <div class="togrow"><span>Always on top</span><button type="button" class="toggle" data-bool-key="always_on_top" aria-label="Always on top"></button></div>
+                <div class="togrow">
+                  <div><span>Start with Windows</span><span class="sub-desc">Opens GD Quiet minimized when you sign in, so muting is ready before you start Geometry Dash.</span></div>
+                  <button type="button" class="toggle" data-bool-key="start_with_windows" aria-label="Start with Windows"></button>
+                </div>
+                <div class="togrow"><span>Start minimized</span><button type="button" class="toggle" data-bool-key="start_minimized" aria-label="Start minimized"></button></div>
+                <div class="togrow"><span>Close to system tray</span><button type="button" class="toggle" data-bool-key="close_to_tray" aria-label="Close to system tray"></button></div>
+                <div class="togrow"><span>Automatically check for updates</span><button type="button" class="toggle" data-bool-key="auto_check_updates" aria-label="Automatically check for updates"></button></div>
+                <div class="togrow">
+                  <div><span>Beta updates (opt in)</span><span class="sub-desc">Receive prerelease beta versions when checking for updates.</span></div>
+                  <button type="button" class="toggle" data-bool-key="beta_updates" aria-label="Beta updates opt in"></button>
+                </div>
+                <div class="panel-foot-inner">
+                  <button type="button" class="btn ghost sm" id="settings-check-updates-btn">Check for updates now</button>
+                  <button type="button" class="btn ghost sm" id="settings-downgrade-btn" style="display:none">Downgrade to latest stable</button>
+                </div>
+                <p class="set-note" id="settings-beta-note" style="display:none"></p>
+              </div>
+            </div>
+            <div class="panel-group">
+              <div class="panel-title">Configuration file</div>
+              <div class="panel pad">
+                <div class="path-row">
+                  <div class="path" id="config-path-box"></div>
+                  <button type="button" class="btn ghost sm" id="open-config-btn">Open folder</button>
+                  <button type="button" class="btn ghost sm" id="copy-diag-btn">Copy diagnostics</button>
+                  <button type="button" class="btn danger sm" id="reset-defaults-btn">Reset to defaults</button>
+                </div>
+              </div>
+            </div>
+            <div class="panel-group">
+              <div class="panel-title">Report a problem</div>
+              <div class="panel pad">
+                <p class="report-desc">Sends the same text as Copy diagnostics (settings, levels and recent events, with folder paths and your Discord name taken out) plus your note to GD Quiet's developer. Nothing is sent until you click Send report.</p>
+                <div class="report-row">
+                  <div class="select-sm report-kind"><select class="inp" id="report-kind" aria-label="Kind of problem"><option value="lag">Lag</option><option value="crash">Crash</option><option value="bug">Bug</option><option value="other">Other</option></select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg></div>
+                  <input class="inp report-note" id="report-note" maxlength="2000" placeholder="What happened? (optional)" aria-label="What happened" />
+                  <button type="button" class="btn sm" id="send-report-btn">Send report</button>
+                </div>
+                <div class="report-status" id="report-status" role="status"></div>
+              </div>
+            </div>
           </div>
 
           <div class="stack">
@@ -1155,36 +1193,6 @@
                 </div>
               </div>
             </div>
-          </div>
-        </div>
-
-        <div class="cols-even split-row">
-          <div class="stack">
-            <div class="panel-group">
-              <div class="panel-title">Window &amp; updates</div>
-              <div class="panel pad-rows">
-                <div class="togrow"><span>Always on top</span><button type="button" class="toggle" data-bool-key="always_on_top" aria-label="Always on top"></button></div>
-                <div class="togrow">
-                  <div><span>Start with Windows</span><span class="sub-desc">Opens GD Quiet minimized when you sign in, so muting is ready before you start Geometry Dash.</span></div>
-                  <button type="button" class="toggle" data-bool-key="start_with_windows" aria-label="Start with Windows"></button>
-                </div>
-                <div class="togrow"><span>Start minimized</span><button type="button" class="toggle" data-bool-key="start_minimized" aria-label="Start minimized"></button></div>
-                <div class="togrow"><span>Close to system tray</span><button type="button" class="toggle" data-bool-key="close_to_tray" aria-label="Close to system tray"></button></div>
-                <div class="togrow"><span>Automatically check for updates</span><button type="button" class="toggle" data-bool-key="auto_check_updates" aria-label="Automatically check for updates"></button></div>
-                <div class="togrow">
-                  <div><span>Beta updates (opt in)</span><span class="sub-desc">Receive prerelease beta versions when checking for updates.</span></div>
-                  <button type="button" class="toggle" data-bool-key="beta_updates" aria-label="Beta updates opt in"></button>
-                </div>
-                <div class="panel-foot-inner">
-                  <button type="button" class="btn ghost sm" id="settings-check-updates-btn">Check for updates now</button>
-                  <button type="button" class="btn ghost sm" id="settings-downgrade-btn" style="display:none">Downgrade to latest stable</button>
-                </div>
-                <p class="set-note" id="settings-beta-note" style="display:none"></p>
-              </div>
-            </div>
-          </div>
-
-          <div class="stack">
             <div class="panel-group">
               <div class="panel-title">OCR &amp; screen capture</div>
               <div class="panel pad-rows">
@@ -1195,43 +1203,17 @@
                 <div class="setrow"><span class="l">Screen test duration</span><div class="val"><input class="inp" data-num-key="test_duration_s" /><span class="unit">sec</span></div><button type="button" class="apply" data-apply-key="test_duration_s">Apply</button></div>
               </div>
             </div>
-          </div>
-        </div>
-
-        <div class="stack settings-wide">
-          <div class="panel-group">
-            <div class="panel-title">OBS</div>
-            <div class="panel pad obs-moved">
-              <span>The OBS overlay, its look, and auto-clips are on the OBS tab now.</span>
-              <button type="button" class="btn ghost sm" data-nav="obs">Open OBS tab</button>
-            </div>
-          </div>
-
-          <div class="panel-group">
-            <div class="panel-title">Configuration file</div>
-            <div class="panel pad">
-              <div class="path-row">
-                <div class="path" id="config-path-box"></div>
-                <button type="button" class="btn ghost sm" id="open-config-btn">Open folder</button>
-                <button type="button" class="btn ghost sm" id="copy-diag-btn">Copy diagnostics</button>
-                <button type="button" class="btn danger sm" id="reset-defaults-btn">Reset to defaults</button>
+            <div class="panel-group">
+              <div class="panel-title">OBS</div>
+              <div class="panel pad obs-moved">
+                <span>The OBS overlay, its look, and auto-clips are on the OBS tab now.</span>
+                <button type="button" class="btn ghost sm" data-nav="obs">Open OBS tab</button>
               </div>
             </div>
           </div>
-
-          <div class="panel-group">
-            <div class="panel-title">Report a problem</div>
-            <div class="panel pad">
-              <p class="report-desc">Sends the same text as Copy diagnostics (settings, levels and recent events, with folder paths and your Discord name taken out) plus your note to GD Quiet's developer. Nothing is sent until you click Send report.</p>
-              <div class="report-row">
-                <div class="select-sm report-kind"><select class="inp" id="report-kind" aria-label="Kind of problem"><option value="lag">Lag</option><option value="crash">Crash</option><option value="bug">Bug</option><option value="other">Other</option></select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg></div>
-                <input class="inp report-note" id="report-note" maxlength="2000" placeholder="What happened? (optional)" aria-label="What happened" />
-                <button type="button" class="btn sm" id="send-report-btn">Send report</button>
-              </div>
-              <div class="report-status" id="report-status" role="status"></div>
-            </div>
-          </div>
         </div>
+
+
       </section>
     </main>
   </div>
