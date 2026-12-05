@@ -4,6 +4,9 @@ main = "src/index.js"
 compatibility_date = "2026-11-01"
 workers_dev = true
 
+# Served on the site's own domain (the workers.dev address carries the account name).
+routes = [{ pattern = "gdquiet-api.plugtopower.com", custom_domain = true }]
+
 [[d1_databases]]
 binding = "DB"
 database_name = "gdquiet"

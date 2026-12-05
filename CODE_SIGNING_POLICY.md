@@ -36,7 +36,7 @@ program only contacts other networked systems in these cases:
 - **Update checks:** when you open GD Quiet, its launcher asks GD Quiet's
   update server whether a newer version exists and, if so, downloads it before
   starting. The update server is a small service run by GD Quiet's developer on
-  Cloudflare (`gdquiet-api.kodymcmonagle808.workers.dev`): it serves copies of
+  Cloudflare (`gdquiet-api.plugtopower.com`): it serves copies of
   this project's GitHub release information and files from Cloudflare R2. If it
   can't answer, GD Quiet asks the GitHub Releases API instead. Every download
   is checked against the SHA-256 that GitHub published for the file. These

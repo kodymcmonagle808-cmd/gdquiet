@@ -237,7 +237,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           API_KEY: ${{ secrets.GDQUIET_API_KEY }}
-          API: https://gdquiet-api.kodymcmonagle808.workers.dev
+          API: https://gdquiet-api.plugtopower.com
         run: |
           if [ -z "$API_KEY" ]; then echo "No GDQUIET_API_KEY secret: skipping"; exit 0; fi
           for f in out/GDQuiet-App.zip out/GDQuiet-Setup.exe; do

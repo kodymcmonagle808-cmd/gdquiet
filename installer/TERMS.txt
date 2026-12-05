@@ -84,7 +84,7 @@ syncing and remove the session from this PC.
 GD Quiet makes these network requests:
   - Update checks. When GD Quiet is opened, its launcher asks GD Quiet's
     update server (run by the developer on Cloudflare, at
-    gdquiet-api.kodymcmonagle808.workers.dev) for a newer version and, if
+    gdquiet-api.plugtopower.com) for a newer version and, if
     there is one, downloads it (GDQuiet-App.zip) before starting. The server
     serves copies of this project's GitHub releases from Cloudflare R2; if it
     can't answer, GD Quiet uses the GitHub Releases API instead. These
@@ -107,8 +107,10 @@ GD Quiet makes these network requests:
   - Heart rate (beta, only after you accept its terms in the Heart rate tab):
     while it's switched on, GD Quiet reads your heart rate about once a
     second from the heart-rate monitor you pick over Bluetooth (on this PC,
-    nothing is sent), or from Pulsoid (dev.pulsoid.net) with your Pulsoid
-    token (kept encrypted on this PC). Readings are stored on this PC only
+    nothing is sent), from the heart-rate widget link you paste (the kind
+    added to OBS: opened in a hidden window on this PC, which reads the
+    number it shows; the link is kept encrypted on this PC), or from Pulsoid
+    (dev.pulsoid.net) with your Pulsoid token (kept encrypted on this PC). Readings are stored on this PC only
     (heart_rate.db) with the level and % you were at, for 60 days. Only if
     you click "Save online" is a summary (per level: attempts, average and
     peak BPM, BPM at deaths, BPM by %, no individual readings) sent to

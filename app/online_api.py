@@ -15,7 +15,7 @@ import time
 import urllib.request
 from typing import Any
 
-API_BASE = "https://gdquiet-api.kodymcmonagle808.workers.dev"
+API_BASE = "https://gdquiet-api.plugtopower.com"
 # The newest 30 releases with their notes (the beta channel checks every 5 minutes:
 # the whole list was ~350 KB each time). Enough to combine the notes of skipped versions.
 RELEASES_URL = f"{API_BASE}/v1/releases?per_page=30"
@@ -24,7 +24,7 @@ REPORT_URL = f"{API_BASE}/v1/report"
 STATS_URL = f"{API_BASE}/v1/stats"
 DOWNLOAD_PREFIX = f"{API_BASE}/dl/"
 TIMEOUT_S = 3.0
-# Some networks (schools, workplaces) block *.workers.dev. After the helper fails,
+# Some networks (schools, workplaces) block the helper. After it fails,
 # GD Quiet goes straight to GitHub for this long instead of waiting on it each time.
 SKIP_AFTER_FAILURE_S = 3600.0
 _skip_until = 0.0

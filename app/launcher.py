@@ -54,7 +54,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 # Raise this whenever this file changes: GD Quiet replaces an older launcher with the new one.
-LAUNCHER_VERSION = 6
+LAUNCHER_VERSION = 7
 
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=30"
@@ -64,12 +64,12 @@ DOWNLOAD_PAGE = "https://plugtopower.com/gdquiet"
 # GD Quiet's Cloudflare helper (cloudflare/ in the repo): the release list and the app
 # zip without GitHub's 60-checks-an-hour limit. GitHub is always the backup, and the
 # zip must still match GitHub's SHA-256. Same address as app/online_api.py.
-API_BASE = "https://gdquiet-api.kodymcmonagle808.workers.dev"
+API_BASE = "https://gdquiet-api.plugtopower.com"
 # The newest 30, only the fields read here (24 KB; the full list with notes is ~700 KB).
 API_RELEASES_URL = f"{API_BASE}/v1/releases?per_page=30&lite=1"
 API_DOWNLOAD_PREFIX = f"{API_BASE}/dl/"
 API_TIMEOUT_S = 2.5
-# Some networks (schools, workplaces) block *.workers.dev: after the helper fails,
+# Some networks (schools, workplaces) block the helper: after it fails,
 # skip it (straight to GitHub) for this long, so a blocked network costs one short wait.
 API_SKIP_S = 12 * 3600
 API_DOWN_FILE = "helper-down.txt"

@@ -1,6 +1,6 @@
 # gdquiet-api (Cloudflare Worker)
 
-GD Quiet's online helper, live at https://gdquiet-api.kodymcmonagle808.workers.dev
+GD Quiet's online helper, live at https://gdquiet-api.plugtopower.com
 
 | Route | What it does |
 |---|---|
