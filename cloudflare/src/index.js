@@ -1,6 +1,7 @@
 // GD Quiet's online helper (Cloudflare Worker).
 //
-//   GET  /v1/releases          GitHub's release list, cached (each asset gets a mirror_url)
+//   GET  /v1/releases          GitHub's release list, cached (each asset gets a mirror_url);
+//                              ?per_page=N keeps the newest N, ?lite=1 only what the launcher reads
 //   GET  /v1/releases/latest   the newest stable release, same shape as GitHub's /releases/latest
 //   GET  /dl/<tag>/<file>      a release file from R2; the first request copies it from GitHub
 //   POST /v1/report            a lag/crash report the player chose to send (stored in D1)
@@ -136,9 +137,23 @@ function latestStable(releases) {
   return best;
 }
 
+/** Only what the launcher reads: the full list with every release's notes is ~700 KB. */
+function liteRelease(r) {
+  return {
+    tag_name: r.tag_name, name: r.name, draft: r.draft, prerelease: r.prerelease, published_at: r.published_at,
+    assets: (r.assets || []).map((a) => ({
+      name: a.name, size: a.size, digest: a.digest, browser_download_url: a.browser_download_url,
+      ...(a.mirror_url ? { mirror_url: a.mirror_url } : {}),
+    })),
+  };
+}
+
 async function releasesResponse(url, env, ctx, latestOnly) {
   const cache = caches.default;
-  const cacheKey = new Request(url.origin + url.pathname, { method: "GET" });
+  // The query matters (per_page, lite): keep it, in a fixed order, in the cache key.
+  const perPage = Math.max(1, Math.min(100, parseInt(url.searchParams.get("per_page") || "100", 10) || 100));
+  const lite = url.searchParams.get("lite") === "1";
+  const cacheKey = new Request(`${url.origin}${url.pathname}?per_page=${perPage}&lite=${lite ? 1 : 0}`, { method: "GET" });
   const hit = await cache.match(cacheKey);
   if (hit) return hit;
 
@@ -148,7 +163,8 @@ async function releasesResponse(url, env, ctx, latestOnly) {
     body = latestStable(releases);
     if (!body) return json({ error: "no release" }, 404);
   } else {
-    body = releases;
+    body = releases.slice(0, perPage);   // GitHub's order: newest first
+    if (lite) body = body.map(liteRelease);
   }
   const resp = json(body, 200, { "Cache-Control": `public, max-age=${EDGE_CACHE_S}` });
   ctx.waitUntil(cache.put(cacheKey, resp.clone()));
@@ -259,7 +275,39 @@ async function pushReleases(request, env) {
   await env.FILES.put(RELEASES_KEY, JSON.stringify({ at: now, pushed: true, releases }), {
     httpMetadata: { contentType: "application/json" },
   });
-  return json({ ok: true, releases: releases.length });
+  const pruned = await pruneFiles(env, releases);
+  return json({ ok: true, releases: releases.length, pruned });
+}
+
+// Files kept in R2: those of the newest KEEP_RELEASES releases (and the permanent
+// installer). Each release adds a ~64 MB zip; kept forever they'd pass R2's free
+// 10 GB in a few months. Older versions still download, from GitHub (a redirect).
+const KEEP_RELEASES = 30;
+
+async function pruneFiles(env, releases) {
+  const keep = new Set();
+  const versions = releases.filter((r) => r && VERSION_TAG.test(String(r.tag_name || "")));
+  versions.sort((a, b) => compareTags(b.tag_name, a.tag_name));
+  const kept = versions.slice(0, KEEP_RELEASES).concat(releases.filter((r) => r && r.tag_name === "installer"));
+  for (const r of kept) {
+    for (const a of r.assets || []) {
+      const d = String(a.digest || "").toLowerCase();
+      if (d.startsWith("sha256:")) keep.add(`assets/${d.slice(7)}`);
+    }
+  }
+  if (!keep.size) return 0;   // a list without digests: never delete everything
+  let removed = 0;
+  let cursor;
+  do {
+    const page = await env.FILES.list({ prefix: "assets/", cursor });
+    const stale = page.objects.map((o) => o.key).filter((k) => !keep.has(k));
+    if (stale.length) {
+      await env.FILES.delete(stale);
+      removed += stale.length;
+    }
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  return removed;
 }
 
 /** Store a release file under its SHA-256, checking it really has that hash. */

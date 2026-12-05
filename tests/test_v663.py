@@ -108,9 +108,13 @@ class MemorySearchTests(unittest.TestCase):
 class FakeOcr:
     def __init__(self) -> None:
         self.widths: list[int] = []
+        self.quick: list[bool] = []
+        self.luma: list[bool] = []
 
-    def read_percent_with_meta(self, img: Image.Image, last_percent=None, prefer_luma=False):
+    def read_percent_with_meta(self, img: Image.Image, last_percent=None, prefer_luma=False, quick=False):
         self.widths.append(img.width)
+        self.quick.append(quick)
+        self.luma.append(prefer_luma)
         return None, "", None, prefer_luma
 
 
@@ -124,6 +128,10 @@ class ScreenScanTests(unittest.TestCase):
         full = [w for w in ocr.widths if w == 1920]
         self.assertEqual(len(full), 1)             # not 10
         self.assertEqual(len(ocr.widths), 11)      # the narrow band every time
+        # In the menus each read is one quick OCR pass, alternating the preprocessing.
+        self.assertTrue(all(ocr.quick))
+        self.assertIn(True, ocr.luma)
+        self.assertIn(False, ocr.luma)
 
     def test_whole_capture_every_frame_while_a_percent_was_just_seen(self) -> None:
         watcher = sr.ScreenPercentWatcher(get_settings=dict, on_reading=lambda _r: None)
@@ -133,6 +141,7 @@ class ScreenScanTests(unittest.TestCase):
         for _ in range(5):
             watcher._scan_image(ocr, img, auto_roi=True, last_x_frac=0.5, prefer_luma=False)  # type: ignore[arg-type]
         self.assertEqual(len([w for w in ocr.widths if w == 1920]), 5)
+        self.assertFalse(any(ocr.quick))           # playing: the full read every time
 
 
 if __name__ == "__main__":

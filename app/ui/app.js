@@ -1518,6 +1518,7 @@
   let levelsSignature = "";
   // Difficulty faces from the player's own Geometry Dash ({} until found).
   let diffIcons = {};
+  let diffIconsWait = 5000;
   async function loadDifficultyIcons() {
     try {
       if (api() && api().get_difficulty_icons) {
@@ -1530,7 +1531,11 @@
         }
       }
     } catch (_) {}
-    if (Object.keys(diffIcons).length < 12) setTimeout(loadDifficultyIcons, 10000);
+    // Until all 12 faces are in (the game wasn't open yet): ask again, less and less often.
+    if (Object.keys(diffIcons).length < 12) {
+      diffIconsWait = Math.min(diffIconsWait * 2, 60000);
+      setTimeout(loadDifficultyIcons, diffIconsWait);
+    }
   }
   function faceImg(difficulty, cls, label) {
     const src = diffIcons[difficulty];

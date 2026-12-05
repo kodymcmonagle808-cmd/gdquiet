@@ -15,6 +15,7 @@ import os
 import plistlib
 import re
 import threading
+import time
 from pathlib import Path
 
 from PIL import Image
@@ -99,6 +100,12 @@ class DifficultyIcons:
         self._lock = threading.Lock()
         self._icons: dict[str, str] = {}
         self._loaded_cache = False
+        # When each game folder was last cut from. Reading the sprite sheet means decoding
+        # a 4096x4096 PNG (~0.4 s): with a face missing (an older GD naming it
+        # differently) the page asked every 10 s, and it was decoded every time.
+        self._tried: dict[str, float] = {}
+
+    RETRY_SAME_FOLDER_S = 600.0
 
     def get(self, process_name: str = "geometrydash.exe") -> dict[str, str]:
         with self._lock:
@@ -116,7 +123,14 @@ class DifficultyIcons:
                 try:
                     from font_reader import game_folder_for_process
 
-                    fresh = icons_from_game_folder(game_folder_for_process(process_name))
+                    folder = game_folder_for_process(process_name)
+                    key = str(folder or "")
+                    now = time.monotonic()
+                    if folder is None or now - self._tried.get(key, -1e9) < self.RETRY_SAME_FOLDER_S:
+                        fresh = {}
+                    else:
+                        self._tried[key] = now
+                        fresh = icons_from_game_folder(folder)
                 except Exception:
                     fresh = {}
                 if len(fresh) > len(self._icons):

@@ -65,7 +65,8 @@ DOWNLOAD_PAGE = "https://plugtopower.com/gdquiet"
 # zip without GitHub's 60-checks-an-hour limit. GitHub is always the backup, and the
 # zip must still match GitHub's SHA-256. Same address as app/online_api.py.
 API_BASE = "https://gdquiet-api.kodymcmonagle808.workers.dev"
-API_RELEASES_URL = f"{API_BASE}/v1/releases"
+# The newest 30, only the fields read here (24 KB; the full list with notes is ~700 KB).
+API_RELEASES_URL = f"{API_BASE}/v1/releases?per_page=30&lite=1"
 API_DOWNLOAD_PREFIX = f"{API_BASE}/dl/"
 API_TIMEOUT_S = 2.5
 # Some networks (schools, workplaces) block *.workers.dev: after the helper fails,

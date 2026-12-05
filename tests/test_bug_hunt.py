@@ -235,3 +235,114 @@ class ObsCrashTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RoundTwoTests(unittest.TestCase):
+    def test_levels_list_is_reused_until_the_levels_change(self) -> None:
+        cfg = dict(config.DEFAULT_CONFIG)
+        cfg["level_profiles"] = {"id:1": {"name": "A", "level_id": "1", "enabled": True, "mute_at_percent": 50.0}}
+        web_ui, app, done = make_app(cfg)
+        try:
+            first = app.get_state()["levels"]
+            self.assertIs(app.get_state()["levels"], first)            # nothing changed: same list
+            with app.cfg_lock:   # any change swaps in a new dict
+                app.cfg["level_profiles"] = {**app.cfg["level_profiles"], "id:2": {"name": "B", "level_id": "2"}}
+            self.assertEqual(len(app.get_state()["levels"]), 2)
+        finally:
+            done()
+
+    def test_settings_are_written_outside_the_settings_lock_and_in_order(self) -> None:
+        import web_ui
+
+        _web_ui, app, done = make_app()
+        try:
+            seen: list[tuple[bool, int]] = []
+
+            def fake_save(cfg):
+                # The settings lock must be free while the file is written.
+                got = app.cfg_lock.acquire(blocking=False)
+                if got:
+                    app.cfg_lock.release()
+                seen.append((got, cfg.get("mute_at_percent")))
+
+            with patch.object(web_ui, "save_config", side_effect=fake_save):
+                with app.cfg_lock:
+                    app.cfg["mute_at_percent"] = 61.0
+                app._save_cfg()
+                self.assertEqual(seen[-1], (True, 61.0))
+                # An older copy never overwrites a newer one.
+                app._saved_seq = app._save_seq + 5
+                app._save_cfg()
+                self.assertEqual(len(seen), 1)
+        finally:
+            done()
+
+    def test_a_deafen_left_on_by_a_crash_is_reported_once(self) -> None:
+        from discord_hotkey import DiscordDeafenController
+
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "discord_deafened.json"
+            ctrl = DiscordDeafenController(0.0, marker_path=marker)
+            with patch("discord_hotkey.send_hotkey", return_value=True):
+                ctrl.set_deafened(True, {"vk": 0x7B}, True)
+                self.assertTrue(marker.exists())
+                ctrl.set_deafened(False, {"vk": 0x7B}, True)
+                self.assertFalse(marker.exists())
+                ctrl.set_deafened(True, {"vk": 0x7B}, True)
+            # "Crash": a new controller finds the marker, says so once, and never presses the key itself.
+            again = DiscordDeafenController(0.0, marker_path=marker)
+            with patch("discord_hotkey.send_hotkey") as press:
+                self.assertTrue(again.left_deafened())
+                self.assertFalse(again.left_deafened())
+                press.assert_not_called()
+
+    def test_online_lookup_for_a_misread_id_is_ignored(self) -> None:
+        _web_ui, app, done = make_app()
+        key = "id:10565748"
+        try:
+            with app.cfg_lock:
+                app.cfg["level_profiles"] = {key: {"name": "Bloodbath", "level_id": "10565748", "enabled": True,
+                                                   "mute_at_percent": 50.0}}
+            app._on_level_looked_up(key, {"found": True, "name": "Some Easy Level", "difficulty": "easy", "stars": 2})
+            self.assertNotIn("difficulty", app.cfg["level_profiles"][key])
+            app._on_level_looked_up(key, {"found": True, "name": "BIoodbath", "difficulty": "extreme_demon", "stars": 10})
+            self.assertEqual(app.cfg["level_profiles"][key]["difficulty"], "extreme_demon")   # an OCR-ish match is fine
+        finally:
+            done()
+
+    def test_label_is_read_less_often_mid_level(self) -> None:
+        import screen_reader as sr
+
+        w = sr.ScreenPercentWatcher(get_settings=dict, on_reading=lambda _r: None)
+        now = time.monotonic()
+        w._debouncer.last_seen_at = now - 0.1                      # playing
+        self.assertEqual(w._level_scan_wait(now - 0.1), w.PLAYING_LABEL_WAIT_S)   # label just read
+        self.assertEqual(w._level_scan_wait(now - 20), 1.0)       # not read yet in this level
+
+    def test_sprite_sheet_isnt_decoded_again_and_again(self) -> None:
+        import difficulty_icons as di
+
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"GDQUIET_NO_GAME_ACCESS": ""}):
+            icons = di.DifficultyIcons(Path(tmp))
+            with patch("font_reader.game_folder_for_process", return_value=Path(tmp)), patch.object(
+                di, "icons_from_game_folder", return_value={"easy": "x"}
+            ) as cut:
+                for _ in range(5):
+                    icons.get()
+            self.assertEqual(cut.call_count, 1)
+
+    def test_sync_change_check_doesnt_copy_unchanged_levels(self) -> None:
+        import level_sync
+
+        profiles = {"id:1": {"name": "A"}}
+        copies = []
+        sync = level_sync.LevelSync(
+            auth=None, state_dir=Path(tempfile.gettempdir()),  # type: ignore[arg-type]
+            get_profiles=lambda: copies.append(1) or dict(profiles), replace_profiles=lambda n, e: True,
+            get_profiles_ref=lambda: profiles,
+        )
+        with patch.object(level_sync, "edits_fingerprint", wraps=level_sync.edits_fingerprint) as fp:
+            for _ in range(10):
+                sync._current_edits()
+            self.assertEqual(fp.call_count, 1)   # same dict: fingerprinted once
+        self.assertEqual(copies, [])             # and never copied

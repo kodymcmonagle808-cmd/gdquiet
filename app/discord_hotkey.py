@@ -129,12 +129,43 @@ def send_hotkey(hotkey: dict[str, Any]) -> bool:
 class DiscordDeafenController:
     """Tracks whether GDQuiet deafened Discord so unmute restores the prior state."""
 
-    def __init__(self, toggle_cooldown_s: float = 0.18) -> None:
+    def __init__(self, toggle_cooldown_s: float = 0.18, marker_path: Any = None) -> None:
+        """`marker_path`: a file that's there while GD Quiet has you deafened, so a
+        crash mid-deafen can be noticed on the next start (see left_deafened)."""
         self._lock = threading.Lock()
+        self._marker_path = marker_path
         self._deafened_by_us = False
         self._active_hotkey: dict[str, Any] | None = None
         self._toggle_cooldown_s = float(toggle_cooldown_s)
         self._last_toggle_at = 0.0
+
+    def _set_ours(self, deafened: bool) -> None:
+        """Track (lock held) whether we deafened Discord, on disk too."""
+        self._deafened_by_us = deafened
+        if self._marker_path is None:
+            return
+        try:
+            if deafened:
+                self._marker_path.write_text("1", encoding="utf-8")
+            else:
+                self._marker_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def left_deafened(self) -> bool:
+        """GD Quiet closed unexpectedly while it had Discord deafened (the marker is
+        still there). Discord remembers a deafen, so you may still be. It can't be
+        undone by pressing the hotkey for you: it's a toggle, and if you already
+        undeafened yourself that would deafen you again. Clears the marker."""
+        if self._marker_path is None:
+            return False
+        try:
+            if self._marker_path.exists():
+                self._marker_path.unlink(missing_ok=True)
+                return True
+        except OSError:
+            pass
+        return False
 
     @property
     def deafened_by_us(self) -> bool:
@@ -160,13 +191,13 @@ class DiscordDeafenController:
             if not enabled or not hotkey:
                 restore_hotkey = self._active_hotkey or hotkey
                 if self._deafened_by_us and restore_hotkey and self._send_with_cooldown(restore_hotkey):
-                    self._deafened_by_us = False
+                    self._set_ours(False)
                     self._active_hotkey = None
                 return
 
             if want_deaf and not self._deafened_by_us:
                 if self._send_with_cooldown(hotkey):
-                    self._deafened_by_us = True
+                    self._set_ours(True)
                     self._active_hotkey = {
                         **hotkey,
                         "modifiers": list(hotkey.get("modifiers", [])),
@@ -174,14 +205,14 @@ class DiscordDeafenController:
             elif not want_deaf and self._deafened_by_us:
                 restore_hotkey = self._active_hotkey or hotkey
                 if self._send_with_cooldown(restore_hotkey):
-                    self._deafened_by_us = False
+                    self._set_ours(False)
                     self._active_hotkey = None
 
     def restore(self, hotkey: dict[str, Any] | None) -> None:
         with self._lock:
             restore_hotkey = self._active_hotkey or hotkey
             if self._deafened_by_us and restore_hotkey and self._send_with_cooldown(restore_hotkey):
-                self._deafened_by_us = False
+                self._set_ours(False)
                 self._active_hotkey = None
 
 

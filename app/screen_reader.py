@@ -1002,7 +1002,12 @@ class WinRtPercentOcr:
         captured: Image.Image,
         last_percent: float | None = None,
         prefer_luma: bool = False,
+        quick: bool = False,
     ) -> tuple[float | None, str, tuple[int, int, int, int] | None, bool]:
+        """`quick` (nothing seen for a while: the menus): one OCR pass with `prefer_luma`'s
+        preprocessing only. A read that finds nothing otherwise costs two or three passes
+        (about 150 ms here), several times a second for as long as you're in the menus;
+        the caller alternates `prefer_luma`, so both are still tried every other frame."""
         by_shape = self._read_with_font(captured, last_percent, prefer_luma)
         if by_shape is not None:
             self.last_source = "font"
@@ -1010,7 +1015,7 @@ class WinRtPercentOcr:
             return pct, text, bbox, prefer_luma
         self.last_source = "ocr"
         first_text = ""
-        for use_luma in (prefer_luma, not prefer_luma):
+        for use_luma in (prefer_luma,) if quick else (prefer_luma, not prefer_luma):
             gray, bbox = _prepare_ocr_gray(captured, luma_fallback=use_luma)
             if gray is None:
                 continue
@@ -1023,7 +1028,7 @@ class WinRtPercentOcr:
                 self._learn_font(captured, pct, last_percent, use_luma)
                 return pct, text, bbox, use_luma
         # Fallback: try raw RGBA OCR when preprocessing fails to find text.
-        if not first_text and captured.width >= 16 and captured.height >= 8:
+        if not quick and not first_text and captured.width >= 16 and captured.height >= 8:
             raw_text = self.recognize_text(
                 captured if captured.mode == "RGBA" else captured.convert("RGBA")
             )
@@ -1545,6 +1550,7 @@ class ScreenPercentWatcher:
         # missed (see _scan_image).
         self._full_scan_at = 0.0
         self._hit_at = 0.0   # when _scan_image last found a %
+        self._quick_luma = False   # the preprocessing the next quick (menu) read uses
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -1560,11 +1566,15 @@ class ScreenPercentWatcher:
 
     FULL_SCAN_RECENT_S = 2.0   # a % seen this recently: the whole capture is read every frame
     FULL_SCAN_EVERY_S = 1.0    # otherwise at most this often
+    FULL_SCAN_IDLE_EVERY_S = 3.0   # ...and after LONG_IDLE_AFTER_S in the menus, this often
 
     # Never spend more than about half the time reading the screen: after each read,
     # wait at least as long as it took (up to MAX_BUSY_WAIT_S). Slow PCs then read a
     # little less often instead of keeping a CPU core busy and lagging the game.
     MAX_BUSY_WAIT_S = 0.25
+    # No % for this long (in the menus): read the screen at most every LONG_IDLE_WAIT_S.
+    LONG_IDLE_AFTER_S = 10.0
+    LONG_IDLE_WAIT_S = 0.5
 
     def _scan_image(
         self,
@@ -1576,6 +1586,16 @@ class ScreenPercentWatcher:
         prefer_luma: bool,
     ) -> tuple[float | None, str, float | None, bool]:
         last_pct = self._debouncer.last_percent
+        now = time.monotonic()
+        seen_at = max(self._debouncer.last_seen_at, self._hit_at)
+        recently_seen = seen_at > 0 and now - seen_at < self.FULL_SCAN_RECENT_S
+        # In the menus (no % for LONG_IDLE_AFTER_S): one OCR pass a read, alternating the
+        # preprocessing. Not sooner: mid-run the % can be hard to read for a few seconds,
+        # and that's when every pass is needed.
+        quick = now - seen_at >= self.LONG_IDLE_AFTER_S
+        if quick:
+            self._quick_luma = not self._quick_luma
+            prefer_luma = self._quick_luma
         if auto_roi and img.width >= 700:
             band_w = max(480, int(img.width * 0.48))
             center_frac = 0.50 if last_x_frac is None else last_x_frac
@@ -1586,6 +1606,7 @@ class ScreenPercentWatcher:
                 roi,
                 last_percent=last_pct,
                 prefer_luma=prefer_luma,
+                quick=quick,
             )
             if pct is not None and bbox is not None:
                 self._hit_at = time.monotonic()
@@ -1595,10 +1616,8 @@ class ScreenPercentWatcher:
                 return None, raw_text, last_x_frac, prefer_luma
             # The band missed. Reading the whole capture as well doubles the OCR, so
             # in the menus (no % seen for a while) do it at most once a second.
-            now = time.monotonic()
-            seen_at = max(self._debouncer.last_seen_at, self._hit_at)
-            recently_seen = seen_at > 0 and now - seen_at < self.FULL_SCAN_RECENT_S
-            if not recently_seen and now - self._full_scan_at < self.FULL_SCAN_EVERY_S:
+            every = self.FULL_SCAN_EVERY_S if now - seen_at < self.LONG_IDLE_AFTER_S else self.FULL_SCAN_IDLE_EVERY_S
+            if not recently_seen and now - self._full_scan_at < every:
                 return None, raw_text, last_x_frac, prefer_luma
             self._full_scan_at = now
 
@@ -1606,6 +1625,7 @@ class ScreenPercentWatcher:
             img,
             last_percent=last_pct,
             prefer_luma=prefer_luma,
+            quick=quick,
         )
         if pct is not None and bbox is not None:
             self._hit_at = time.monotonic()
@@ -1839,12 +1859,21 @@ class ScreenPercentWatcher:
             mute_until=mute_until, unmute_on_pause=unmute_on_pause,
         )
 
+    # Mid-level, once the label has been read: the level can't change until you leave it
+    # (through a menu or the end screen, where the % isn't showing), so read it less often.
+    PLAYING_LABEL_WAIT_S = 3.0
+
     def _level_scan_wait(self, last_label_at: float) -> float:
         """Scan every second while a label or a % has been seen recently; otherwise
-        (no Eclipse label set up, or sitting in menus) back off to every 5 seconds."""
+        (no Eclipse label set up, or sitting in menus) back off to every 5 seconds.
+        While playing a level whose label was just read, every PLAYING_LABEL_WAIT_S
+        (each scan is ~100 ms of OCR: every second was ~10% of a core all level)."""
         now = time.monotonic()
         recently_labelled = now - last_label_at < 30.0
-        recently_playing = self._debouncer.last_seen_at > 0 and now - self._debouncer.last_seen_at < 5.0
+        seen_at = self._debouncer.last_seen_at
+        recently_playing = seen_at > 0 and now - seen_at < 5.0
+        if seen_at > 0 and now - seen_at < 1.0 and now - last_label_at < 2.0:
+            return self.PLAYING_LABEL_WAIT_S
         return 1.0 if recently_labelled or recently_playing else 5.0
 
     def _level_loop(self) -> None:
@@ -2210,6 +2239,10 @@ class ScreenPercentWatcher:
                         )
                     )
                     base_wait = play_wait_s if is_playing else idle_wait_s
+                    seen_at = max(self._debouncer.last_seen_at, self._hit_at)
+                    if not is_playing and time.monotonic() - seen_at >= self.LONG_IDLE_AFTER_S:
+                        # In the menus a while: a level starting is still seen within 0.5 s.
+                        base_wait = max(base_wait, self.LONG_IDLE_WAIT_S)
                     self._stop.wait(max(base_wait, min(self.MAX_BUSY_WAIT_S, scan_ms / 1000.0)))
         finally:
             ocr.close()

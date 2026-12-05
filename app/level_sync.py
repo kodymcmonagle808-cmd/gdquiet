@@ -254,9 +254,17 @@ class LevelSync:
         state_dir: Path,
         get_profiles: Callable[[], dict[str, Any]],
         replace_profiles: Callable[[dict[str, Any], dict[str, Any]], bool],
+        get_profiles_ref: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         """`replace_profiles(new, expected)` must swap in `new` only if the current
-        profiles still equal `expected` (else return False and we retry later)."""
+        profiles still equal `expected` (else return False and we retry later).
+        `get_profiles_ref()` (optional) returns the live profiles dict without copying.
+        GD Quiet swaps in a new dict on every change, so "has anything changed?" (asked
+        every second) is then a cheap `is` check instead of copying and fingerprinting
+        every level while holding the settings lock (11 ms + 19 ms with 1,000 levels)."""
+        self._get_profiles_ref = get_profiles_ref
+        self._fp_ref: Any = None
+        self._fp_value = ""
         self._auth = auth
         self._state_dir = state_dir
         self._get_profiles = get_profiles
@@ -404,6 +412,16 @@ class LevelSync:
             )
         return True
 
+    def _current_edits(self) -> str:
+        """edits_fingerprint of the current profiles, recomputed only when they changed."""
+        if self._get_profiles_ref is None:
+            return edits_fingerprint(self._get_profiles())
+        ref = self._get_profiles_ref()
+        if ref is not self._fp_ref:
+            self._fp_value = edits_fingerprint(ref)   # outside the settings lock: never edited in place
+            self._fp_ref = ref
+        return self._fp_value
+
     def _loop(self) -> None:
         while not self._stop.is_set():
             self._wake.wait(1.0)
@@ -423,7 +441,7 @@ class LevelSync:
             # Play stats (attempts, best %) change every death: they ride along
             # with the regular sync once a minute instead of a request per death.
             try:
-                changed = edits_fingerprint(self._get_profiles()) != last_edits
+                changed = self._current_edits() != last_edits
             except Exception:
                 changed = True
             due = (

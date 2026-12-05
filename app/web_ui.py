@@ -40,6 +40,7 @@ from media_control import MediaPauser
 from obs_clips import COMPLETE_DELAY_S, CLIP_DELAY_S, ObsClipper
 from obs_overlay import OverlayServer
 from profiles import (
+    MATCH_CUTOFF,
     apply_level_profile,
     build_level_profile,
     clean_level_id,
@@ -63,6 +64,7 @@ from screen_reader import (
     find_window_client_rect,
     format_level_label,
     find_level_label_box,
+    level_name_similarity,
     probe_level_label,
     split_level_id,
 )
@@ -497,6 +499,9 @@ class GDQuietWebApp:
         install_crash_logging(None if os.environ.get("GDQUIET_NO_LOG_FILE") else app_data_dir())
         log().info("GD Quiet %s starting", APP_VERSION)
         self.cfg_lock = threading.RLock()
+        self._save_lock = threading.Lock()   # one settings write at a time (see _save_cfg)
+        self._save_seq = 0     # settings copies taken to save, and the newest one written
+        self._saved_seq = 0
         self.cfg = load_config()
         self._beta_notice = ""
         self._active_level_name = ""
@@ -550,8 +555,13 @@ class GDQuietWebApp:
         self._outputs_at = 0.0
         self._outputs_refreshing = False
         self.discord_ctrl = DiscordDeafenController(
-            toggle_cooldown_s=float(self.cfg.get("discord_cooldown_ms", 180)) / 1000.0
+            toggle_cooldown_s=float(self.cfg.get("discord_cooldown_ms", 180)) / 1000.0,
+            marker_path=app_data_dir() / "discord_deafened.json",
         )
+        # GD Quiet closed unexpectedly while it had you deafened: say so (see left_deafened).
+        self._deafen_left_on = self.discord_ctrl.left_deafened()
+        if self._deafen_left_on:
+            log().info("GD Quiet closed while it had Discord deafened: told the player")
         self._stuck_checked_at = 0.0   # 0: checked on the first idle tick after starting
         self._game_audio_checked_at = 0.0
         self._game_audio_quick_at = 0.0
@@ -590,7 +600,11 @@ class GDQuietWebApp:
         self._dismissed_update_version = ""
         self._dismissed_downgrade = False
         self._update_btn_text = "Check for updates"
-        self._footer_message = ""
+        self._footer_message = (
+            "GD Quiet closed unexpectedly while it had you deafened on Discord. "
+            "If you still are, undeafen in Discord (or press your deafen hotkey)."
+            if getattr(self, "_deafen_left_on", False) else ""
+        )
         self._updating = False
         self._checking_updates = False
         self._update_check_lock = threading.Lock()
@@ -629,7 +643,8 @@ class GDQuietWebApp:
         self.auth.load()
         self._merge_duplicate_levels(reason="startup")
         self.level_sync = LevelSync(
-            self.auth, app_data_dir(), self._get_level_profiles, self._replace_level_profiles
+            self.auth, app_data_dir(), self._get_level_profiles, self._replace_level_profiles,
+            get_profiles_ref=self._level_profiles_ref,
         )
 
         # Runs, deaths and alerts: set up before the OBS overlay server and the screen
@@ -771,10 +786,25 @@ class GDQuietWebApp:
     def _save_cfg(self) -> None:
         """Save the config. A failed write is logged, never raised: it's called
         from the watcher and sync threads too, and the settings stay in memory
-        (the next save writes them)."""
+        (the next save writes them).
+
+        Only a shallow copy is taken under the settings lock; the JSON is written
+        after releasing it. Writing under it held the lock 23 ms with 1,000 levels
+        (66 ms with 3,000), and the % watcher waits on that lock every frame.
+        Values are replaced, never edited in place, so the copy can't change while
+        it's written. The settings lock is let go before _save_lock is taken (never
+        the other way round, so a caller holding the settings lock can't deadlock),
+        and each copy is numbered so an older one never overwrites a newer one."""
         with self.cfg_lock:
+            self._save_seq += 1
+            seq = self._save_seq
+            snapshot = dict(self.cfg)
+        with self._save_lock:
+            if seq < self._saved_seq:
+                return   # a newer copy is already on disk
             try:
-                save_config(self.cfg)
+                save_config(snapshot)
+                self._saved_seq = seq
             except Exception as exc:
                 log().error("Couldn't save settings: %s", exc)
                 self._footer_message = f"Couldn't save settings: {exc}"
@@ -2159,9 +2189,19 @@ class GDQuietWebApp:
         stars = info.get("stars")
         changed = turned_on = False
         start_pct: float | None = None
+        online_name = str(info.get("name") or "")
         with self.cfg_lock:
             profiles = dict(self.cfg.get("level_profiles") or {})
             profile = profiles.get(key)
+            saved_name = str(profile.get("name") or "") if isinstance(profile, dict) else ""
+            # IDs read from the screen can be misread into another real level's ID:
+            # then the server describes a different level. Only use an answer whose
+            # name matches (a demon labelled as a non-demon stopped muting).
+            if online_name and saved_name and not saved_name.startswith("Level ") and (
+                level_name_similarity(online_name, saved_name) < MATCH_CUTOFF
+            ):
+                log().info("Ignored the online lookup for %s: it's %r, not %r (misread ID?)", key, online_name, saved_name)
+                return
             if isinstance(profile, dict) and not profile.get("difficulty"):
                 updated = dict(profile)
                 updated["difficulty"] = difficulty
@@ -2216,6 +2256,11 @@ class GDQuietWebApp:
         grouping = bool(cfg_copy.get("level_group_startpos", False))
         # "Playing now": the detected level, only while you're in it (not after going back to the menus).
         playing = self._active_level_key if self._active_level_key and self._in_level_now() else ""
+        # Built 4 times a second for the page (25 ms with 1,100 levels): reuse the last
+        # list until the levels (a new dict on every change), grouping or level changes.
+        cached = getattr(self, "_levels_cache", None)
+        if cached is not None and cached[0] is profiles and cached[1] == grouping and cached[2] == playing:
+            return cached[3]
         parents = startpos_parents(profiles) if grouping else {}
         rows = []
         for key, profile in profiles.items():
@@ -2249,6 +2294,7 @@ class GDQuietWebApp:
                 }
             )
         rows.sort(key=lambda r: r["name"].casefold())
+        self._levels_cache = (profiles, grouping, playing, rows)
         return rows
 
     @staticmethod
@@ -2540,6 +2586,13 @@ class GDQuietWebApp:
         return self.get_state()
 
     # ---- Level sync (Discord account) ----
+
+    def _level_profiles_ref(self) -> dict[str, Any]:
+        """The live level profiles, not copied: read-only. Every change swaps in a new
+        dict (never edited in place), so its identity says whether anything changed."""
+        with self.cfg_lock:
+            profiles = self.cfg.get("level_profiles")
+            return profiles if isinstance(profiles, dict) else {}
 
     def _get_level_profiles(self) -> dict[str, Any]:
         with self.cfg_lock:
