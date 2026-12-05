@@ -4,6 +4,7 @@
 //   GET  /v1/releases/latest   the newest stable release, same shape as GitHub's /releases/latest
 //   GET  /dl/<tag>/<file>      a release file from R2; the first request copies it from GitHub
 //   POST /v1/report            a lag/crash report the player chose to send (stored in D1)
+//   GET  /health               for status pages (Instatus): 200 when D1, R2 and the release list work, else 503
 //
 //   POST /v1/admin/releases    the release workflow pushes GitHub's release list  } Bearer
 //   PUT  /v1/admin/file/<sha>  the release workflow uploads a release file         } PUBLISH_KEY
@@ -46,6 +47,7 @@ async function route(request, env, ctx) {
   const method = request.method;
 
   if (path === "/" && method === "GET") return json({ ok: true, service: "gdquiet-api" });
+  if (path === "/health" && (method === "GET" || method === "HEAD")) return health(env);
   if (path === "/v1/releases" && method === "GET") return releasesResponse(url, env, ctx, false);
   if (path === "/v1/releases/latest" && method === "GET") return releasesResponse(url, env, ctx, true);
 
@@ -285,6 +287,37 @@ async function uploadFile(sha, request, env) {
   await env.FILES.put(key, checked.body, { httpMetadata: { contentType: "application/octet-stream" } });
   await env.FILES.delete(pending);
   return json({ ok: true, stored: "new" });
+}
+
+// ---------------------------------------------------------------- health
+
+/** Everything the app relies on, checked for real (no caching), for a status page. */
+async function health(env) {
+  const checks = {};
+  try {
+    const row = await env.DB.prepare("SELECT COUNT(*) AS n FROM reports").first();
+    checks.database = row && typeof row.n === "number" ? "ok" : "failing";
+  } catch (_) {
+    checks.database = "failing";
+  }
+  let latest = null;
+  try {
+    const stored = await env.FILES.get(RELEASES_KEY);
+    const cached = stored ? await stored.json() : null;
+    const releases = cached && Array.isArray(cached.releases) ? cached.releases : [];
+    const best = latestStable(releases);
+    checks.releases = best ? "ok" : "failing";
+    latest = best ? best.tag_name : null;
+    // The newest release's app zip must be in R2, or every download falls back to GitHub.
+    const asset = best && (best.assets || []).find((a) => a && a.name === "GDQuiet-App.zip");
+    const digest = String(asset && asset.digest || "").toLowerCase();
+    checks.files = digest.startsWith("sha256:") && (await env.FILES.head(`assets/${digest.slice(7)}`)) ? "ok" : "failing";
+  } catch (_) {
+    checks.releases = checks.releases || "failing";
+    checks.files = "failing";
+  }
+  const ok = Object.values(checks).every((v) => v === "ok");
+  return json({ ok, latest, checks }, ok ? 200 : 503, { "Cache-Control": "no-store" });
 }
 
 // ---------------------------------------------------------------- helpers

@@ -6,6 +6,7 @@ GD Quiet's online helper, live at https://gdquiet-api.kodymcmonagle808.workers.d
 |---|---|
 | `GET /v1/releases`, `GET /v1/releases/latest` | GitHub's release info, cached, each app file with a `mirror_url` |
 | `GET /dl/<tag>/<file>` | `GDQuiet-App.zip` / `GDQuiet-Setup.exe` from R2 (redirects to GitHub if R2 doesn't have it yet) |
+| `GET /health` | for Instatus: `200` when the database, R2 and the release list all work, else `503` |
 | `POST /v1/report` | "Send report" in the app's Settings; 5 an hour per address |
 | `POST /v1/admin/releases`, `PUT /v1/admin/file/<sha256>` | used by the release workflow (needs `PUBLISH_KEY`) |
 
