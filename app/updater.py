@@ -697,8 +697,15 @@ def startup_executable_path() -> Path:
 
 def restart_through_launcher(launcher: Path, current_pid: int, target_tag: str = "") -> None:
     """Start the launcher; it waits for this GD Quiet to close, updates (to
-    `target_tag` if given, else the newest), then opens GD Quiet again."""
-    args = [str(launcher), "--relaunch-after", str(int(current_pid))]
+    `target_tag` if given, else the newest), then opens GD Quiet again.
+
+    The packaged app is two GDQuietApp.exe processes: PyInstaller's parent starts
+    this one and lives on a moment after it, still holding the exe in the app
+    folder. Waiting only for this process, the launcher (with a fast download)
+    tried to swap the folder while the parent held it, failed, and opened the old
+    version again. So it waits for the parent, which ends last."""
+    parent = _resolve_bootloader_parent_pid(current_executable_path())
+    args = [str(launcher), "--relaunch-after", str(int(parent or current_pid))]
     if target_tag:
         args += ["--target-tag", target_tag]
     env = {k: v for k, v in os.environ.items() if not k.startswith(("_PYI", "_MEI"))}

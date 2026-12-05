@@ -608,3 +608,18 @@ class ReadyTitleTests(unittest.TestCase):
         finally:
             app.window = None
             done()
+
+
+class UpdateRestartTests(unittest.TestCase):
+    def test_launcher_waits_for_the_process_that_ends_last(self) -> None:
+        import updater
+
+        started: list[list[str]] = []
+        with patch.object(updater, "_resolve_bootloader_parent_pid", return_value=9120), \
+                patch.object(updater.subprocess, "Popen", side_effect=lambda args, **k: started.append(args)):
+            updater.restart_through_launcher(Path("C:/GD Quiet/GDQuiet.exe"), 5864)
+        self.assertEqual(started[0][1:3], ["--relaunch-after", "9120"])   # the PyInstaller parent, not 5864
+        with patch.object(updater, "_resolve_bootloader_parent_pid", return_value=0), \
+                patch.object(updater.subprocess, "Popen", side_effect=lambda args, **k: started.append(args)):
+            updater.restart_through_launcher(Path("C:/GD Quiet/GDQuiet.exe"), 5864)
+        self.assertEqual(started[1][1:3], ["--relaunch-after", "5864"])   # not packaged: this process
