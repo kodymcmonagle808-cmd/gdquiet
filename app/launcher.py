@@ -54,12 +54,13 @@ from pathlib import Path
 from typing import Any, Callable
 
 # Raise this whenever this file changes: GD Quiet replaces an older launcher with the new one.
-LAUNCHER_VERSION = 4
+LAUNCHER_VERSION = 5
 
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=30"
 DOWNLOAD_PREFIX = f"https://github.com/{GITHUB_REPO}/releases/download/"
-DOWNLOAD_PAGE = f"https://github.com/{GITHUB_REPO}/releases/download/installer/GDQuiet-Setup.exe"
+# Where people are sent to download GD Quiet again (its website, with the Setup and help).
+DOWNLOAD_PAGE = "https://plugtopower.com/gdquiet"
 # GD Quiet's Cloudflare helper (cloudflare/ in the repo): the release list and the app
 # zip without GitHub's 60-checks-an-hour limit. GitHub is always the backup, and the
 # zip must still match GitHub's SHA-256. Same address as app/online_api.py.

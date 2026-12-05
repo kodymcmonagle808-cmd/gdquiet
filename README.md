@@ -35,7 +35,7 @@ Standalone Windows app (`GDQuiet.exe`) that reads your level percentage directly
 
 ## Usage
 
-1. Download and run **[`GDQuiet-Setup.exe`](https://github.com/kodymcmonagle808-cmd/gdquiet/releases/download/installer/GDQuiet-Setup.exe)** to walk through the Setup Wizard (accept terms, choose install folder/shortcuts, then launch GD Quiet). You only need it once: GD Quiet updates itself every time you open it (or click **Install update** inside the app). If Windows shows **"Windows protected your PC"**, click **More info**, then **Run anyway**.
+1. Get it from **[plugtopower.com/gdquiet](https://plugtopower.com/gdquiet)**, or download and run **[`GDQuiet-Setup.exe`](https://github.com/kodymcmonagle808-cmd/gdquiet/releases/download/installer/GDQuiet-Setup.exe)** to walk through the Setup Wizard (accept terms, choose install folder/shortcuts, then launch GD Quiet). You only need it once: GD Quiet updates itself every time you open it (or click **Install update** inside the app). If Windows shows **"Windows protected your PC"**, click **More info**, then **Run anyway**.
 2. In Geometry Dash **Graphics** settings, use **Windowed** or **Borderless** mode and make sure **Show Percentage** is enabled.
 3. In `GDQuiet.exe`:
    - Check the open windows/apps whose audio you want changed.
