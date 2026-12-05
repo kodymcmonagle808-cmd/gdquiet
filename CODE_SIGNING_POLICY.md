@@ -28,22 +28,44 @@ GitHub.
 
 ## Privacy policy
 
-GD Quiet does not collect analytics or telemetry. Gameplay video, screenshots,
-OCR text and audio never leave your PC. The program only contacts other
-networked systems in these cases:
+GD Quiet does not collect analytics or telemetry, and nothing is sent in the
+background about how you use it. Gameplay video, screenshots, OCR text and
+audio never leave your PC (OBS clips are saved and cut on your PC too). The
+program only contacts other networked systems in these cases:
 
-- **Update checks:** when you open GD Quiet, its launcher asks the GitHub
-  Releases API whether a newer version exists and, if so, downloads it from
-  this project's releases (checked against its SHA-256) before starting.
-  Automatic checks can be turned off in Settings; updates then only install
-  when you choose to.
+- **Update checks:** when you open GD Quiet, its launcher asks GD Quiet's
+  update server whether a newer version exists and, if so, downloads it before
+  starting. The update server is a small service run by GD Quiet's developer on
+  Cloudflare (`gdquiet-api.kodymcmonagle808.workers.dev`): it serves copies of
+  this project's GitHub release information and files from Cloudflare R2. If it
+  can't answer, GD Quiet asks the GitHub Releases API instead. Every download
+  is checked against the SHA-256 that GitHub published for the file. These
+  requests contain only the GD Quiet version; like any website, Cloudflare and
+  GitHub see your IP address. GD Quiet's update server doesn't store anything
+  about these requests. Automatic checks can be turned off in Settings; updates
+  then only install when you choose to.
+- **Report a problem (only when you click "Send report"):** sends the same
+  text as "Copy diagnostics" (GD Quiet's settings, your saved levels, Windows
+  version and recent events, with folder paths and your Discord name removed)
+  plus the note you type, to GD Quiet's developer through the same Cloudflare
+  service. It's stored with the kind of problem, the GD Quiet version, your
+  country (from Cloudflare) and a salted hash of your IP address, which is only
+  used to stop more than 5 reports an hour; the address itself isn't kept.
+  Only the developer can read reports. To have yours deleted, open an issue on
+  GitHub with the report ID the app showed you.
+- **Look up difficulty online (on by default, Settings):** when a level's
+  difficulty isn't read from game memory, GD Quiet sends its level ID to
+  Geometry Dash's own server (`www.boomlings.com`), the same request the game
+  makes when you search for a level, to get its difficulty and stars. Each
+  level is looked up once and kept on your PC. Nothing else is sent.
 - **Discord sign-in (optional):** only if you choose "Sign in with Discord",
   it signs you in through Supabase and syncs your saved levels (names, level
   IDs, thresholds, app selections and capture settings) to your own account so
   they can be shared between your PCs. Only you can access them. Sign out to
   stop syncing.
-- **OBS overlay (optional):** runs a web server on your own PC only
-  (`127.0.0.1`); other computers cannot reach it.
+- **OBS overlay and auto-clips (optional):** the overlay runs a web server on
+  your own PC only (`127.0.0.1`), and auto-clips talk to OBS on your PC only;
+  other computers cannot reach either.
 - **Server ping (optional):** only if you turn on "Ping Geometry Dash's server"
   on the Processing tab, it times a connection to `www.boomlings.com` (Geometry
   Dash's server) every 30 seconds. Nothing is sent.

@@ -49,9 +49,20 @@ storage occur locally on your Windows PC.
 3. PRIVACY
 --------------------------------------------------------------------------------
 GD Quiet does NOT collect, transmit, or sell:
-  - Gameplay video, screenshots, or OCR text (these never leave your PC);
+  - Gameplay video, screenshots, or OCR text (these never leave your PC;
+    OBS clips are saved and cut on your PC too);
   - Audio streams, microphone input, or Discord voice/chat data;
-  - Analytics, usage tracking, or crash telemetry.
+  - Analytics, usage tracking, or automatic crash telemetry.
+
+Report a problem: only when you click "Send report" in Settings, GD Quiet
+sends the same text as "Copy diagnostics" (its settings, your saved levels,
+Windows version and recent events, with folder paths and your Discord name
+removed) and the note you type to GD Quiet's developer, through GD Quiet's
+server on Cloudflare. It is stored with the kind of problem, the GD Quiet
+version, your country and a salted hash of your IP address (used only to
+limit reports to 5 an hour; the address itself is not kept). Only the
+developer can read reports. To have yours deleted, open an issue on the
+GitHub repository with the report ID the app showed you.
 
 Your preferences are stored in your local Windows AppData folder
 (%APPDATA%\GDQuiet\config.json) and can be deleted or reset at any time.
@@ -70,17 +81,29 @@ syncing and remove the session from this PC.
 4. NETWORK ACCESS
 --------------------------------------------------------------------------------
 GD Quiet makes these network requests:
-  - Update checks against the GitHub Releases API for this project. When
-    GD Quiet is opened, its launcher checks for a newer version and, if there
-    is one, downloads it (GDQuiet-App.zip) from this project's GitHub
-    releases before starting. You can turn off automatic update checks in
-    Settings; updates then only install when you choose "Install update".
-    Before installing an update, GD Quiet verifies the file size and SHA-256
-    checksum.
+  - Update checks. When GD Quiet is opened, its launcher asks GD Quiet's
+    update server (run by the developer on Cloudflare, at
+    gdquiet-api.kodymcmonagle808.workers.dev) for a newer version and, if
+    there is one, downloads it (GDQuiet-App.zip) before starting. The server
+    serves copies of this project's GitHub releases from Cloudflare R2; if it
+    can't answer, GD Quiet uses the GitHub Releases API instead. These
+    requests contain only the GD Quiet version (Cloudflare and GitHub see your
+    IP address, as any website does), and the update server keeps no record
+    of them. You can turn off automatic update checks in Settings; updates
+    then only install when you choose "Install update". Before installing an
+    update, GD Quiet verifies the file size and the SHA-256 checksum GitHub
+    published for it.
+  - Only when you click "Send report": the report described in section 3,
+    sent to GD Quiet's server on Cloudflare.
+  - "Look up difficulty online" (on by default, can be turned off in
+    Settings): when a level's difficulty isn't read from game memory, its
+    level ID is sent to www.boomlings.com, Geometry Dash's server (the same
+    request the game makes when you search for a level), once per level.
   - Only if you sign in with Discord: sign-in and level sync requests to
     GD Quiet's Supabase project, and loading your Discord avatar image.
   - The optional OBS overlay runs a web server on your own PC only
-    (127.0.0.1); it is not reachable from other computers.
+    (127.0.0.1); it is not reachable from other computers. Optional OBS
+    auto-clips talk to OBS on your own PC only.
   - Only if you turn on "Ping Geometry Dash's server" on the Processing tab:
     every 30 seconds GD Quiet opens (and immediately closes) a connection to
     www.boomlings.com, Geometry Dash's server, to time it. Nothing is sent.
