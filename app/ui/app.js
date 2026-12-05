@@ -31,6 +31,13 @@
     }, 1800);
   }
 
+  // GD Quiet minimized or in the tray (from get_live, the window's real state: a
+  // hidden WebView2 can still report "visible"). Every refresh loop slows right down.
+  let windowHidden = false;
+  function pageHidden() {
+    return windowHidden || document.visibilityState === "hidden";
+  }
+
   function escapeHtml(s) {
     return String(s || "")
       .replace(/&/g, "&amp;")
@@ -373,7 +380,7 @@
     clearTimeout(deathTimer);
     if (!$("view-levels").classList.contains("on")) return;
     try {
-      if (api() && api().get_deaths) renderDeaths(await api().get_deaths(deathKey));
+      if (api() && api().get_deaths && !pageHidden()) renderDeaths(await api().get_deaths(deathKey));
     } catch (_) {}
     deathTimer = setTimeout(deathLoop, 5000);
   }
@@ -382,7 +389,7 @@
     clearTimeout(perfTimer);
     if (!$("view-processing").classList.contains("on")) return;
     try {
-      if (api() && api().get_performance) renderPerformance(await api().get_performance());
+      if (api() && api().get_performance && !pageHidden()) renderPerformance(await api().get_performance());
     } catch (_) {}
     perfTimer = setTimeout(perfLoop, 1000);
   }
@@ -849,11 +856,12 @@
     clearTimeout(mixTimer);
     if (!$("view-mixer").classList.contains("on")) return;
     try {
-      if (api() && api().get_mixer_meters && document.querySelector("#mix-console .ch")) {
+      // Minimized or in the tray: no meters (each reads every app's audio level).
+      if (api() && api().get_mixer_meters && !pageHidden() && document.querySelector("#mix-console .ch")) {
         renderMeters(await api().get_mixer_meters());
       }
     } catch (_) {}
-    mixTimer = setTimeout(mixerLoop, 110);
+    mixTimer = setTimeout(mixerLoop, pageHidden() ? 1000 : 110);
   }
 
   // ---- Mixer: steps before the mute % ----
@@ -1237,7 +1245,7 @@
     clearTimeout(appsRefreshTimer);
     const visible = ["view-apps", "view-mixer"].some((id) => $(id).classList.contains("on"));
     if (!visible) return;
-    if (document.visibilityState === "visible" && activeMutations === 0 && api() && api().refresh_windows) {
+    if (!pageHidden() && activeMutations === 0 && api() && api().refresh_windows) {
       try {
         const epoch = mutationEpoch;
         const st = await api().refresh_windows();
@@ -3151,8 +3159,6 @@
   // While GD Quiet is minimized or in the tray nobody sees the page, so both
   // refreshes slow right down (they used to run 25 times a second regardless).
   let liveAt = 0;
-  let windowHidden = false;
-  const pageHidden = () => windowHidden || document.visibilityState === "hidden";
   // The capture preview is only shown on the Screen capture page; elsewhere skip encoding it.
   const wantPreview = () => $("view-capture").classList.contains("on");
   function renderLivePct(pct) {
@@ -3176,7 +3182,7 @@
     try {
       if (api() && activeMutations === 0 && !pageHidden()) {
         const epochAtStart = mutationEpoch;
-        const st = await api().get_state(wantPreview());
+        const st = await api().get_state(wantPreview(), true);
         if (activeMutations === 0 && epochAtStart === mutationEpoch) {
           applyState(st);
         }
@@ -3189,7 +3195,7 @@
     bindEvents();
     try {
       if (api()) {
-        applyState(await api().get_state(wantPreview()));
+        applyState(await api().get_state(wantPreview(), true));
       }
     } catch (_) {}
     pollLoop();

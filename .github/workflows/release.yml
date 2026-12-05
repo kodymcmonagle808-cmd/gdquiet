@@ -228,10 +228,10 @@ jobs:
       # GD Quiet's Cloudflare helper (cloudflare/): GitHub rate-limits Cloudflare's
       # addresses, so the release list and files are pushed to it here. The files go
       # first, so the list never points the app at a file R2 doesn't have yet (and a
-      # missing one just redirects to GitHub). Never fails the release: the app and
-      # launcher fall back to GitHub whenever the helper can't answer.
+      # missing one just redirects to GitHub). It's the last step, so the release is
+      # already out; if it fails the run shows red, so a stale list gets noticed (run
+      # "Sync releases to GD Quiet's Cloudflare helper" to retry).
       - name: Push the release to GD Quiet's Cloudflare helper
-        continue-on-error: true
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -247,7 +247,7 @@ jobs:
               --data-binary @"$f" "$API/v1/admin/file/$sha"
             echo
           done
-          gh api "repos/$REPO/releases?per_page=100" > out/releases.json
+          gh api "repos/$REPO/releases?per_page=100" --jq '[.[] | select(.draft | not)]' > out/releases.json
           curl -sS --fail-with-body --retry 3 -X POST \
             -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" \
             --data-binary @out/releases.json "$API/v1/admin/releases"

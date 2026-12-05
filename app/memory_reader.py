@@ -519,6 +519,8 @@ class GameLevelReader:
         self._stats_off: int | None = None
         self._label: tuple[int, int] | None = None   # (PlayLayer offset, string offset) of the % label
         self._label_search_at = 0.0
+        self._label_misses = 0            # failed % label searches in a row, in this level
+        self._label_play: int | None = None   # the PlayLayer those searches were in
         self._play_search_at = 0.0
 
     # ---- process access ----
@@ -628,7 +630,9 @@ class GameLevelReader:
             found = _FOUND_LAYOUTS.get(key)
             if found is not None:
                 vt, gm_static = found
-                if self._qword(gm_static) == vt.get("GameManager"):
+                # gm_static holds the GameManager's address; the object starts with its vtable.
+                gm = self._qword(gm_static)
+                if gm and self.layout.is_user_ptr(gm) and self._qword(gm) == vt.get("GameManager"):
                     self._vt, self._gm_static = dict(vt), gm_static
                     return True
                 _FOUND_LAYOUTS.pop(key, None)   # the game moved things: search again
@@ -787,6 +791,10 @@ class GameLevelReader:
 
     LABEL_OBJ_SCAN = 0x800   # bytes of each PlayLayer child searched for the % text
     LABEL_RETRY_S = 1.0
+    # A search costs about 0.1 s of CPU. When it keeps failing in the same level (the
+    # most common reason: "Show Percentage" is off in Geometry Dash) it waits longer
+    # each time, up to this, instead of searching every second for the whole level.
+    LABEL_RETRY_MAX_S = 10.0
 
     def _label_text(self, play: int, label: tuple[int, int]) -> float | None:
         obj = self._qword(play + label[0])
@@ -823,14 +831,21 @@ class GameLevelReader:
             return None
         value = self._label_text(play, self._label) if self._label else None
         if value is None:
-            if time.monotonic() - self._label_search_at < self.LABEL_RETRY_S:
-                self.status, self.message = "menu", "Loading the level..."
+            if play != self._label_play:   # a new level: search straight away again
+                self._label_play, self._label_misses = play, 0
+            # Every second for the first few tries (the label can show up a moment after
+            # the level loads), then 2, 4, 8, 10 s.
+            wait = min(self.LABEL_RETRY_MAX_S, self.LABEL_RETRY_S * (2 ** max(0, self._label_misses - 3)))
+            if self._label_misses and time.monotonic() - self._label_search_at < wait:
+                self.status, self.message = "menu", "Waiting for the % to show up..."
                 return None
             self._label_search_at = time.monotonic()
             self._label = self._find_label(play)
             value = self._label_text(play, self._label) if self._label else None
             if value is None:
+                self._label_misses += 1
                 self.status, self.message = "menu", "Waiting for the % to show up..."
                 return None
+            self._label_misses = 0
         self.status, self.message = "ok", f"Reading the exact % from memory ({value:g}%)."
         return value

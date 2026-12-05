@@ -474,6 +474,7 @@ def download_update(
         try:
             return _download_from(update.mirror_url, update, target_exe, progress_cb, timeout_s)
         except UpdateError:
+            online_api.note_failure()
             pass   # GitHub below
     return _download_from(update.download_url, update, target_exe, progress_cb, timeout_s)
 

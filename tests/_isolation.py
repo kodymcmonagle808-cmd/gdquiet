@@ -15,6 +15,8 @@ import tempfile
 if not os.environ.get("GDQUIET_TEST_APPDATA"):
     os.environ["GDQUIET_TEST_APPDATA"] = tempfile.mkdtemp(prefix="gdquiet-tests-")
 os.environ["APPDATA"] = os.environ["GDQUIET_TEST_APPDATA"]
+# The launcher keeps its files (the app, "helper-down.txt") in LOCALAPPDATA.
+os.environ["LOCALAPPDATA"] = os.path.join(os.environ["GDQUIET_TEST_APPDATA"], "Local")
 os.environ["GDQUIET_NO_LOG_FILE"] = "1"
 os.environ["GDQUIET_NO_GAME_ACCESS"] = "1"
 os.environ["GDQUIET_NO_ONLINE_API"] = "1"

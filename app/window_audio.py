@@ -59,6 +59,28 @@ except OSError:
 WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
 
 
+def _fast_session_manager() -> Any:
+    """The default output's IAudioSessionManager2, straight from the device.
+
+    pycaw's AudioUtilities.GetAudioSessionManager first wraps the speakers in an
+    AudioDevice, which reads every property the device has: about 25 ms each
+    time. Every GetAllSessions() paid that (the mixer meters 9 times a second,
+    the re-mute every 0.4 s), so it's done directly here instead.
+    """
+    from pycaw.pycaw import IAudioSessionManager2, IMMDeviceEnumerator
+    from pycaw.constants import CLSID_MMDeviceEnumerator
+
+    enumerator = comtypes.CoCreateInstance(CLSID_MMDeviceEnumerator, IMMDeviceEnumerator, comtypes.CLSCTX_INPROC_SERVER)
+    device = enumerator.GetDefaultAudioEndpoint(0, 1)  # pyright: ignore[reportAttributeAccessIssue]  (eRender, eMultimedia, as pycaw)
+    if device is None:
+        return None
+    return device.Activate(IAudioSessionManager2._iid_, comtypes.CLSCTX_ALL, None).QueryInterface(IAudioSessionManager2)
+
+
+# GetAllSessions() (used all through GD Quiet) gets its session manager this way now.
+AudioUtilities.GetAudioSessionManager = staticmethod(_fast_session_manager)
+
+
 @contextmanager
 def com_scope():
     initialized = False

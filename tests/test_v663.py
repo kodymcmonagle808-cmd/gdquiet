@@ -84,9 +84,12 @@ class MemorySearchTests(unittest.TestCase):
             self_._vt, self_._gm_static = dict(vt), gm_static
             return True
 
+        # Real layout: the static slot holds the GameManager's address; the object starts with its vtable.
+        gm = 0x7FF6_1234_0000
+        memory = {gm_static: gm, gm: 0xAAA}
         with patch.object(mr.GameLevelReader, "_module", return_value=(0x1000, 0x800)), patch.object(
             mr.GameLevelReader, "_search_layout", autospec=True, side_effect=search
-        ) as searching, patch.object(mr.GameLevelReader, "_qword", return_value=0xAAA):
+        ) as searching, patch.object(mr.GameLevelReader, "_qword", autospec=True, side_effect=lambda _s, a: memory.get(a)):
             self.assertTrue(readers[0]._find_layout())
             self.assertTrue(readers[1]._find_layout())
         self.assertEqual(searching.call_count, 1)

@@ -56,6 +56,8 @@ class HelperOn:
 
     def __enter__(self):
         self._old = os.environ.pop("GDQUIET_NO_ONLINE_API", None)
+        online_api.note_success()                                   # no skip left by another test
+        (launcher.data_dir() / launcher.API_DOWN_FILE).unlink(missing_ok=True)
 
     def __exit__(self, *args):
         if self._old is not None:
@@ -200,10 +202,14 @@ class LevelLookupTests(unittest.TestCase):
             level_lookup.parse_level(self.BLOODBATH),
             {"id": 10565740, "name": "Bloodbath", "stars": 10, "difficulty": "extreme_demon"},
         )
-        harder = "1:5:2:Lvl:9:40:17::25::18:7"
-        self.assertEqual(level_lookup.parse_level(harder)["difficulty"], "harder")
-        self.assertEqual(level_lookup.parse_level("1:5:2:Lvl:9:0:18:0")["difficulty"], "unrated")
-        self.assertEqual(level_lookup.parse_level("1:5:2:Lvl:25:1")["difficulty"], "auto")
+        def difficulty(text: str) -> str:
+            parsed = level_lookup.parse_level(text)
+            assert parsed is not None
+            return parsed["difficulty"]
+
+        self.assertEqual(difficulty("1:5:2:Lvl:9:40:17::25::18:7"), "harder")
+        self.assertEqual(difficulty("1:5:2:Lvl:9:0:18:0"), "unrated")
+        self.assertEqual(difficulty("1:5:2:Lvl:25:1"), "auto")
         self.assertIsNone(level_lookup.parse_level("-1"))
 
     def test_each_level_is_asked_once_and_cached(self) -> None:

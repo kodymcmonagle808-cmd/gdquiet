@@ -422,9 +422,12 @@ class ObsClipper:
         get_settings: Callable[[], tuple[int, str]],
         log: Callable[..., Any] | None = None,
         get_options: Callable[[], dict[str, Any]] | None = None,
+        marker_path: Path | None = None,
     ) -> None:
         """`get_settings()` returns (port, password); `get_options()` returns
-        {"trim": bool, "long_record": bool}."""
+        {"trim": bool, "long_record": bool}. `marker_path` remembers, across a crash,
+        that GD Quiet's own recording is running (see recover_after_crash)."""
+        self._marker_path = marker_path
         self._get_settings = get_settings
         self._get_options = get_options or (lambda: {})
         self._log = log
@@ -532,6 +535,7 @@ class ObsClipper:
                 {"clip": self._save_one, "enter": self._enter_level, "leave": self._leave_level}[job["kind"]](job)
             except Exception as exc:   # never let a clip break anything else
                 self._set(False, f"Clip trouble: {exc}")
+            self._sync_marker()
 
     def save_clip(
         self, reason: str, delay_s: float = CLIP_DELAY_S, rename_to: str | None = None, folder: str | None = None,
@@ -594,6 +598,7 @@ class ObsClipper:
             self._note("stopped GD Quiet's recording as GD Quiet closed")
         except ObsError:
             pass
+        self._sync_marker()
 
     # ---- jobs ----
 
@@ -614,6 +619,65 @@ class ObsClipper:
     def _started_own(self) -> None:
         self._own_recording = True
         self._own_started_at = time.monotonic()
+        self._sync_marker()
+
+    # ---- after a crash ----
+
+    # A marker older than this is from long ago: whatever OBS records now isn't it.
+    MARKER_MAX_AGE_S = 2 * 24 * 3600
+
+    def _sync_marker(self) -> None:
+        """Keep the marker file in step: there while GD Quiet's own recording runs.
+        If GD Quiet crashes (or is ended in Task Manager, or Windows restarts) mid-level,
+        it's still there on the next start, and that recording can be stopped then
+        instead of running until OBS is closed (GBs an hour)."""
+        if self._marker_path is None:
+            return
+        try:
+            if self._own_recording:
+                if not self._marker_path.exists():
+                    # Wall-clock time: it has to mean something after a restart of GD Quiet.
+                    started = time.time() - (time.monotonic() - self._own_started_at if self._own_started_at else 0.0)
+                    self._marker_path.write_text(json.dumps({"started": started}), encoding="utf-8")
+            else:
+                self._marker_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def recover_after_crash(self) -> str:
+        """GD Quiet didn't close normally while its own recording ran: stop that recording.
+
+        Only if OBS is recording one that has run since about when GD Quiet started its
+        own (one you started later is shorter, and is left alone). The file is kept:
+        GD Quiet didn't get to cut the clips out of it. Returns what happened:
+        "none", "stopped", "not ours" or "later" (OBS didn't answer: try at the next start).
+        """
+        if self._marker_path is None or not self._marker_path.exists():
+            return "none"
+        try:
+            started = float(json.loads(self._marker_path.read_text(encoding="utf-8")).get("started") or 0)
+        except (OSError, ValueError, AttributeError):
+            started = 0.0
+        age = time.time() - started
+        if not started or not 0 <= age <= self.MARKER_MAX_AGE_S:
+            self._marker_path.unlink(missing_ok=True)
+            return "none"
+        try:
+            with self._open() as obs:
+                rec = obs.request("GetRecordStatus")
+                running_s = float(rec.get("outputDuration") or 0) / 1000.0
+                if not rec.get("outputActive") or running_s < age - self.OWN_SLACK_S:
+                    result = "not ours"
+                else:
+                    path = str(obs.request("StopRecord").get("outputPath") or "")
+                    result = "stopped"
+                    self._set(None, "Stopped the OBS recording GD Quiet started before it closed unexpectedly"
+                                    + (f" (kept: {Path(path).name})." if path else "."))
+        except ObsError as exc:
+            self._note(f"couldn't check for GD Quiet's recording left running after a crash: {exc}")
+            return "later"
+        self._marker_path.unlink(missing_ok=True)
+        return result
 
     def _still_ours(self, rec: dict[str, Any]) -> bool:
         """Whether the recording OBS reports (GetRecordStatus) is still the one GD Quiet started."""

@@ -1,0 +1,237 @@
+"""Fixes from the code review: lag sources, the Cloudflare helper, reports and crash safety."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+import urllib.error
+from pathlib import Path
+from unittest.mock import patch
+
+APP_DIR = Path(__file__).resolve().parent.parent / "app"
+sys.path.insert(0, str(APP_DIR))
+import _isolation  # noqa: E402,F401  (temp APPDATA, no log file, no game access, no online calls)
+
+import config  # noqa: E402
+import launcher  # noqa: E402
+import memory_reader as mr  # noqa: E402
+import obs_clips  # noqa: E402
+import online_api  # noqa: E402
+import window_audio  # noqa: E402
+
+
+def make_app(cfg: dict | None = None):
+    import web_ui
+
+    stack = [
+        patch.object(web_ui, "load_config", return_value=cfg or dict(config.DEFAULT_CONFIG)),
+        patch.object(web_ui, "save_config"),
+        patch.object(web_ui, "list_mute_targets", return_value=[]),
+        patch.object(web_ui, "list_open_window_processes", return_value=[]),
+        patch.object(web_ui, "ScreenPercentWatcher"),
+        patch.object(web_ui.DiscordAuth, "load"),
+    ]
+    for p in stack:
+        p.start()
+    app = web_ui.GDQuietWebApp()
+
+    def done() -> None:
+        app._cleanup_sync()
+        for p in stack:
+            p.stop()
+
+    return web_ui, app, done
+
+
+class LagTests(unittest.TestCase):
+    def test_sessions_skip_reading_every_speaker_property(self) -> None:
+        # pycaw's own version read every property of the speakers (25 ms) on each call.
+        from pycaw.pycaw import AudioUtilities
+
+        self.assertIs(AudioUtilities.GetAudioSessionManager, window_audio._fast_session_manager)
+
+    def test_percent_label_search_backs_off_in_the_same_level(self) -> None:
+        with patch.object(mr, "_kernel32"):
+            reader = mr.GameLevelReader()
+        clock = [1000.0]
+        with patch.object(reader, "_play_layer", return_value=0x5000), patch.object(
+            reader, "_find_label", return_value=None
+        ) as search, patch.object(mr.time, "monotonic", side_effect=lambda: clock[0]):
+            for _ in range(60):          # a minute of reads, one a second
+                reader.read_percent()
+                clock[0] += 1.0
+            # 1 s, 1 s, 1 s, then 2, 4, 8, 10, 10...: about 9 searches, not 60.
+            self.assertLess(search.call_count, 12)
+            calls = search.call_count
+            # A new level (another PlayLayer) searches straight away again.
+            with patch.object(reader, "_play_layer", return_value=0x6000):
+                reader.read_percent()
+            self.assertEqual(search.call_count, calls + 1)
+
+    def test_the_pages_refresh_leaves_out_the_level_profiles(self) -> None:
+        cfg = dict(config.DEFAULT_CONFIG)
+        cfg["level_profiles"] = {"id:1": {"name": "A", "level_id": "1", "enabled": True, "mute_at_percent": 50.0}}
+        web_ui, app, done = make_app(cfg)
+        try:
+            api = web_ui.WebApi(app)
+            slim = api.get_state(True, True)
+            self.assertNotIn("level_profiles", slim["cfg"])
+            self.assertEqual([l["key"] for l in slim["levels"]], ["id:1"])   # the page's list is still there
+            self.assertIn("level_profiles", api.get_state()["cfg"])           # the full state is unchanged
+        finally:
+            done()
+
+
+class HelperTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._env = os.environ.pop("GDQUIET_NO_ONLINE_API", None)
+        online_api.note_success()
+        (launcher.data_dir() / launcher.API_DOWN_FILE).unlink(missing_ok=True)
+
+    def tearDown(self) -> None:
+        if self._env is not None:
+            os.environ["GDQUIET_NO_ONLINE_API"] = self._env
+        online_api.note_success()
+        (launcher.data_dir() / launcher.API_DOWN_FILE).unlink(missing_ok=True)
+
+    def test_app_skips_an_unreachable_helper_for_a_while(self) -> None:
+        with patch("urllib.request.urlopen", side_effect=urllib.error.URLError("blocked")):
+            with self.assertRaises(urllib.error.URLError):
+                online_api.get_json(online_api.LATEST_URL, "t")
+        self.assertFalse(online_api.enabled())
+        self.assertTrue(online_api.allowed())     # reports are still sent when asked
+
+    def test_launcher_skips_an_unreachable_helper_for_hours(self) -> None:
+        seen: list[str] = []
+
+        class Resp:
+            def __init__(self, data: bytes) -> None:
+                self.data = data
+
+            def read(self) -> bytes:
+                return self.data
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def urlopen(req, timeout=None):
+            seen.append(req.full_url)
+            if req.full_url.startswith(launcher.API_BASE):
+                self.assertLessEqual(float(timeout or 0), launcher.API_TIMEOUT_S)
+                raise urllib.error.URLError("blocked")
+            return Resp(b"[]")
+
+        with patch("urllib.request.urlopen", side_effect=urlopen):
+            launcher.fetch_releases()
+            launcher.fetch_releases()   # the next start: straight to GitHub
+        self.assertEqual(sum(u.startswith(launcher.API_BASE) for u in seen), 1)
+        self.assertEqual(sum(u == launcher.RELEASES_URL for u in seen), 2)
+
+
+class ReportTests(unittest.TestCase):
+    def test_reports_fit_and_drop_the_whole_discord_name(self) -> None:
+        web_ui, app, done = make_app()
+        sent: list[dict] = []
+        diag = "Settings: top\n" + "Levels:\n" + ("  some level 12345678 ...\n" * 20000) + "Discord sign-in: Signed in as J. Smith.\nRecent: end"
+        try:
+            with patch.dict(os.environ, {}, clear=False), patch.object(app, "get_diagnostics", return_value=diag), \
+                    patch.object(online_api, "post_json", side_effect=lambda u, b, ua, timeout_s=15.0: sent.append(b) or {"id": "x"}):
+                os.environ.pop("GDQUIET_NO_ONLINE_API", None)
+                try:
+                    self.assertTrue(app.send_report("bug", "")["ok"])
+                finally:
+                    os.environ["GDQUIET_NO_ONLINE_API"] = "1"
+        finally:
+            done()
+        report = sent[0]["report"]
+        self.assertLessEqual(len(report.encode()), app.REPORT_MAX_BYTES)
+        self.assertTrue(report.startswith("Settings: top"))
+        self.assertTrue(report.endswith("Recent: end"))     # the recent events are kept
+        self.assertNotIn("Smith", report)
+
+    def test_lookup_respects_stars_and_difficulty_off(self) -> None:
+        cfg = dict(config.DEFAULT_CONFIG)
+        cfg["memory_read_difficulty"] = False
+        _web_ui, app, done = make_app(cfg)
+        try:
+            with patch.object(app.level_lookup, "request") as req:
+                app._look_up_level_online("id:1", "10565740", None, None)
+            self.assertEqual(req.call_count, 0)
+        finally:
+            done()
+
+
+class ObsCrashTests(unittest.TestCase):
+    class FakeObs:
+        def __init__(self, active: bool, duration_s: float) -> None:
+            self.active, self.duration_s, self.requests = active, duration_s, []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def request(self, kind: str, data=None):
+            self.requests.append(kind)
+            if kind == "GetRecordStatus":
+                return {"outputActive": self.active, "outputDuration": self.duration_s * 1000}
+            if kind == "StopRecord":
+                self.active = False
+                return {"outputPath": "C:/rec/2026-12-05 10-00-00.mkv"}
+            return {}
+
+    def _clipper(self, marker: Path) -> obs_clips.ObsClipper:
+        return obs_clips.ObsClipper(lambda: (4455, ""), marker_path=marker)
+
+    def test_own_recording_is_marked_while_it_runs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "obs-recording.json"
+            c = self._clipper(marker)
+            c._started_own()
+            self.assertTrue(marker.exists())
+            c._own_recording = False
+            c._sync_marker()
+            self.assertFalse(marker.exists())
+
+    def test_after_a_crash_gd_quiets_recording_is_stopped(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "obs-recording.json"
+            marker.write_text(json.dumps({"started": time.time() - 600}), encoding="utf-8")
+            obs = self.FakeObs(active=True, duration_s=600)   # running since GD Quiet started it
+            c = self._clipper(marker)
+            with patch.object(c, "_open", return_value=obs):
+                self.assertEqual(c.recover_after_crash(), "stopped")
+            self.assertIn("StopRecord", obs.requests)
+            self.assertFalse(marker.exists())
+
+    def test_a_recording_you_started_later_is_left_alone(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "obs-recording.json"
+            marker.write_text(json.dumps({"started": time.time() - 3600}), encoding="utf-8")
+            obs = self.FakeObs(active=True, duration_s=120)   # started 2 minutes ago: yours
+            c = self._clipper(marker)
+            with patch.object(c, "_open", return_value=obs):
+                self.assertEqual(c.recover_after_crash(), "not ours")
+            self.assertNotIn("StopRecord", obs.requests)
+            self.assertFalse(marker.exists())
+
+    def test_obs_not_answering_tries_again_next_start(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "obs-recording.json"
+            marker.write_text(json.dumps({"started": time.time() - 60}), encoding="utf-8")
+            c = self._clipper(marker)
+            with patch.object(c, "_open", side_effect=obs_clips.ObsError("OBS isn't open")):
+                self.assertEqual(c.recover_after_crash(), "later")
+            self.assertTrue(marker.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

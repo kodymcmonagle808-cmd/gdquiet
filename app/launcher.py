@@ -67,6 +67,11 @@ DOWNLOAD_PAGE = "https://plugtopower.com/gdquiet"
 API_BASE = "https://gdquiet-api.kodymcmonagle808.workers.dev"
 API_RELEASES_URL = f"{API_BASE}/v1/releases"
 API_DOWNLOAD_PREFIX = f"{API_BASE}/dl/"
+API_TIMEOUT_S = 2.5
+# Some networks (schools, workplaces) block *.workers.dev: after the helper fails,
+# skip it (straight to GitHub) for this long, so a blocked network costs one short wait.
+API_SKIP_S = 12 * 3600
+API_DOWN_FILE = "helper-down.txt"
 APP_ASSET = "GDQuiet-App.zip"
 APP_EXE = "GDQuietApp.exe"
 VERSION_FILE = "version.txt"
@@ -222,8 +227,29 @@ def pick_release(releases: Any, installed: str | None, betas: bool, target_tag: 
     }
 
 
+def _api_down_path() -> Path:
+    return data_dir() / API_DOWN_FILE
+
+
 def _api_enabled() -> bool:
-    return not os.environ.get("GDQUIET_NO_ONLINE_API")
+    if os.environ.get("GDQUIET_NO_ONLINE_API"):
+        return False
+    try:
+        down_at = float(_api_down_path().read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return True
+    return not 0 <= time.time() - down_at < API_SKIP_S
+
+
+def _note_api(ok: bool) -> None:
+    try:
+        if ok:
+            _api_down_path().unlink(missing_ok=True)
+        else:
+            _api_down_path().parent.mkdir(parents=True, exist_ok=True)
+            _api_down_path().write_text(str(time.time()), encoding="utf-8")
+    except OSError:
+        pass
 
 
 def fetch_releases(timeout_s: float = CHECK_TIMEOUT_S) -> list[Any]:
@@ -231,12 +257,14 @@ def fetch_releases(timeout_s: float = CHECK_TIMEOUT_S) -> list[Any]:
     if _api_enabled():
         try:
             req = urllib.request.Request(API_RELEASES_URL, headers={"Accept": "application/json", "User-Agent": "GDQuiet-Launcher"})
-            with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            with urllib.request.urlopen(req, timeout=min(timeout_s, API_TIMEOUT_S)) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             if isinstance(data, list) and data:
+                _note_api(True)
                 return data
+            _note_api(False)
         except Exception:
-            pass   # GitHub below
+            _note_api(False)   # GitHub below
     req = urllib.request.Request(
         RELEASES_URL, headers={"Accept": "application/vnd.github+json", "User-Agent": "GDQuiet-Launcher"}
     )
@@ -253,7 +281,7 @@ def download(update: dict[str, Any], dest: Path, progress: Callable[[int, int], 
         try:
             return _download_from(mirror, update, dest, progress)
         except LaunchError:
-            pass   # GitHub below
+            _note_api(False)   # GitHub below
     return _download_from(str(update["url"]), update, dest, progress)
 
 

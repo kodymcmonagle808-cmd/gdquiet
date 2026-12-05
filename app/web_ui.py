@@ -273,6 +273,19 @@ GD_GAME_KEYS = {
 }
 
 
+def fit_report(text: str, max_bytes: int) -> str:
+    """`text` cut to at most `max_bytes` (UTF-8) by taking out the middle (mostly the
+    saved levels list), keeping the settings at the top and the recent events at the end."""
+    data = text.encode("utf-8")
+    if len(data) <= max_bytes:
+        return text
+    note = "\n\n[... {} KB taken out here to fit the report ...]\n\n"
+    budget = max_bytes - len(note.format(9999).encode())
+    head, tail = data[: budget * 2 // 5], data[len(data) - budget * 3 // 5:]
+    cut_kb = (len(data) - len(head) - len(tail)) // 1024
+    return head.decode("utf-8", "ignore") + note.format(cut_kb) + tail.decode("utf-8", "ignore")
+
+
 def hotkey_problem(spec: Any, purpose: str) -> str:
     """Why a hotkey can't be used ("" if it's fine). `purpose` is "deafen" or "watch"."""
     if not isinstance(spec, dict) or "vk" not in spec:
@@ -632,7 +645,13 @@ class GDQuietWebApp:
         self._session_bests: dict[str, float] = {}
         self._alert: dict[str, Any] = {"id": 0, "text": ""}
 
-        self.obs_clipper = ObsClipper(self._obs_clip_settings, log=log().info, get_options=self._obs_clip_options)
+        self.obs_clipper = ObsClipper(
+            self._obs_clip_settings, log=log().info, get_options=self._obs_clip_options,
+            marker_path=app_data_dir() / "obs-recording.json",
+        )
+        # GD Quiet closed unexpectedly while its own recording ran: stop that recording now.
+        if (app_data_dir() / "obs-recording.json").exists():
+            threading.Thread(target=self._recover_obs_recording, daemon=True).start()
         self._clip_in_level = False   # what the clipper was last told: in a level or not
         self._clip_out_since: float | None = None   # when the game first read as out of the level
         self.obs_overlay_server = OverlayServer(
@@ -899,9 +918,14 @@ class GDQuietWebApp:
 
     TEST_CHART_POINTS = 400
 
-    def get_state(self, want_preview: bool = True) -> dict[str, Any]:
+    # Settings the page never reads, left out of its 4-times-a-second refresh: all the
+    # level profiles were sent twice (here and as "levels"), 230 KB with 440 levels.
+    PAGE_SKIPS_CFG = ("level_profiles", "recording_output_history", "routed_apps_history", "obs_ws_password_enc")
+
+    def get_state(self, want_preview: bool = True, slim: bool = False) -> dict[str, Any]:
         """Everything the page shows. `want_preview`: the Screen capture page (the only
-        place the capture preview shows) is open; otherwise the preview isn't encoded."""
+        place the capture preview shows) is open; otherwise the preview isn't encoded.
+        `slim` (the page's own refresh): settings it never reads are left out."""
         with self.cfg_lock:
             cfg_copy = dict(self.cfg)
 
@@ -1058,7 +1082,7 @@ class GDQuietWebApp:
             "latest_stable": latest_stable_dict,
             "show_downgrade_banner": show_downgrade_banner,
             "config_path": str(config_path()),
-            "cfg": cfg_copy,
+            "cfg": {k: v for k, v in cfg_copy.items() if k not in self.PAGE_SKIPS_CFG} if slim else cfg_copy,
             "status": {
                 "code": st_code,
                 "headline": st_head,
@@ -2113,13 +2137,14 @@ class GDQuietWebApp:
         self, key: str, level_id: Any, difficulty: str | None, profile: Any,
     ) -> None:
         """No difficulty from game memory: ask GD's level server by the level's ID
-        (see level_lookup.py), when "Look up difficulty online" is on."""
+        (see level_lookup.py), when "Look up difficulty online" is on and stars and
+        difficulty aren't switched off (Settings > Where GD Quiet reads from)."""
         if difficulty or not level_id:
             return
         if isinstance(profile, dict) and profile.get("difficulty"):
             return
         with self.cfg_lock:
-            if not self.cfg.get("online_level_lookup", True):
+            if not self.cfg.get("online_level_lookup", True) or not self.cfg.get("memory_read_difficulty", True):
                 return
         try:
             self.level_lookup.request(level_id, lambda info: self._on_level_looked_up(key, info))
@@ -2543,17 +2568,22 @@ class GDQuietWebApp:
         return self.get_state()
 
     REPORT_KINDS = ("lag", "crash", "bug", "other")
+    # The helper refuses reports over 200 KB (with ~1,900+ levels the full list was
+    # bigger): stay under it, with room for the note and the JSON around it.
+    REPORT_MAX_BYTES = 180 * 1024
 
     def send_report(self, kind: str, note: str) -> dict[str, Any]:
         """"Send report" (Settings): the diagnostics text and the player's note, sent to
         GD Quiet's Cloudflare helper. Only ever sent from this button."""
         kind = kind if kind in self.REPORT_KINDS else "other"
         note = str(note or "").strip()[:2000]
-        if not online_api.enabled():
+        if not online_api.allowed():   # (a report is always tried, even while update checks skip the helper)
             return {"ok": False, "message": "Sending reports is turned off on this PC. Use Copy diagnostics instead."}
         text = self.get_diagnostics()
-        # The log can name the Discord account ("Signed in as ..."): not needed to fix anything.
-        text = re.sub(r"Signed in as .+?\.(?=\s|$)", "Signed in as (name removed).", text)
+        # The log can name the Discord account ("Signed in as ..."): not needed to fix
+        # anything. The whole rest of the line goes ("J. Smith" kept "Smith." before).
+        text = re.sub(r"Signed in as [^\r\n]*", "Signed in as (name removed).", text)
+        text = fit_report(text, self.REPORT_MAX_BYTES)
         try:
             result = online_api.post_json(
                 online_api.REPORT_URL,
@@ -4036,6 +4066,16 @@ class GDQuietWebApp:
         else:
             self.obs_clipper.level_left()
 
+    def _recover_obs_recording(self) -> None:
+        try:
+            result = self.obs_clipper.recover_after_crash()
+        except Exception as exc:
+            log().warning("Checking for a leftover OBS recording failed: %s", exc)
+            return
+        if result == "stopped":
+            log().info("Stopped the OBS recording GD Quiet had started before it closed unexpectedly")
+            self._footer_message = "Stopped the OBS recording GD Quiet started before it closed unexpectedly."
+
     def _tell_clipper_level(self, in_level: bool | None, leave_after: float | None = None) -> None:
         """Entering or leaving a level: with clipping from the recording, OBS records while you're in one.
         Leaving only counts after LEAVE_LEVEL_AFTER_S out of the level, so a misread
@@ -4630,8 +4670,8 @@ class WebApi:
     def __init__(self, app: GDQuietWebApp) -> None:
         self._app = app
 
-    def get_state(self, want_preview: bool = True) -> dict[str, Any]:
-        return self._app.get_state(want_preview)
+    def get_state(self, want_preview: bool = True, slim: bool = False) -> dict[str, Any]:
+        return self._app.get_state(want_preview, slim)
 
     def window_minimize(self) -> None:
         self._app.window_minimize()

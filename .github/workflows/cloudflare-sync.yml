@@ -1,0 +1,41 @@
+name: Sync releases to GD Quiet's Cloudflare helper
+
+# The app and launcher read the release list from the Cloudflare helper
+# (cloudflare/), which can't ask GitHub itself (GitHub rate-limits Cloudflare's
+# addresses). The release workflow pushes it after each release; this keeps it
+# right when a release is edited, deleted or (un)published by hand on GitHub,
+# so a pulled release stops being offered. (Releases made by the release
+# workflow don't trigger this: GitHub doesn't start workflows from its own token.)
+on:
+  release:
+    types: [published, unpublished, edited, deleted, prereleased, released]
+  schedule:
+    - cron: "17 */6 * * *"   # a safety net every 6 hours
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-release-sync
+  cancel-in-progress: false
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Push the release list
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          API_KEY: ${{ secrets.GDQUIET_API_KEY }}
+          API: https://gdquiet-api.kodymcmonagle808.workers.dev
+        run: |
+          if [ -z "$API_KEY" ]; then echo "No GDQUIET_API_KEY secret: skipping"; exit 0; fi
+          # Drafts aren't public: never put them in the public list.
+          gh api "repos/$REPO/releases?per_page=100" --jq '[.[] | select(.draft | not)]' > releases.json
+          curl -sS --fail-with-body --retry 3 -X POST \
+            -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" \
+            --data-binary @releases.json "$API/v1/admin/releases"
+          echo
