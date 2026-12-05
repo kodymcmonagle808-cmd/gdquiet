@@ -1,4 +1,5 @@
 import { DASHBOARD_HTML } from "./dashboard.js";
+import { HEART_PAGE_HTML } from "./heart_page.js";
 
 // GD Quiet's online helper (Cloudflare Worker).
 //
@@ -10,6 +11,8 @@ import { DASHBOARD_HTML } from "./dashboard.js";
 //   POST /v1/stats             opt-in lag stats ("Share lag stats" in Settings), stored in D1
 //   GET  /admin                the developer's dashboard (lag stats, reports): needs ADMIN_KEY
 //   GET  /v1/admin/summary     its data; GET /v1/admin/report/<id> one report  } Bearer ADMIN_KEY
+//   POST /v1/heart             Heart rate (beta) "Save online": a summary into D1; DELETE /v1/heart/<id> removes it
+//   GET  /heart/<id>           that summary, read-only, for anyone with the link
 //   GET  /health               for status pages (Instatus): 200 when D1, R2 and the release list work, else 503
 //
 //   POST /v1/admin/releases    the release workflow pushes GitHub's release list  } Bearer
@@ -63,6 +66,11 @@ async function route(request, env, ctx) {
 
   if (path === "/v1/report" && method === "POST") return report(request, env);
   if (path === "/v1/stats" && method === "POST") return lagStats(request, env);
+  if (path === "/v1/heart" && method === "POST") return heartSave(request, env);
+  m = path.match(/^\/v1\/heart\/([0-9a-f]{20})$/);
+  if (m && method === "DELETE") return heartDelete(m[1], request, env);
+  m = path.match(/^\/heart\/([0-9a-f]{20})$/);
+  if (m && method === "GET") return heartPage(m[1], env);
 
   if (path === "/admin" && method === "GET") return new Response(DASHBOARD_HTML, {
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Robots-Tag": "noindex",
@@ -367,6 +375,76 @@ async function lagStats(request, env) {
     await env.DB.prepare("DELETE FROM lag_stats WHERE created_at < ?").bind(now - STATS_KEEP_DAYS * 86400).run();
   }
   return json({ ok: true });
+}
+
+// ---------------------------------------------------------------- heart rate "Save online"
+
+const HEART_MAX_BYTES = 64 * 1024;
+const HEART_SAVES_PER_HOUR = 30;
+
+function randomHex(bytes) {
+  return [...crypto.getRandomValues(new Uint8Array(bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Only the fields the page shows, as numbers and short text. */
+function cleanHeart(summary) {
+  const n = (v, lo, hi) => { const x = Number(v); return Number.isFinite(x) && x >= lo && x <= hi ? Math.round(x * 10) / 10 : null; };
+  const levels = Array.isArray(summary && summary.levels) ? summary.levels.slice(0, 100) : [];
+  return {
+    saved_at: Math.floor(Date.now() / 1000),
+    levels: levels.map((l) => ({
+      name: clip(l && l.name, 80), attempts: n(l && l.attempts, 0, 1e7), avg_bpm: n(l && l.avg_bpm, 0, 300),
+      max_bpm: n(l && l.max_bpm, 0, 300), death_bpm: n(l && l.death_bpm, 0, 300), best_pct: n(l && l.best_pct, 0, 100),
+      by_pct: (Array.isArray(l && l.by_pct) ? l.by_pct.slice(0, 20) : []).map((b) => ({
+        from: n(b && b.from, 0, 100), avg: n(b && b.avg, 0, 300), max: n(b && b.max, 0, 300) })),
+    })),
+  };
+}
+
+async function heartSave(request, env) {
+  const raw = await request.text();
+  if (raw.length > HEART_MAX_BYTES) return json({ error: "too big" }, 413);
+  let d;
+  try { d = JSON.parse(raw); } catch (_) { return json({ error: "bad json" }, 400); }
+  if (!d || typeof d !== "object") return json({ error: "bad json" }, 400);
+  const now = Math.floor(Date.now() / 1000);
+  const sender = await sha256Hex(`${env.REPORT_SALT || "gdquiet"}|heart|${request.headers.get("CF-Connecting-IP") || ""}`);
+  const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM heart_saves WHERE sender = ? AND updated_at > ?")
+    .bind(sender, now - 3600).first();
+  if (recent && recent.n >= HEART_SAVES_PER_HOUR) return json({ error: "too many saves, try again later" }, 429);
+  const body = JSON.stringify(cleanHeart(d.summary));
+  // Updating an existing copy needs its key.
+  if (typeof d.id === "string" && /^[0-9a-f]{20}$/.test(d.id) && typeof d.key === "string") {
+    const row = await env.DB.prepare("SELECT key_hash FROM heart_saves WHERE id = ?").bind(d.id).first();
+    if (row && row.key_hash === (await sha256Hex(d.key))) {
+      await env.DB.prepare("UPDATE heart_saves SET body = ?, updated_at = ?, sender = ? WHERE id = ?")
+        .bind(body, now, sender, d.id).run();
+      return json({ ok: true, id: d.id });
+    }
+  }
+  const id = randomHex(10), key = randomHex(24);
+  await env.DB.prepare("INSERT INTO heart_saves (id, key_hash, created_at, updated_at, body, sender) VALUES (?, ?, ?, ?, ?, ?)")
+    .bind(id, await sha256Hex(key), now, now, body, sender).run();
+  return json({ ok: true, id, key });
+}
+
+async function heartDelete(id, request, env) {
+  const key = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+  const row = await env.DB.prepare("SELECT key_hash FROM heart_saves WHERE id = ?").bind(id).first();
+  if (!row) return json({ error: "not found" }, 404);
+  if (!key || row.key_hash !== (await sha256Hex(key))) return json({ error: "unauthorized" }, 401);
+  await env.DB.prepare("DELETE FROM heart_saves WHERE id = ?").bind(id).run();
+  return json({ ok: true });
+}
+
+async function heartPage(id, env) {
+  const row = await env.DB.prepare("SELECT body FROM heart_saves WHERE id = ?").bind(id).first();
+  const headers = { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Robots-Tag": "noindex",
+                    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" };
+  if (!row) return new Response("<!DOCTYPE html><meta charset=utf-8><title>Not found</title><body style='background:#16171a;color:#c4c9d3;font-family:sans-serif;padding:40px'>This heart-rate summary was deleted or never existed.", { status: 404, headers });
+  // The data goes in as JSON (with < escaped) and is drawn with textContent only.
+  const data = row.body.split("<").join("\\u003c");
+  return new Response(HEART_PAGE_HTML.replace("__DATA__", () => data), { headers });
 }
 
 // ---------------------------------------------------------------- developer dashboard

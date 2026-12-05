@@ -63,6 +63,19 @@ program only contacts other networked systems in these cases:
   to limit how often stats can be sent) are stored with them. Nothing about you,
   your levels or your screen. Summaries are deleted after 90 days. Turn it off to
   stop sending.
+- **Heart rate (beta, off until you accept its terms in the Heart rate tab):**
+  with your Pulsoid token (kept encrypted to your Windows account on this PC),
+  GD Quiet asks Pulsoid (`dev.pulsoid.net`) for your latest heart rate about
+  once a second while it's switched on. Readings are stored on this PC only
+  (`heart_rate.db` in GD Quiet's app data folder), with the level and % you
+  were at, for 60 days; "Delete all heart-rate data on this PC" removes them.
+  Nothing goes to GD Quiet's server unless you click **Save online**: that
+  uploads a summary (per level: attempts, average and peak BPM, BPM at deaths,
+  BPM by %, no individual readings) that anyone with its link can view, until
+  you delete it from the app. A salted hash of your IP address is kept with it
+  only to limit how often it can be saved. Heart rate is health data: GD Quiet
+  isn't a medical device, and Pulsoid's own terms and privacy policy apply to
+  your Pulsoid account.
 - **Look up difficulty online (on by default, Settings):** when a level's
   difficulty isn't read from game memory, GD Quiet sends its level ID to
   Geometry Dash's own server (`www.boomlings.com`), the same request the game

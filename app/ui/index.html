@@ -58,6 +58,10 @@
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 14V2.5"/><path d="M3.5 3h8.5l-1.8 2.8L12 8.5H3.5"/></svg>
         <span>Levels</span>
       </button>
+      <button type="button" data-page="heart">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13.5S2 10 2 5.8A3 3 0 0 1 8 4.4a3 3 0 0 1 6 1.4C14 10 8 13.5 8 13.5z"/><path d="M3.5 8h2l1-1.5 1.5 3 1-1.5h3.5"/></svg>
+        <span>Heart rate <span class="beta-tag">Beta</span></span>
+      </button>
       <button type="button" data-page="processing">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 12.5l3.5-4 3 2.5 5.5-7"/><path d="M1.5 14.5h13"/></svg>
         <span>Processing</span>
@@ -687,6 +691,92 @@
               </div>
             </div>
 
+          </div>
+        </div>
+      </section>
+
+      <section class="view" id="view-heart">
+        <div class="page-head">
+          <div class="head-meta"><h1>Heart rate <span class="beta-tag">Beta</span></h1><span class="cap-note">Your heart rate while you play, from Pulsoid</span></div>
+          <span class="saved"><span class="saved-txt">Saved</span></span>
+        </div>
+
+        <!-- Shown until the heart-rate terms are accepted. -->
+        <div class="panel pad hr-terms" id="hr-terms" hidden>
+          <h2>Before you turn this on</h2>
+          <p>Heart rate is a beta feature. It reads your heart rate from <b>Pulsoid</b> (pulsoid.net), which takes it from your heart-rate monitor. Please read this first:</p>
+          <ul>
+            <li><b>What's read:</b> your heart rate (BPM), about once a second, from your Pulsoid account, only while this is switched on.</li>
+            <li><b>Where it's kept:</b> on this PC only, in GD Quiet's app data folder (<code>heart_rate.db</code>), with the level and % you were at. It's kept 60 days. You can delete all of it here at any time.</li>
+            <li><b>What goes online:</b> nothing, unless you click <b>Save online</b>. That uploads a summary (per level: attempts, average and peak BPM, BPM at deaths, BPM by %), never every reading, to GD Quiet's server. Anyone with its link can see it, and you can delete it here at any time.</li>
+            <li><b>Pulsoid:</b> GD Quiet asks Pulsoid for your heart rate with a token you give it (kept encrypted on this PC). Pulsoid's own terms and privacy policy apply to your Pulsoid account.</li>
+            <li><b>Not medical:</b> GD Quiet isn't a medical device. Readings can be wrong, late or missing. Don't use them for health decisions.</li>
+            <li><b>Beta:</b> it may change or break. Heart-rate data is health data: only turn this on if you're fine with it being stored as described.</li>
+          </ul>
+          <label class="mem-check"><input type="checkbox" id="hr-agree" /><span>I've read this and agree to the heart-rate terms and privacy above.</span></label>
+          <div class="row-btns"><button type="button" class="btn primary" id="hr-accept" disabled>Turn on Heart rate</button></div>
+        </div>
+
+        <div id="hr-body" hidden>
+          <div class="cols-cap">
+            <div class="stack">
+              <div class="panel-group">
+                <div class="panel-title">Live</div>
+                <div class="panel pad">
+                  <div class="hr-live">
+                    <div class="hr-bpm"><span class="hr-heart" id="hr-heart" aria-hidden="true">&#9829;</span><b id="hr-bpm">--</b><span class="unit">BPM</span></div>
+                    <div class="hr-status" id="hr-status">Not connected</div>
+                  </div>
+                  <div class="hr-chart" id="hr-chart" aria-label="Heart rate over the last 10 minutes"></div>
+                  <div class="hr-legend"><span class="hr-key play"></span>In a level <span class="hr-key menu"></span>Menus</div>
+                </div>
+              </div>
+              <div class="panel-group">
+                <div class="panel-title">By level</div>
+                <div class="panel pad">
+                  <div class="hr-levels" id="hr-levels"></div>
+                  <div id="hr-detail" hidden>
+                    <div class="hr-detail-head" id="hr-detail-head"></div>
+                    <div class="hr-cap">Average BPM by how far into the level (5% steps). Hover a bar for its peak.</div>
+                    <div class="hr-bars" id="hr-bars"></div>
+                    <div class="hr-cap">Latest attempts</div>
+                    <div class="hr-attempts" id="hr-attempts"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="stack">
+              <div class="panel-group">
+                <div class="panel-title">Pulsoid</div>
+                <div class="panel pad-rows">
+                  <div class="togrow"><div><span>Read my heart rate</span><span class="sub-desc">While on and connected, GD Quiet reads your BPM about once a second.</span></div>
+                    <button type="button" class="toggle" id="hr-enabled" aria-label="Read my heart rate"></button></div>
+                  <div class="hr-connect" id="hr-connect"></div>
+                  <div class="togrow"><div><span>Show BPM on the OBS overlay</span><span class="sub-desc">Adds &#9829; and your BPM to the overlay on the OBS tab.</span></div>
+                    <button type="button" class="toggle" data-bool-key="heart_overlay" aria-label="Show BPM on the OBS overlay"></button></div>
+                </div>
+              </div>
+              <div class="panel-group">
+                <div class="panel-title">This session</div>
+                <div class="panel pad"><div class="hr-tiles" id="hr-session"></div></div>
+              </div>
+              <div class="panel-group">
+                <div class="panel-title">Your data</div>
+                <div class="panel pad hr-data">
+                  <p class="sub-desc">Kept on this PC only. <b>Save online</b> uploads a summary (no individual readings) that anyone with the link can see, until you delete it.</p>
+                  <div class="row-btns">
+                    <button type="button" class="btn primary sm" id="hr-save-online">Save online</button>
+                    <button type="button" class="btn ghost sm" id="hr-open-online" hidden>Open link</button>
+                    <button type="button" class="btn ghost sm" id="hr-delete-online" hidden>Delete online copy</button>
+                  </div>
+                  <div class="hr-online" id="hr-online"></div>
+                  <div class="row-btns hr-danger">
+                    <button type="button" class="btn danger sm" id="hr-delete-local">Delete all heart-rate data on this PC</button>
+                    <button type="button" class="btn ghost sm" id="hr-withdraw">Turn off and withdraw consent</button>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </section>

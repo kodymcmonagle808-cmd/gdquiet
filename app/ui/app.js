@@ -1263,6 +1263,7 @@
       v.classList.toggle("on", v.id === "view-" + page);
     });
     if (page === "processing") perfLoop();
+    if (page === "heart") heartLoop();
     if (page === "mixer") mixerLoop();
     if (page === "obs") requestAnimationFrame(ovScale);
     if (latestState) renderOverlay(latestState); // load or unload the preview right away
@@ -3196,8 +3197,280 @@
     pollTimer = setTimeout(pollLoop, pageHidden() ? 1000 : 220);
   }
 
+
+  // ---- Heart rate (beta, Pulsoid) ----
+  let heartTimer = null;
+  let heartLevel = "";          // the level picked in "By level" ("" = the latest)
+  let heartDeleteArmed = false;
+  let heartLast = null;
+
+  function hrEl(tag, text, cls) {
+    const e = document.createElement(tag);
+    if (text !== undefined && text !== null) e.textContent = String(text);
+    if (cls) e.className = cls;
+    return e;
+  }
+  const hrNum = (v, d = 0) => (v === null || v === undefined ? "-" : Number(v).toFixed(d));
+
+  async function heartCall(fn) {
+    try {
+      if (!api()) return;
+      const h = await fn(api());
+      if (h) renderHeart(h);
+      if (api().get_state) applyState(await api().get_state(wantPreview(), true));   // footer messages
+    } catch (_) {}
+  }
+
+  async function heartLoop() {
+    clearTimeout(heartTimer);
+    if (!$("view-heart").classList.contains("on")) return;
+    try {
+      if (api() && api().get_heart && !pageHidden()) renderHeart(await api().get_heart(heartLevel));
+    } catch (_) {}
+    heartTimer = setTimeout(heartLoop, pageHidden() ? 2000 : 1000);
+  }
+
+  function hrChart(points) {
+    const box = $("hr-chart");
+    box.textContent = "";
+    if (!points || points.length < 2) {
+      box.appendChild(hrEl("div", "Your heart rate shows here once Pulsoid is sending it.", "hr-empty"));
+      return;
+    }
+    const W = box.clientWidth || 480, H = box.clientHeight || 150, L = 30, R = 6, T = 6, B = 18;
+    const bpms = points.map((p) => p[1]);
+    const lo = Math.max(30, Math.min(...bpms) - 8), hi = Math.max(...bpms) + 8;
+    const X = (t) => L + (W - L - R) * (t + 600) / 600, Y = (v) => T + (H - T - B) * (1 - (v - lo) / Math.max(1, hi - lo));
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    const add = (tag, attrs, text) => {
+      const n = document.createElementNS(NS, tag);
+      for (const k in attrs) n.setAttribute(k, attrs[k]);
+      if (text !== undefined) n.textContent = text;
+      svg.appendChild(n);
+      return n;
+    };
+    // In-level stretches, shaded (the legend names them).
+    let runStart = null;
+    points.forEach((p, i) => {
+      const playing = p[2] === 1;
+      if (playing && runStart === null) runStart = p[0];
+      const last = i === points.length - 1;
+      if (runStart !== null && (!playing || last)) {
+        add("rect", { x: X(runStart), y: T, width: Math.max(1, X(playing ? p[0] : points[i - 1][0]) - X(runStart)), height: H - T - B,
+          fill: "rgba(236,111,105,.10)" });
+        runStart = null;
+      }
+    });
+    [lo, (lo + hi) / 2, hi].forEach((v) => {
+      add("line", { x1: L, x2: W - R, y1: Y(v), y2: Y(v), stroke: "#2a2d33", "stroke-width": 1 });
+      add("text", { x: L - 5, y: Y(v) + 3, "text-anchor": "end", fill: "#8d94a2", "font-size": 10 }, Math.round(v));
+    });
+    [["10 min ago", -600, "start"], ["5 min", -300, "middle"], ["now", 0, "end"]].forEach(([t, x, a]) =>
+      add("text", { x: X(x), y: H - 4, "text-anchor": a, fill: "#8d94a2", "font-size": 10 }, t));
+    // Gaps over 10 s (no readings) break the line instead of joining across them.
+    let d = "";
+    points.forEach((p, i) => {
+      const gap = i === 0 || p[0] - points[i - 1][0] > 10;
+      d += `${gap ? "M" : "L"}${X(p[0]).toFixed(1)} ${Y(p[1]).toFixed(1)} `;
+    });
+    add("path", { d, fill: "none", stroke: "#ec6f69", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" });
+    const dot = add("circle", { r: 4, fill: "#ec6f69", stroke: "#1f2125", "stroke-width": 2, visibility: "hidden" });
+    box.appendChild(svg);
+    const tip = hrEl("div", "", "tip");
+    box.appendChild(tip);
+    svg.addEventListener("pointermove", (e) => {
+      const r = svg.getBoundingClientRect(), px = (e.clientX - r.left) * W / r.width;
+      let best = points[0];
+      for (const p of points) if (Math.abs(X(p[0]) - px) < Math.abs(X(best[0]) - px)) best = p;
+      dot.setAttribute("cx", X(best[0])); dot.setAttribute("cy", Y(best[1])); dot.setAttribute("visibility", "visible");
+      const ago = Math.round(-best[0]);
+      tip.textContent = `${best[1]} BPM · ${ago < 60 ? ago + " s" : Math.round(ago / 60) + " min"} ago${best[2] === 1 ? " · in a level" : ""}`;
+      tip.style.display = "block";
+      tip.style.left = Math.min(r.width - tip.offsetWidth - 4, X(best[0]) * r.width / W + 8) + "px";
+      tip.style.top = "2px";
+    });
+    svg.addEventListener("pointerleave", () => { tip.style.display = "none"; dot.setAttribute("visibility", "hidden"); });
+  }
+
+  function hrConnect(h) {
+    const box = $("hr-connect");
+    const sig = JSON.stringify([h.connected, h.can_oauth, h.login]);
+    if (box.dataset.sig === sig) return;
+    box.dataset.sig = sig;
+    box.textContent = "";
+    if (h.connected) {
+      box.appendChild(hrEl("span", "Connected to Pulsoid. Your token is kept encrypted on this PC.", "sub-desc"));
+      const b = hrEl("button", "Disconnect", "btn ghost sm");
+      b.type = "button";
+      b.addEventListener("click", () => heartCall((a) => a.heart_disconnect()));
+      box.appendChild(b);
+      return;
+    }
+    if (h.login && h.login.status === "waiting") {
+      box.appendChild(hrEl("span", "Approve GD Quiet on Pulsoid's page (it opened in your browser). If it asks for a code:", "sub-desc"));
+      box.appendChild(hrEl("div", h.login.code || "", "hr-code"));
+      return;
+    }
+    if (h.login && h.login.message) box.appendChild(hrEl("span", h.login.message, "sub-desc"));
+    if (h.can_oauth) {
+      const b = hrEl("button", "Connect with Pulsoid", "btn primary sm");
+      b.type = "button";
+      b.addEventListener("click", () => heartCall((a) => a.heart_connect()));
+      box.appendChild(b);
+      box.appendChild(hrEl("span", "Or paste a Pulsoid token:", "sub-desc"));
+    } else {
+      box.appendChild(hrEl("span", "Paste a Pulsoid token: on pulsoid.net open Keys (ui/keys), create one that can read heart rate, and paste it here. (Pulsoid makes tokens part of its BRO plan.)", "sub-desc"));
+    }
+    const row = hrEl("div", undefined, "hr-token");
+    const input = hrEl("input", undefined, "inp");
+    input.type = "password";
+    input.placeholder = "Pulsoid token";
+    input.setAttribute("aria-label", "Pulsoid token");
+    const save = hrEl("button", "Connect", "btn sm");
+    save.type = "button";
+    save.addEventListener("click", () => { const v = input.value; input.value = ""; heartCall((a) => a.heart_set_token(v)); });
+    row.appendChild(input); row.appendChild(save);
+    box.appendChild(row);
+    const link = hrEl("button", "Open Pulsoid's Keys page", "lvl-apps-btn");
+    link.type = "button";
+    link.addEventListener("click", () => api() && api().open_url && api().open_url(h.keys_page));
+    box.appendChild(link);
+  }
+
+  function hrLevels(h) {
+    const box = $("hr-levels");
+    const levels = h.levels || [];
+    const chosen = h.level ? h.level.key : "";
+    const sig = JSON.stringify([levels, chosen]);
+    if (box.dataset.sig !== sig) {
+      box.dataset.sig = sig;
+      box.textContent = "";
+      if (!levels.length) {
+        box.appendChild(hrEl("div", "Play a level with your heart rate connected: each attempt's heart rate shows here.", "hr-empty"));
+      } else {
+        const head = hrEl("div", undefined, "hr-level head");
+        ["Level", "Average", "Peak", "At deaths"].forEach((t, i) => head.appendChild(hrEl("span", t, i ? "v" : "n")));
+        box.appendChild(head);
+        levels.forEach((l) => {
+          const row = hrEl("button", undefined, "hr-level" + (l.key === chosen ? " on" : ""));
+          row.type = "button";
+          row.appendChild(hrEl("span", `${l.name} (${l.attempts} ${l.attempts === 1 ? "attempt" : "attempts"})`, "n"));
+          row.appendChild(hrEl("span", hrNum(l.avg_bpm), "v"));
+          row.appendChild(hrEl("span", hrNum(l.max_bpm), "v"));
+          row.appendChild(hrEl("span", hrNum(l.death_bpm), "v"));
+          row.addEventListener("click", () => { heartLevel = l.key; heartLoop(); });
+          box.appendChild(row);
+        });
+      }
+    }
+    const detail = h.level;
+    $("hr-detail").hidden = !detail;
+    if (!detail) return;
+    const dsig = JSON.stringify(detail);
+    if ($("hr-detail").dataset.sig === dsig) return;
+    $("hr-detail").dataset.sig = dsig;
+    const info = levels.find((l) => l.key === detail.key);
+    $("hr-detail-head").textContent = info ? info.name : "";
+    const bars = $("hr-bars");
+    bars.textContent = "";
+    const by = detail.by_pct || [];
+    const vals = by.map((b) => b.avg);
+    const lo = vals.length ? Math.min(...vals) - 5 : 0, hi = vals.length ? Math.max(...vals) : 1;
+    for (let i = 0; i < 20; i++) {
+      const b = by.find((x) => Math.round(x.from / 5) === i);
+      const bar = hrEl("div", undefined, "b" + (b ? "" : " none"));
+      if (b) {
+        bar.style.height = `${8 + 82 * (b.avg - lo) / Math.max(1, hi - lo)}px`;
+        bar.title = `${b.from}-${b.to}%: ${b.avg} BPM average, ${b.max} peak (${b.readings} readings)`;
+      }
+      bars.appendChild(bar);
+    }
+    if (!by.length) bars.appendChild(hrEl("div", "", ""));
+    const axis = $("hr-axis") || hrEl("div", undefined, "hr-axis");
+    axis.id = "hr-axis";
+    axis.textContent = "";
+    ["0%", "25%", "50%", "75%", "100%"].forEach((t) => axis.appendChild(hrEl("span", t)));
+    bars.after(axis);
+    const list = $("hr-attempts");
+    list.textContent = "";
+    (detail.attempts || []).forEach((a) => {
+      const row = hrEl("div", undefined, "hr-attempt");
+      row.appendChild(hrEl("span", new Date(a.ended * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })));
+      const what = hrEl("span");
+      what.appendChild(hrEl("b", a.completed ? "Completed" : `Died at ${hrNum(a.peak_pct, a.peak_pct % 1 ? 1 : 0)}%`));
+      if (a.start_pct !== null && a.start_pct > 3) what.appendChild(document.createTextNode(` (from ${hrNum(a.start_pct)}%)`));
+      row.appendChild(what);
+      row.appendChild(hrEl("span", `avg ${hrNum(a.avg_bpm)}`));
+      row.appendChild(hrEl("span", `peak ${hrNum(a.max_bpm)}`));
+      list.appendChild(row);
+    });
+    if (!(detail.attempts || []).length) list.appendChild(hrEl("div", "No attempts with heart rate yet.", "hr-empty"));
+  }
+
+  function renderHeart(h) {
+    heartLast = h;
+    $("hr-terms").hidden = !!h.accepted;
+    $("hr-body").hidden = !h.accepted;
+    if (!h.accepted) return;
+    $("hr-enabled").classList.toggle("on", !!h.enabled);
+    const live = h.bpm !== null && h.bpm !== undefined;
+    $("hr-bpm").textContent = live ? String(h.bpm) : "--";
+    const heart = $("hr-heart");
+    heart.classList.toggle("live", live && h.enabled);
+    if (live) heart.style.setProperty("--beat", `${(60 / Math.max(30, h.bpm)).toFixed(2)}s`);
+    const words = { off: h.connected ? "Switched off" : "Not connected", connecting: "Connecting to Pulsoid...", live: "Live from Pulsoid",
+                    no_data: h.message || "No heart rate from Pulsoid", error: h.message || "Can't reach Pulsoid", auth: h.message || "Connect again" };
+    const st = $("hr-status");
+    st.textContent = h.enabled || h.status !== "off" ? words[h.status] || "" : (h.connected ? "Switched off" : "Not connected");
+    st.classList.toggle("bad", ["error", "auth", "no_data"].includes(h.status));
+    hrConnect(h);
+    hrChart(h.recent || []);
+    const s = h.session || {};
+    const tiles = $("hr-session");
+    tiles.textContent = "";
+    [["Average", s.avg], ["Peak", s.max], ["In levels", s.playing_avg], ["In menus", s.menus_avg]].forEach(([k, v]) => {
+      const t = hrEl("div", undefined, "hr-tile");
+      t.appendChild(hrEl("div", k, "k"));
+      const val = hrEl("div", hrNum(v), "v");
+      if (v !== null && v !== undefined) val.appendChild(hrEl("small", "BPM"));
+      t.appendChild(val);
+      tiles.appendChild(t);
+    });
+    hrLevels(h);
+    const online = h.online || {};
+    $("hr-open-online").hidden = !online.url;
+    $("hr-delete-online").hidden = !online.url;
+    $("hr-save-online").textContent = online.url ? "Update online copy" : "Save online";
+    $("hr-online").textContent = online.url ? `Online copy: ${online.url}` : "";
+  }
+
+  function heartBind() {
+    $("hr-agree").addEventListener("change", (e) => { $("hr-accept").disabled = !e.target.checked; });
+    $("hr-accept").addEventListener("click", () => heartCall((a) => a.heart_accept(true)));
+    $("hr-enabled").addEventListener("click", () => heartCall((a) => a.heart_set_enabled(!(heartLast && heartLast.enabled))));
+    $("hr-save-online").addEventListener("click", () => heartCall((a) => a.heart_save_online()));
+    $("hr-open-online").addEventListener("click", () => heartLast && heartLast.online && heartLast.online.url && api().open_url && api().open_url(heartLast.online.url));
+    $("hr-delete-online").addEventListener("click", () => heartCall((a) => a.heart_delete_online()));
+    $("hr-delete-local").addEventListener("click", () => {
+      const b = $("hr-delete-local");
+      if (!heartDeleteArmed) {
+        heartDeleteArmed = true;
+        b.textContent = "Click again to delete everything";
+        setTimeout(() => { heartDeleteArmed = false; b.textContent = "Delete all heart-rate data on this PC"; }, 4000);
+        return;
+      }
+      heartDeleteArmed = false;
+      b.textContent = "Delete all heart-rate data on this PC";
+      heartCall((a) => a.heart_delete_local());
+    });
+    $("hr-withdraw").addEventListener("click", () => heartCall((a) => a.heart_accept(false)));
+  }
+
   window.addEventListener("pywebviewready", async () => {
     bindEvents();
+    heartBind();
     try {
       if (api()) {
         applyState(await api().get_state(wantPreview(), true));

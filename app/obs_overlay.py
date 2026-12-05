@@ -78,6 +78,10 @@ background:var(--accent);color:#fff;font-size:13px;font-weight:600;padding:7px 1
 .panel.is-muted .fill{background:var(--red)}
 .thresh-tick{background:var(--acc)}
 .state.clear{color:var(--acc)}
+.bpm{white-space:nowrap}
+.bpm-heart{color:#ec6f69;display:inline-block;animation:beat var(--beat,1s) ease-in-out infinite}
+@keyframes beat{0%,100%{transform:scale(1)}12%{transform:scale(1.25)}24%{transform:scale(1)}}
+@media (prefers-reduced-motion:reduce){.bpm-heart{animation:none}}
 .panel.compact{max-width:340px}
 .panel.compact .top{padding:5px 10px}
 .panel.compact .body{padding:9px 10px 9px}
@@ -105,6 +109,7 @@ background:var(--accent);color:#fff;font-size:13px;font-weight:600;padding:7px 1
     <div class="meter"><div id="fill" class="fill"></div><div id="thresh-tick" class="thresh-tick"></div></div>
     <div class="details">
       <span>Threshold: <strong id="threshold-text">--%</strong></span>
+      <span id="bpm" class="bpm" hidden><span class="bpm-heart">&#9829;</span> <strong id="bpm-text">--</strong> BPM</span>
       <span id="watch-text">Connecting...</span>
     </div>
   </div>
@@ -179,6 +184,10 @@ async function refresh(){
       if(lastAlert!==null&&alert.id!==lastAlert&&alert.text)showToast(String(alert.text));
       lastAlert=alert.id;
     }
+    // Heart rate (Heart rate tab, beta): only when it's on and Pulsoid is sending.
+    const bpm=Number.isFinite(data.bpm)&&data.bpm>0?Math.round(data.bpm):null;
+    byId('bpm').hidden=bpm===null;
+    if(bpm!==null){byId('bpm-text').textContent=String(bpm);byId('bpm').style.setProperty('--beat',`${(60/Math.max(30,bpm)).toFixed(2)}s`);}
     byId('thresh-tick').style.left=`${Math.max(0,Math.min(100,threshold))}%`;
     byId('threshold-text').textContent=`${threshold.toFixed(0)}%`;
     if(document.activeElement!==byId('threshold')){

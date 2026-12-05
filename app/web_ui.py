@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.request
 import tkinter as tk
 from typing import Any
 import webbrowser
@@ -25,6 +26,8 @@ import webview
 from auth import DiscordAuth
 from diagnostics import build_report, install_crash_logging, log, mark_clean_exit, setup_logging
 from difficulty_icons import DifficultyIcons
+from heart_rate import CLIENT_ID as PULSOID_CLIENT_ID, KEYS_PAGE as PULSOID_KEYS_PAGE
+from heart_rate import DeviceLogin, HeartRateMonitor, HeartRateStore, PulsoidError, validate_token
 from level_lookup import LevelLookup
 from perf_monitor import PerformanceMonitor
 from run_tracker import DeathStats, RunTracker
@@ -653,6 +656,15 @@ class GDQuietWebApp:
         # watcher starts, since every reading is noted for it.
         self._stats_lock = threading.Lock()
         self._stats_reset(time.monotonic())
+        # Heart rate tab (beta): reads Pulsoid only once its terms are accepted, it's
+        # switched on and connected. Everything stays in heart_rate.db on this PC.
+        # (Before the watcher and the OBS overlay: both use it from their first reading.)
+        self.heart_store = HeartRateStore(app_data_dir() / "heart_rate.db")
+        self.heart = HeartRateMonitor(
+            self.heart_store, self._pulsoid_token, self._heart_on, self._heart_context, log=log().info,
+        )
+        self.heart_login: DeviceLogin | None = None
+        self.heart.start()
 
         # Runs, deaths and alerts: set up before the OBS overlay server and the screen
         # watcher start below, whose threads use them from their first reading (5.4.0
@@ -984,7 +996,8 @@ class GDQuietWebApp:
 
     # Settings the page never reads, left out of its 4-times-a-second refresh: all the
     # level profiles were sent twice (here and as "levels"), 230 KB with 440 levels.
-    PAGE_SKIPS_CFG = ("level_profiles", "recording_output_history", "routed_apps_history", "obs_ws_password_enc")
+    PAGE_SKIPS_CFG = ("level_profiles", "recording_output_history", "routed_apps_history", "obs_ws_password_enc",
+                      "pulsoid_token_enc", "heart_online_key_enc")
 
     def get_state(self, want_preview: bool = True, slim: bool = False) -> dict[str, Any]:
         """Everything the page shows. `want_preview`: the Screen capture page (the only
@@ -1287,6 +1300,8 @@ class GDQuietWebApp:
             value = clean_overlay_style(value)
         if key == "obs_ws_password_enc":
             return self.get_state()   # only set_obs_password() stores it (encrypted)
+        if key in ("pulsoid_token_enc", "heart_online_id", "heart_online_key_enc", "heart_rate_accepted"):
+            return self.get_state()   # only the Heart rate tab's own actions set these
         if key in ("memory_read_speed", "memory_level_speed") and value not in ("fast", "normal", "saver"):
             return self.get_state()
         if key == "levels_sort" and value not in ("name", "recent", "best", "attempts", "difficulty", "threshold"):
@@ -3212,6 +3227,7 @@ class GDQuietWebApp:
         # Judge the run that just ended against the best from before it, then
         # remember the best the new run has to beat.
         for event in events:
+            self._heart_attempt(event)
             if event["type"] == "run_end":
                 self._on_run_end(event)
             elif event["type"] == "complete" and event.get("full") is not False:
@@ -4195,6 +4211,239 @@ class GDQuietWebApp:
         else:
             self.obs_clipper.level_left()
 
+    # ---- Heart rate (beta, Pulsoid) ----
+
+    HEART_ONLINE_URL = f"{online_api.API_BASE}/v1/heart"
+
+    def _secret(self, key: str) -> str:
+        with self.cfg_lock:
+            stored = str(self.cfg.get(key) or "")
+        if not stored:
+            return ""
+        try:
+            from auth import _dpapi
+
+            return _dpapi(base64.b64decode(stored), protect=False).decode("utf-8")
+        except Exception:
+            return ""   # made on another PC or Windows account
+
+    def _set_secret(self, key: str, text: str) -> None:
+        enc = ""
+        if text:
+            from auth import _dpapi
+
+            enc = base64.b64encode(_dpapi(text.encode("utf-8"), protect=True)).decode("ascii")
+        with self.cfg_lock:
+            self.cfg[key] = enc
+        self._save_cfg()
+
+    def _pulsoid_token(self) -> str:
+        return self._secret("pulsoid_token_enc")
+
+    def _heart_on(self) -> bool:
+        with self.cfg_lock:
+            return bool(self.cfg.get("heart_rate_accepted", False) and self.cfg.get("heart_rate_enabled", False))
+
+    def _heart_context(self) -> tuple[str, str, float | None, bool]:
+        """(level key, level name, %, in a level) for a heart-rate reading."""
+        with self.reading_lock:
+            reading = self._latest_reading
+        pct = reading.percent if reading is not None else None
+        playing = bool(reading is not None and reading.is_playing and pct is not None)
+        key = self._active_level_key if playing else ""
+        return key, self._level_display_name() if key else "", pct if playing else None, playing
+
+    def _heart_attempt(self, event: dict[str, Any]) -> None:
+        """An attempt ended (died, restarted or completed): store its heart rate."""
+        if event.get("type") not in ("run_end", "complete") or not self._heart_on() or self.heart.live_bpm is None:
+            return
+        key = str(event.get("level") or "")
+        started_m = event.get("started_at")
+        if not key or not isinstance(started_m, (int, float)):
+            return
+        now = time.time()
+        started = now - max(0.0, time.monotonic() - float(started_m))
+        try:
+            self.heart_store.add_attempt(
+                key, self._level_display_name(), started, now, event.get("start"),
+                float(event.get("peak") or self.runs.peak or 0.0), event.get("full"), event["type"] == "complete",
+            )
+        except Exception as exc:
+            log().warning("Heart rate: couldn't save an attempt: %s", exc)
+
+    def get_heart(self, level_key: str = "") -> dict[str, Any]:
+        """Everything the Heart rate tab shows."""
+        with self.cfg_lock:
+            accepted = bool(self.cfg.get("heart_rate_accepted", False))
+            enabled = bool(self.cfg.get("heart_rate_enabled", False))
+            overlay = bool(self.cfg.get("heart_overlay", True))
+            online_id = str(self.cfg.get("heart_online_id") or "")
+        state: dict[str, Any] = {
+            "accepted": accepted, "enabled": enabled, "overlay": overlay,
+            "connected": bool(self._pulsoid_token()), "can_oauth": bool(PULSOID_CLIENT_ID),
+            "keys_page": PULSOID_KEYS_PAGE,
+            "status": self.heart.status, "message": self.heart.message, "bpm": self.heart.live_bpm,
+            "login": None, "online": {"id": online_id, "url": f"{online_api.API_BASE}/heart/{online_id}" if online_id else ""},
+        }
+        login = self.heart_login
+        if login is not None and login.status in ("waiting", "failed"):
+            state["login"] = {"status": login.status, "message": login.message, "url": login.url, "code": login.user_code}
+        if not accepted:
+            return state
+        try:
+            state["recent"] = self.heart_store.recent(600.0)
+            state["session"] = self.heart_store.session(self.heart.started_at)
+            levels = self.heart_store.levels()
+            state["levels"] = levels
+            chosen = level_key or (levels[0]["key"] if levels else "")
+            state["level"] = {"key": chosen, **self.heart_store.level_detail(chosen)} if chosen else None
+        except Exception as exc:
+            state["store_error"] = str(exc)
+        return state
+
+    # Links the page may open in the browser (Pulsoid's pages, the online copy).
+    OPEN_URL_PREFIXES = ("https://pulsoid.net/", f"{online_api.API_BASE}/heart/")
+
+    def open_url(self, url: str) -> bool:
+        url = str(url or "")
+        if not url.startswith(self.OPEN_URL_PREFIXES):
+            return False
+        try:
+            webbrowser.open(url)
+            return True
+        except Exception:
+            return False
+
+    def heart_accept(self, accepted: bool) -> dict[str, Any]:
+        with self.cfg_lock:
+            self.cfg["heart_rate_accepted"] = bool(accepted)
+            if not accepted:
+                self.cfg["heart_rate_enabled"] = False
+        self._save_cfg()
+        log().info("Heart rate: terms %s", "accepted" if accepted else "withdrawn")
+        return self.get_heart()
+
+    def heart_set_enabled(self, enabled: bool) -> dict[str, Any]:
+        with self.cfg_lock:
+            if not self.cfg.get("heart_rate_accepted", False):
+                return self.get_heart()
+            self.cfg["heart_rate_enabled"] = bool(enabled)
+        self._save_cfg()
+        return self.get_heart()
+
+    def heart_set_token(self, token: str) -> dict[str, Any]:
+        """Paste a Pulsoid token (pulsoid.net/ui/keys): checked, then kept encrypted."""
+        token = str(token or "").strip()
+        if not token:
+            return self.get_heart()
+        try:
+            validate_token(token)
+        except PulsoidError as exc:
+            self._footer_message = str(exc)
+            return self.get_heart()
+        self._set_secret("pulsoid_token_enc", token)
+        with self.cfg_lock:
+            self.cfg["heart_rate_enabled"] = True
+        self._save_cfg()
+        self._footer_message = "Connected to Pulsoid."
+        log().info("Heart rate: connected to Pulsoid (token)")
+        return self.get_heart()
+
+    def heart_connect(self) -> dict[str, Any]:
+        """"Connect with Pulsoid": opens Pulsoid's approval page (OAuth device flow)."""
+        if self.heart_login is not None:
+            self.heart_login.cancel()
+        login = DeviceLogin()
+
+        def done(token: str) -> None:
+            self._set_secret("pulsoid_token_enc", token)
+            with self.cfg_lock:
+                self.cfg["heart_rate_enabled"] = True
+            self._save_cfg()
+            log().info("Heart rate: connected to Pulsoid")
+
+        login.start(done)
+        self.heart_login = login
+        if login.url:
+            try:
+                webbrowser.open(login.url)
+            except Exception:
+                pass
+        return self.get_heart()
+
+    def heart_disconnect(self) -> dict[str, Any]:
+        if self.heart_login is not None:
+            self.heart_login.cancel()
+            self.heart_login = None
+        self._set_secret("pulsoid_token_enc", "")
+        with self.cfg_lock:
+            self.cfg["heart_rate_enabled"] = False
+        self._save_cfg()
+        log().info("Heart rate: disconnected from Pulsoid")
+        return self.get_heart()
+
+    def heart_delete_local(self) -> dict[str, Any]:
+        """Delete every heart-rate reading and attempt kept on this PC."""
+        try:
+            self.heart_store.delete_all()
+            self._footer_message = "Deleted all heart-rate data on this PC."
+        except Exception as exc:
+            self._footer_message = f"Couldn't delete the heart-rate data: {exc}"
+        return self.get_heart()
+
+    def heart_save_online(self) -> dict[str, Any]:
+        """"Save online": a summary (per level: attempts, average/peak BPM, BPM at deaths,
+        BPM by %) to GD Quiet's server, viewable by its link. No raw readings."""
+        if not online_api.allowed():
+            self._footer_message = "Saving online is turned off on this PC."
+            return self.get_heart()
+        with self.cfg_lock:
+            online_id = str(self.cfg.get("heart_online_id") or "")
+        body: dict[str, Any] = {"summary": self.heart_store.summary_for_upload()}
+        key = self._secret("heart_online_key_enc")
+        if online_id and key:
+            body.update({"id": online_id, "key": key})
+        try:
+            result = online_api.post_json(self.HEART_ONLINE_URL, body, f"GDQuiet/{APP_VERSION}")
+        except Exception as exc:
+            self._footer_message = f"Couldn't save online: {exc}"
+            return self.get_heart()
+        if isinstance(result, dict) and result.get("id"):
+            with self.cfg_lock:
+                self.cfg["heart_online_id"] = str(result["id"])
+            if result.get("key"):
+                self._set_secret("heart_online_key_enc", str(result["key"]))
+            self._save_cfg()
+            self._footer_message = "Saved online. Only people with the link can see it."
+            log().info("Heart rate: saved a summary online")
+        return self.get_heart()
+
+    def heart_delete_online(self) -> dict[str, Any]:
+        with self.cfg_lock:
+            online_id = str(self.cfg.get("heart_online_id") or "")
+        key = self._secret("heart_online_key_enc")
+        if online_id and key:
+            try:
+                req = urllib.request.Request(
+                    f"{self.HEART_ONLINE_URL}/{online_id}", method="DELETE",
+                    headers={"Authorization": f"Bearer {key}", "User-Agent": f"GDQuiet/{APP_VERSION}"},
+                )
+                with urllib.request.urlopen(req, timeout=10):
+                    pass
+            except urllib.error.HTTPError as exc:
+                if exc.code != 404:
+                    self._footer_message = f"Couldn't delete the online copy (error {exc.code})."
+                    return self.get_heart()
+            except Exception as exc:
+                self._footer_message = f"Couldn't delete the online copy: {exc}"
+                return self.get_heart()
+        with self.cfg_lock:
+            self.cfg["heart_online_id"] = ""
+        self._set_secret("heart_online_key_enc", "")
+        self._footer_message = "Deleted the online copy."
+        log().info("Heart rate: deleted the online copy")
+        return self.get_heart()
+
     # ---- Opt-in lag stats ----
 
     STATS_EVERY_S = 300.0
@@ -4395,6 +4644,7 @@ class GDQuietWebApp:
             "difficulty": self._overlay_difficulty() if overlay_info else "",
             "alert": dict(self._alert),
             "style": clean_overlay_style(self.cfg.get("overlay_style")),
+            "bpm": self.heart.live_bpm if self._heart_on() and self.cfg.get("heart_overlay", True) else None,
         }
 
     def _overlay_attempts(self) -> int | None:
@@ -4816,6 +5066,11 @@ class GDQuietWebApp:
         except Exception:
             pass
         try:
+            self.heart.stop()
+            self.heart_store.close()
+        except Exception:
+            pass
+        try:
             self.level_sync.stop()
         except Exception:
             pass
@@ -5104,6 +5359,36 @@ class WebApi:
 
     def ui_ready(self) -> None:
         self._app.ui_ready()
+
+    def get_heart(self, level_key: str = "") -> dict[str, Any]:
+        return self._app.get_heart(level_key)
+
+    def heart_accept(self, accepted: bool) -> dict[str, Any]:
+        return self._app.heart_accept(accepted)
+
+    def heart_set_enabled(self, enabled: bool) -> dict[str, Any]:
+        return self._app.heart_set_enabled(enabled)
+
+    def heart_set_token(self, token: str) -> dict[str, Any]:
+        return self._app.heart_set_token(token)
+
+    def heart_connect(self) -> dict[str, Any]:
+        return self._app.heart_connect()
+
+    def heart_disconnect(self) -> dict[str, Any]:
+        return self._app.heart_disconnect()
+
+    def heart_delete_local(self) -> dict[str, Any]:
+        return self._app.heart_delete_local()
+
+    def heart_save_online(self) -> dict[str, Any]:
+        return self._app.heart_save_online()
+
+    def heart_delete_online(self) -> dict[str, Any]:
+        return self._app.heart_delete_online()
+
+    def open_url(self, url: str) -> bool:
+        return self._app.open_url(url)
 
     def send_report(self, kind: str, note: str) -> dict[str, Any]:
         return self._app.send_report(kind, note)

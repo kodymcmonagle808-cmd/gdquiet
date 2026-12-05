@@ -62,6 +62,14 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # made when it's first turned on (not linked to anything else).
     "share_lag_stats": False,
     "stats_install_id": "",
+    # Heart rate tab (beta): Pulsoid. Nothing happens until its terms are accepted.
+    # Readings stay on this PC (heart_rate.db) unless "Save online" is clicked.
+    "heart_rate_accepted": False,
+    "heart_rate_enabled": False,
+    "pulsoid_token_enc": "",        # the Pulsoid token, encrypted to this Windows account (DPAPI)
+    "heart_overlay": True,          # show BPM on the OBS overlay
+    "heart_online_id": "",          # "Save online": the copy's ID...
+    "heart_online_key_enc": "",     # ...and the key to update or delete it (DPAPI)
     # Levels tab: list startpos copies under the level they're a copy of (off until turned on).
     "level_group_startpos": False,
     "level_only_mute": False,

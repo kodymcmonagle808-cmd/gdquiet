@@ -834,3 +834,62 @@ ol.steps code{font-family:var(--mono);font-size:11.5px;color:var(--accent-ink);b
 /* Long names get two lines before they're cut off. */
 .lvl-main b .lvl-name{white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.25}
 .report-share{margin-top:10px;border-top:1px solid var(--line);border-bottom:0;padding-bottom:0}
+/* ---- Heart rate (beta) ---- */
+.hr-terms h2{margin:0 0 8px;font-size:15px;color:var(--ink)}
+.hr-terms p{font-size:12.5px;color:var(--muted);line-height:1.55;margin:0 0 8px}
+.hr-terms ul{margin:0 0 12px;padding-left:18px;font-size:12.5px;line-height:1.55;color:var(--muted)}
+.hr-terms li{margin-bottom:6px}
+.hr-terms b{color:var(--ink);font-weight:600}
+.hr-terms code{font-family:var(--mono);font-size:11px;color:var(--accent-ink)}
+.row-btns{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+.hr-live{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
+.hr-bpm{display:flex;align-items:baseline;gap:8px}
+.hr-bpm b{font-size:40px;font-weight:650;color:var(--ink);font-variant-numeric:tabular-nums;line-height:1}
+.hr-bpm .unit{font-size:12px;color:var(--muted)}
+.hr-heart{--beat:1s;font-size:26px;color:var(--faint);line-height:1}
+.hr-heart.live{color:#ec6f69;animation:hr-beat var(--beat,1s) ease-in-out infinite}
+@keyframes hr-beat{0%,100%{transform:scale(1)}12%{transform:scale(1.18)}24%{transform:scale(1)}}
+@media (prefers-reduced-motion:reduce){.hr-heart.live{animation:none}}
+.hr-status{font-size:12px;color:var(--muted);text-align:right;max-width:260px;line-height:1.4}
+.hr-status.bad{color:var(--amber)}
+.hr-chart{height:150px;position:relative}
+.hr-chart svg{width:100%;height:100%;display:block}
+.hr-chart .tip{position:absolute;pointer-events:none;background:#0e0f12;border:1px solid var(--line2);border-radius:2px;padding:4px 8px;font-size:11.5px;color:var(--ink);white-space:nowrap;display:none}
+.hr-legend{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);margin-top:6px}
+.hr-key{display:inline-block;width:12px;height:8px;border-radius:2px;margin-left:8px}
+.hr-key:first-child{margin-left:0}
+.hr-key.play{background:rgba(236,111,105,.22);border:1px solid rgba(236,111,105,.5)}
+.hr-key.menu{background:transparent;border:1px solid var(--line2)}
+.hr-empty{font-size:12px;color:var(--faint);padding:24px 0;text-align:center;line-height:1.5}
+.hr-levels{display:flex;flex-direction:column}
+.hr-level{display:grid;grid-template-columns:minmax(0,1fr) 64px 64px 72px;gap:8px;align-items:center;padding:7px 8px;border-top:1px solid var(--line);font-size:12px;cursor:pointer;background:none;border-left:0;border-right:0;border-bottom:0;color:var(--muted);text-align:left;width:100%}
+.hr-level:hover{background:rgba(255,255,255,.03)}
+.hr-level.on{background:var(--accent-soft)}
+.hr-level.head{cursor:default;color:var(--faint);font-size:11px;border-top:0}
+.hr-level.head:hover{background:none}
+.hr-level .n{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
+.hr-level .v{text-align:right;font-variant-numeric:tabular-nums}
+.hr-detail-head{margin:12px 0 4px;font-size:13px;color:var(--ink);font-weight:600}
+.hr-cap{font-size:11px;color:var(--faint);margin:10px 0 6px}
+.hr-bars{display:grid;grid-template-columns:repeat(20,1fr);gap:2px;align-items:end;height:90px;border-bottom:1px solid var(--line2)}
+.hr-bars .b{background:#ec6f69;opacity:.85;border-radius:2px 2px 0 0;min-height:2px}
+.hr-bars .b.none{visibility:hidden}
+.hr-bars .b:hover{opacity:1}
+.hr-axis{display:flex;justify-content:space-between;font-size:10px;color:var(--faint);margin-top:3px}
+.hr-attempts{display:flex;flex-direction:column;gap:2px;max-height:190px;overflow-y:auto}
+.hr-attempt{display:grid;grid-template-columns:90px minmax(0,1fr) 70px 70px;gap:8px;font-size:11.5px;color:var(--muted);padding:3px 0;font-variant-numeric:tabular-nums}
+.hr-attempt b{color:var(--ink);font-weight:500}
+.hr-tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.hr-tile{background:var(--sunken);border:1px solid var(--line);border-radius:2px;padding:8px 10px}
+.hr-tile .k{font-size:11px;color:var(--muted)}
+.hr-tile .v{font-size:18px;color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+.hr-tile .v small{font-size:11px;color:var(--faint);font-weight:400;margin-left:3px}
+.hr-connect{padding:8px 0;border-bottom:1px solid var(--line)}
+.hr-connect .sub-desc{margin-bottom:8px}
+.hr-token{display:flex;gap:6px}
+.hr-token .inp{text-align:left;flex:1}
+.hr-code{font-family:var(--mono);font-size:15px;color:var(--ink);letter-spacing:.08em}
+.hr-online{font-size:12px;color:var(--muted);margin-top:8px;word-break:break-all}
+.hr-data .sub-desc{display:block;font-size:12px;color:var(--muted);line-height:1.5}
+.hr-data .sub-desc b{color:var(--ink)}
+.hr-danger{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}

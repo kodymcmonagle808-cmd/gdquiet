@@ -1,0 +1,434 @@
+"""Heart rate from Pulsoid (the "Heart rate" tab, beta).
+
+Pulsoid (pulsoid.net) relays a heart-rate monitor's readings. GD Quiet reads
+the player's latest BPM about once a second with their access token, and
+keeps every reading on this PC only, with the level and % being played at
+the time (heart_rate.db in GD Quiet's app data folder). From that it shows
+live BPM, BPM over the last minutes, and per level: average and peak BPM
+during attempts, BPM at deaths, and BPM by % ("where your heart races").
+
+Nothing leaves the PC except the requests to Pulsoid itself, unless the
+player clicks "Save online" (a summary, see summary_for_upload).
+
+Docs: https://docs.pulsoid.net/
+  latest BPM   GET  https://dev.pulsoid.net/api/v1/data/heart_rate/latest   (Bearer token; 412 = no data)
+  validate     GET  https://dev.pulsoid.net/api/v1/token/validate
+  device flow  POST https://pulsoid.net/oauth2/device_authorization, then POST https://pulsoid.net/oauth2/token
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any, Callable
+
+API = "https://dev.pulsoid.net/api/v1"
+LATEST_URL = f"{API}/data/heart_rate/latest"
+VALIDATE_URL = f"{API}/token/validate"
+DEVICE_URL = "https://pulsoid.net/oauth2/device_authorization"
+TOKEN_URL = "https://pulsoid.net/oauth2/token"
+KEYS_PAGE = "https://pulsoid.net/ui/keys"
+SCOPE = "data:heart_rate:read"
+# GD Quiet's Pulsoid API client (pulsoid.net/ui/api-clients). Empty: "Connect with
+# Pulsoid" isn't offered and players paste a token instead (a Pulsoid BRO feature).
+CLIENT_ID = os.environ.get("GDQUIET_PULSOID_CLIENT_ID", "")
+
+POLL_S = 1.0                 # Pulsoid's docs: once per 500 ms is reasonable; once a second is plenty
+STALE_S = 8.0                # a reading older than this: the monitor isn't sending
+KEEP_DAYS = 60               # readings kept on this PC
+TIMEOUT_S = 6.0
+DB_FILE = "heart_rate.db"
+MIN_BPM, MAX_BPM = 25, 250   # anything outside is a sensor glitch
+
+
+class PulsoidError(Exception):
+    """Something the player can act on (bad token, no data, offline)."""
+
+    def __init__(self, message: str, auth: bool = False) -> None:
+        super().__init__(message)
+        self.auth = auth   # the token is wrong or was revoked: reconnect
+
+
+def _request(url: str, token: str = "", data: dict[str, str] | None = None, timeout: float = TIMEOUT_S) -> tuple[int, Any]:
+    headers = {"Accept": "application/json", "User-Agent": "GDQuiet"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    body = urllib.parse.urlencode(data).encode() if data is not None else None
+    if body is not None:
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+    req = urllib.request.Request(url, data=body, headers=headers, method="POST" if body is not None else "GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read()
+            return resp.status, (json.loads(raw.decode("utf-8")) if raw else None)
+    except urllib.error.HTTPError as exc:
+        try:
+            payload = json.loads(exc.read().decode("utf-8"))
+        except Exception:
+            payload = None
+        return exc.code, payload
+
+
+def latest_bpm(token: str) -> tuple[int, float] | None:
+    """(bpm, measured_at unix seconds), or None when Pulsoid has no reading. Raises PulsoidError."""
+    try:
+        status, payload = _request(LATEST_URL, token)
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        raise PulsoidError(f"Can't reach Pulsoid ({exc}).") from exc
+    if status == 412:
+        return None   # "User doesn't have any heart rate data": no monitor sending
+    if status in (401, 403):
+        raise PulsoidError("Pulsoid didn't accept the token. Connect again.", auth=True)
+    if status != 200 or not isinstance(payload, dict):
+        raise PulsoidError(f"Pulsoid answered {status}.")
+    data = payload.get("data")
+    value = data.get("heart_rate") if isinstance(data, dict) else None
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    try:
+        bpm = int(round(float(value)))
+        measured = float(payload.get("measured_at") or 0) / 1000.0
+    except (TypeError, ValueError):
+        return None
+    if not MIN_BPM <= bpm <= MAX_BPM:
+        return None
+    return bpm, measured
+
+
+def validate_token(token: str) -> dict[str, Any]:
+    """Pulsoid's token info. Raises PulsoidError if it can't read heart rate."""
+    try:
+        status, payload = _request(VALIDATE_URL, token)
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        raise PulsoidError(f"Can't reach Pulsoid ({exc}).") from exc
+    if status in (401, 403) or status != 200 or not isinstance(payload, dict):
+        raise PulsoidError("That token wasn't accepted by Pulsoid. Check it and try again.", auth=True)
+    scopes = payload.get("scopes") or []
+    if SCOPE not in scopes:
+        raise PulsoidError(f"That token can't read heart rate. Create one with the {SCOPE} scope.", auth=True)
+    return payload
+
+
+# ---------------------------------------------------------------------------
+# "Connect with Pulsoid" (OAuth device flow; needs CLIENT_ID)
+# ---------------------------------------------------------------------------
+
+
+class DeviceLogin:
+    """The player opens Pulsoid's page and approves; this polls until it's done."""
+
+    def __init__(self, client_id: str = CLIENT_ID) -> None:
+        self.client_id = client_id
+        self.status = "idle"        # idle | waiting | done | failed
+        self.message = ""
+        self.url = ""
+        self.user_code = ""
+        self.token = ""
+        self._cancel = threading.Event()
+
+    def start(self, on_done: Callable[[str], None]) -> None:
+        if not self.client_id:
+            self.status, self.message = "failed", "Connecting through Pulsoid isn't set up in this version. Paste a token instead."
+            return
+        try:
+            status, payload = _request(DEVICE_URL, data={"client_id": self.client_id, "scope": SCOPE})
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            self.status, self.message = "failed", f"Can't reach Pulsoid ({exc})."
+            return
+        if status != 200 or not isinstance(payload, dict) or not payload.get("device_code"):
+            self.status, self.message = "failed", f"Pulsoid answered {status}."
+            return
+        self.url = str(payload.get("verification_uri_complete") or payload.get("verification_uri") or "")
+        self.user_code = str(payload.get("user_code") or "")
+        self.status, self.message = "waiting", "Approve GD Quiet on Pulsoid's page in your browser."
+        device_code = str(payload["device_code"])
+        interval = max(2.0, float(payload.get("interval") or 3))
+        ends = time.monotonic() + float(payload.get("expires_in") or 600)
+
+        def poll() -> None:
+            while not self._cancel.is_set() and time.monotonic() < ends:
+                self._cancel.wait(interval)
+                try:
+                    st, tok = _request(TOKEN_URL, data={
+                        "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+                        "device_code": device_code, "client_id": self.client_id,
+                    })
+                except (urllib.error.URLError, OSError, ValueError):
+                    continue
+                if st == 200 and isinstance(tok, dict) and tok.get("access_token"):
+                    self.token = str(tok["access_token"])
+                    self.status, self.message = "done", "Connected to Pulsoid."
+                    on_done(self.token)
+                    return
+                error = str((tok or {}).get("error") or "") if isinstance(tok, dict) else ""
+                if error and error != "authorization_pending":
+                    self.status, self.message = "failed", ("Not approved on Pulsoid." if error == "invalid_grant"
+                                                           else "The Pulsoid link expired. Try again.")
+                    return
+            if self.status == "waiting":
+                self.status, self.message = "failed", "The Pulsoid link expired. Try again."
+
+        threading.Thread(target=poll, daemon=True, name="GDQuiet-PulsoidLogin").start()
+
+    def cancel(self) -> None:
+        self._cancel.set()
+        if self.status == "waiting":
+            self.status, self.message = "idle", ""
+
+
+# ---------------------------------------------------------------------------
+# Storage (this PC only)
+# ---------------------------------------------------------------------------
+
+
+class HeartRateStore:
+    """Readings and attempt summaries in an SQLite file. Thread-safe."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = Path(path)
+        self._lock = threading.Lock()
+        self._db: sqlite3.Connection | None = None
+
+    def _conn(self) -> sqlite3.Connection:
+        if self._db is None:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            db = sqlite3.connect(str(self._path), check_same_thread=False, timeout=5.0)
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS samples (t REAL NOT NULL, bpm INTEGER NOT NULL, level TEXT NOT NULL,"
+                " pct REAL, playing INTEGER NOT NULL)"
+            )
+            db.execute("CREATE INDEX IF NOT EXISTS samples_t ON samples (t)")
+            db.execute("CREATE INDEX IF NOT EXISTS samples_level ON samples (level, t)")
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS attempts (id INTEGER PRIMARY KEY AUTOINCREMENT, level TEXT NOT NULL,"
+                " name TEXT NOT NULL, started REAL NOT NULL, ended REAL NOT NULL, start_pct REAL, peak_pct REAL,"
+                " full INTEGER, completed INTEGER NOT NULL, avg_bpm REAL, max_bpm INTEGER, end_bpm INTEGER, readings INTEGER)"
+            )
+            db.execute("CREATE INDEX IF NOT EXISTS attempts_level ON attempts (level, ended)")
+            self._db = db
+        return self._db
+
+    def close(self) -> None:
+        with self._lock:
+            if self._db is not None:
+                self._db.close()
+                self._db = None
+
+    def add_sample(self, t: float, bpm: int, level: str, pct: float | None, playing: bool) -> None:
+        with self._lock:
+            db = self._conn()
+            db.execute("INSERT INTO samples (t, bpm, level, pct, playing) VALUES (?, ?, ?, ?, ?)",
+                       (t, int(bpm), level or "", pct, 1 if playing else 0))
+            db.commit()
+
+    def add_attempt(self, level: str, name: str, started: float, ended: float, start_pct: float | None,
+                    peak_pct: float, full: bool | None, completed: bool) -> dict[str, Any] | None:
+        """Summarize the readings during an attempt (from `started` to `ended`, unix
+        seconds) and store it. None if there were no readings."""
+        with self._lock:
+            db = self._conn()
+            row = db.execute(
+                "SELECT AVG(bpm), MAX(bpm), COUNT(*) FROM samples WHERE t >= ? AND t <= ?", (started, ended + 1.5)
+            ).fetchone()
+            if not row or not row[2]:
+                return None
+            end = db.execute("SELECT bpm FROM samples WHERE t <= ? ORDER BY t DESC LIMIT 1", (ended + 1.5,)).fetchone()
+            values = (level, name or level, started, ended, start_pct, peak_pct, None if full is None else int(full),
+                      int(completed), round(float(row[0]), 1), int(row[1]), int(end[0]) if end else None, int(row[2]))
+            db.execute(
+                "INSERT INTO attempts (level, name, started, ended, start_pct, peak_pct, full, completed, avg_bpm,"
+                " max_bpm, end_bpm, readings) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", values,
+            )
+            db.commit()
+        return {"avg_bpm": values[8], "max_bpm": values[9], "end_bpm": values[10], "readings": values[11]}
+
+    def prune(self, now: float | None = None) -> None:
+        cutoff = (time.time() if now is None else now) - KEEP_DAYS * 86400
+        with self._lock:
+            db = self._conn()
+            db.execute("DELETE FROM samples WHERE t < ?", (cutoff,))
+            db.commit()
+
+    def delete_all(self) -> None:
+        with self._lock:
+            db = self._conn()
+            db.execute("DELETE FROM samples")
+            db.execute("DELETE FROM attempts")
+            db.commit()
+            db.execute("VACUUM")
+
+    # ---- what the tab shows ----
+
+    def recent(self, seconds: float = 600.0, now: float | None = None) -> list[list[float]]:
+        """[[seconds ago (negative), bpm, playing], ...] for the live chart."""
+        now = time.time() if now is None else now
+        with self._lock:
+            rows = self._conn().execute(
+                "SELECT t, bpm, playing FROM samples WHERE t >= ? ORDER BY t", (now - seconds,)
+            ).fetchall()
+        return [[round(t - now, 1), bpm, playing] for t, bpm, playing in rows]
+
+    def session(self, since: float) -> dict[str, Any]:
+        with self._lock:
+            row = self._conn().execute(
+                "SELECT AVG(bpm), MAX(bpm), MIN(bpm), COUNT(*),"
+                " AVG(CASE WHEN playing = 1 THEN bpm END), AVG(CASE WHEN playing = 0 THEN bpm END)"
+                " FROM samples WHERE t >= ?", (since,),
+            ).fetchone()
+        avg, mx, mn, n, play, rest = row or (None, None, None, 0, None, None)
+        r = lambda v: round(v, 1) if isinstance(v, (int, float)) else None  # noqa: E731
+        return {"avg": r(avg), "max": mx, "min": mn, "readings": n or 0, "playing_avg": r(play), "menus_avg": r(rest)}
+
+    def levels(self) -> list[dict[str, Any]]:
+        """Per level: attempts with readings, average / peak BPM in attempts, BPM at deaths."""
+        with self._lock:
+            rows = self._conn().execute(
+                "SELECT level, MAX(name), COUNT(*), AVG(avg_bpm), MAX(max_bpm),"
+                " AVG(CASE WHEN completed = 0 THEN end_bpm END), MAX(ended), MAX(peak_pct)"
+                " FROM attempts GROUP BY level ORDER BY MAX(ended) DESC"
+            ).fetchall()
+        return [
+            {"key": k, "name": n, "attempts": c, "avg_bpm": round(a, 1) if a is not None else None, "max_bpm": m,
+             "death_bpm": round(d, 1) if d is not None else None, "last": int(last), "best_pct": bp}
+            for k, n, c, a, m, d, last, bp in rows
+        ]
+
+    def level_detail(self, level: str, bucket: float = 5.0) -> dict[str, Any]:
+        """BPM by % (average while at that part of the level) and the latest attempts."""
+        with self._lock:
+            db = self._conn()
+            by_pct = db.execute(
+                "SELECT CAST(pct / ? AS INTEGER) AS b, AVG(bpm), MAX(bpm), COUNT(*) FROM samples"
+                " WHERE level = ? AND playing = 1 AND pct IS NOT NULL AND pct >= 0 AND pct <= 100"
+                " GROUP BY b ORDER BY b", (bucket, level),
+            ).fetchall()
+            attempts = db.execute(
+                "SELECT ended, start_pct, peak_pct, completed, avg_bpm, max_bpm, end_bpm FROM attempts"
+                " WHERE level = ? ORDER BY ended DESC LIMIT 25", (level,),
+            ).fetchall()
+        return {
+            "bucket": bucket,
+            "by_pct": [{"from": b * bucket, "to": min(100.0, (b + 1) * bucket), "avg": round(a, 1), "max": m, "readings": n}
+                       for b, a, m, n in by_pct if n >= 3],
+            "attempts": [{"ended": int(e), "start_pct": s, "peak_pct": p, "completed": bool(c), "avg_bpm": a, "max_bpm": m,
+                          "end_bpm": eb} for e, s, p, c, a, m, eb in attempts],
+        }
+
+    def summary_for_upload(self) -> dict[str, Any]:
+        """What "Save online" sends: per-level summaries and BPM by %, no raw readings."""
+        out = []
+        for lv in self.levels()[:100]:
+            detail = self.level_detail(lv["key"], bucket=10.0)
+            out.append({**{k: lv[k] for k in ("name", "attempts", "avg_bpm", "max_bpm", "death_bpm", "best_pct")},
+                        "by_pct": [{k: b[k] for k in ("from", "avg", "max")} for b in detail["by_pct"]]})
+        return {"levels": out, "saved_at": int(time.time())}
+
+
+# ---------------------------------------------------------------------------
+# Live reading
+# ---------------------------------------------------------------------------
+
+
+class HeartRateMonitor:
+    """Polls Pulsoid in the background while it's switched on with a token.
+
+    `get_context()` returns (level key, level name, % or None, playing) for each
+    reading, so it can be stored against what was happening in the game.
+    """
+
+    def __init__(self, store: HeartRateStore, get_token: Callable[[], str], is_on: Callable[[], bool],
+                 get_context: Callable[[], tuple[str, str, float | None, bool]],
+                 log: Callable[..., Any] | None = None) -> None:
+        self.store = store
+        self._get_token = get_token
+        self._is_on = is_on
+        self._get_context = get_context
+        self._log = log
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.bpm: int | None = None
+        self.measured_at = 0.0       # unix seconds of the last reading
+        self.status = "off"          # off | connecting | live | no_data | error | auth
+        self.message = ""
+        self.started_at = time.time()
+        self._pruned_at = 0.0
+
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._loop, daemon=True, name="GDQuiet-HeartRate")
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    @property
+    def live_bpm(self) -> int | None:
+        """The BPM if the reading is fresh, else None."""
+        return self.bpm if self.bpm is not None and time.time() - self.measured_at <= STALE_S else None
+
+    def _note(self, msg: str, *args: Any) -> None:
+        if self._log is not None:
+            try:
+                self._log(msg, *args)
+            except Exception:
+                pass
+
+    def _loop(self) -> None:
+        backoff = POLL_S
+        last_measured = 0.0
+        while not self._stop.is_set():
+            token = self._get_token() if self._is_on() else ""
+            if not token:
+                self.status, self.message, self.bpm = "off", "", None
+                self._stop.wait(1.0)
+                continue
+            if self.status == "off":
+                self.status = "connecting"
+            try:
+                reading = latest_bpm(token)
+            except PulsoidError as exc:
+                if exc.auth:
+                    if self.status != "auth":
+                        self._note("Heart rate: %s", exc)
+                    self.status, self.message, self.bpm = "auth", str(exc), None
+                    self._stop.wait(30.0)   # a bad token stays bad: don't hammer Pulsoid
+                    continue
+                if self.status != "error":
+                    self._note("Heart rate: %s", exc)
+                self.status, self.message = "error", str(exc)
+                backoff = min(30.0, backoff * 2)
+                self._stop.wait(backoff)
+                continue
+            backoff = POLL_S
+            if reading is None:
+                self.status, self.message = "no_data", "Pulsoid has no heart rate right now: is your monitor on and sending?"
+            else:
+                bpm, measured = reading
+                fresh = time.time() - measured <= STALE_S
+                self.bpm, self.measured_at = bpm, measured
+                self.status = "live" if fresh else "no_data"
+                self.message = "" if fresh else "No new reading from your monitor for a while."
+                if fresh and measured > last_measured:
+                    last_measured = measured
+                    try:
+                        level, _name, pct, playing = self._get_context()
+                        self.store.add_sample(measured, bpm, level, pct, playing)
+                    except Exception as exc:
+                        self._note("Heart rate: couldn't store a reading: %s", exc)
+            if time.time() - self._pruned_at > 3600:
+                self._pruned_at = time.time()
+                try:
+                    self.store.prune()
+                except Exception:
+                    pass
+            self._stop.wait(POLL_S)

@@ -48,3 +48,15 @@ CREATE TABLE IF NOT EXISTS lag_stats (
 CREATE INDEX IF NOT EXISTS lag_stats_created ON lag_stats (created_at);
 CREATE INDEX IF NOT EXISTS lag_stats_install ON lag_stats (install, created_at);
 CREATE INDEX IF NOT EXISTS lag_stats_sender ON lag_stats (sender, created_at);
+
+-- Heart rate (beta) "Save online": a player's summary (per level: attempts, average
+-- and peak BPM, BPM at deaths, BPM by %), only when they click Save online. Anyone
+-- with the link can view it; the app keeps the key that updates or deletes it.
+CREATE TABLE IF NOT EXISTS heart_saves (
+  id          TEXT PRIMARY KEY,   -- in the link
+  key_hash    TEXT NOT NULL,      -- SHA-256 of the key the app keeps
+  created_at  INTEGER NOT NULL,
+  updated_at  INTEGER NOT NULL,
+  body        TEXT NOT NULL,
+  sender      TEXT NOT NULL       -- salted IP hash, only to limit saves
+);
