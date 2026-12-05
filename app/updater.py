@@ -17,11 +17,10 @@ from typing import Any, Callable
 
 import online_api
 
-APP_VERSION = "6.6.7"
+APP_VERSION = "6.6.8"
 PATCH_NOTES = """
-- New: Heart rate tab (beta). Connect your Pulsoid account to see your heart rate while you play: live BPM, the last 10 minutes, and per level your average and peak BPM, your BPM when you die, and where in the level your heart races. You can show your BPM on the OBS overlay too
-- Heart rate is off until you read and accept its terms. Everything stays on your PC unless you click "Save online"
-- Fixed: "Install update" could reopen the old version instead of updating
+- Heart rate (beta) now works for free over Bluetooth: pick your heart-rate monitor (chest straps and watches that broadcast heart rate) in the Heart rate tab, no account needed. Pulsoid still works too, with its BRO plan
+- The update window now stays up until GD Quiet is actually on screen
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
