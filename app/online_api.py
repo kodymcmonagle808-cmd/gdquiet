@@ -19,6 +19,7 @@ API_BASE = "https://gdquiet-api.kodymcmonagle808.workers.dev"
 RELEASES_URL = f"{API_BASE}/v1/releases"
 LATEST_URL = f"{API_BASE}/v1/releases/latest"
 REPORT_URL = f"{API_BASE}/v1/report"
+STATS_URL = f"{API_BASE}/v1/stats"
 DOWNLOAD_PREFIX = f"{API_BASE}/dl/"
 TIMEOUT_S = 3.0
 # Some networks (schools, workplaces) block *.workers.dev. After the helper fails,

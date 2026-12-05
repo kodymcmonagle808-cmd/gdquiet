@@ -346,3 +346,37 @@ class RoundTwoTests(unittest.TestCase):
                 sync._current_edits()
             self.assertEqual(fp.call_count, 1)   # same dict: fingerprinted once
         self.assertEqual(copies, [])             # and never copied
+
+
+class LagStatsTests(unittest.TestCase):
+    def test_summary_is_numbers_only(self) -> None:
+        from types import SimpleNamespace
+
+        _web_ui, app, done = make_app()
+        try:
+            start = time.monotonic()
+            app._stats_reset(start - 120)            # two minutes of readings
+            for i in range(200):
+                app._stats_note(SimpleNamespace(scan_ms=10.0 + i % 50, is_playing=i % 2 == 0))  # type: ignore[arg-type]
+            s = app._stats_summary(start)
+            assert s is not None
+            self.assertEqual(set(s), {"app_version", "windows", "cpu_cores", "mode", "minutes", "in_level", "cpu_pct",
+                                      "scan_ms_avg", "scan_ms_p95", "reads_per_s", "fps_avg", "fps_low"})
+            self.assertAlmostEqual(s["in_level"], 0.5)
+            self.assertAlmostEqual(s["minutes"], 2.0, places=1)
+            self.assertGreater(s["scan_ms_p95"], s["scan_ms_avg"])
+            self.assertIsNone(app._stats_summary(time.monotonic()))   # the window restarted
+        finally:
+            done()
+
+    def test_install_id_is_random_and_kept(self) -> None:
+        _web_ui, app, done = make_app()
+        try:
+            first = app._stats_install_id()
+            self.assertRegex(first, r"^[0-9a-f]{32}$")
+            self.assertEqual(app._stats_install_id(), first)
+        finally:
+            done()
+
+    def test_off_by_default(self) -> None:
+        self.assertFalse(config.DEFAULT_CONFIG["share_lag_stats"])

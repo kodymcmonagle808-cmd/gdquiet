@@ -56,6 +56,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # Ask Geometry Dash's level server for a level's difficulty and stars by its ID,
     # when game memory isn't reading them (level_lookup.py).
     "online_level_lookup": True,
+    # "Share lag stats" (Settings, off until turned on): every few minutes an anonymous
+    # summary (read times, GD Quiet's CPU use, FPS) goes to GD Quiet's Cloudflare
+    # helper, so lag can be measured across PCs. stats_install_id is a random ID
+    # made when it's first turned on (not linked to anything else).
+    "share_lag_stats": False,
+    "stats_install_id": "",
     # Levels tab: list startpos copies under the level they're a copy of (off until turned on).
     "level_group_startpos": False,
     "level_only_mute": False,

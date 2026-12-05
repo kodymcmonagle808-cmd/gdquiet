@@ -52,7 +52,8 @@ GD Quiet does NOT collect, transmit, or sell:
   - Gameplay video, screenshots, or OCR text (these never leave your PC;
     OBS clips are saved and cut on your PC too);
   - Audio streams, microphone input, or Discord voice/chat data;
-  - Analytics, usage tracking, or automatic crash telemetry.
+  - Analytics, usage tracking, or automatic crash telemetry. (The optional
+    "Share lag stats" below sends performance numbers only if you turn it on.)
 
 Report a problem: only when you click "Send report" in Settings, GD Quiet
 sends the same text as "Copy diagnostics" (its settings, your saved levels,
@@ -95,6 +96,14 @@ GD Quiet makes these network requests:
     published for it.
   - Only when you click "Send report": the report described in section 3,
     sent to GD Quiet's server on Cloudflare.
+  - Only if you turn on "Share lag stats" (Settings, off by default): every
+    5 minutes, anonymous performance numbers (screen/memory read times,
+    GD Quiet's CPU use, Geometry Dash's FPS with game memory on, time in a
+    level, GD Quiet and Windows versions, CPU core count) and a random ID
+    made for this PC, sent to GD Quiet's server on Cloudflare with your
+    country and a salted hash of your IP address (used only to limit how
+    often stats are sent). Nothing about you, your levels or your screen.
+    Kept 90 days.
   - "Look up difficulty online" (on by default, can be turned off in
     Settings): when a level's difficulty isn't read from game memory, its
     level ID is sent to www.boomlings.com, Geometry Dash's server (the same

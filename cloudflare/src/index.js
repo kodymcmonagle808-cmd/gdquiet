@@ -5,6 +5,7 @@
 //   GET  /v1/releases/latest   the newest stable release, same shape as GitHub's /releases/latest
 //   GET  /dl/<tag>/<file>      a release file from R2; the first request copies it from GitHub
 //   POST /v1/report            a lag/crash report the player chose to send (stored in D1)
+//   POST /v1/stats             opt-in lag stats ("Share lag stats" in Settings), stored in D1
 //   GET  /health               for status pages (Instatus): 200 when D1, R2 and the release list work, else 503
 //
 //   POST /v1/admin/releases    the release workflow pushes GitHub's release list  } Bearer
@@ -22,7 +23,8 @@ const DOWNLOAD_PREFIX = `https://github.com/${REPO}/releases/download/`;
 const MIRRORED_FILES = new Set(["GDQuiet-App.zip", "GDQuiet-Setup.exe"]);
 const MAX_FILE_BYTES = 300 * 1024 * 1024;
 
-const RELEASES_KEY = "cache/releases.json";   // last good release list, in R2 (shared by every location)
+const LEGACY_RELEASES_KEY = "cache/releases.json";   // where it was kept in R2 before D1 (moved on first read)
+const MAX_RELEASE_ROW = 1_800_000;   // D1 rows hold up to 2 MB
 const RELEASES_FRESH_S = 300;                 // ask GitHub at most every 5 minutes
 const PUSHED_FRESH_S = 6 * 3600;              // a list the release workflow pushed is trusted this long
 const EDGE_CACHE_S = 60;
@@ -56,6 +58,7 @@ async function route(request, env, ctx) {
   if (m && (method === "GET" || method === "HEAD")) return download(decodeURIComponent(m[1]), decodeURIComponent(m[2]), env, ctx, method);
 
   if (path === "/v1/report" && method === "POST") return report(request, env);
+  if (path === "/v1/stats" && method === "POST") return lagStats(request, env);
 
   if (path === "/v1/admin/releases" && method === "POST") return pushReleases(request, env);
   m = path.match(/^\/v1\/admin\/file\/([0-9a-f]{64})$/);
@@ -77,23 +80,62 @@ async function fetchGithubReleases(env) {
 }
 
 /** The release list: from R2 if it's fresh, else from GitHub (R2's copy if GitHub fails). */
-async function releaseList(env, ctx) {
-  const stored = await env.FILES.get(RELEASES_KEY);
-  let cached = null;
-  if (stored) {
-    try { cached = await stored.json(); } catch (_) { cached = null; }
+/** Only the fields the app and launcher read (GitHub's full objects are mostly users and URLs). */
+function trimRelease(r) {
+  return {
+    tag_name: r.tag_name, name: r.name, body: r.body, draft: Boolean(r.draft), prerelease: Boolean(r.prerelease),
+    html_url: r.html_url, published_at: r.published_at, created_at: r.created_at,
+    assets: (r.assets || []).map((a) => ({
+      name: a.name, size: a.size, digest: a.digest, content_type: a.content_type,
+      browser_download_url: a.browser_download_url,
+    })),
+  };
+}
+
+/** The release list, kept in D1 (one row). */
+async function saveReleaseCache(env, releases, pushed) {
+  let list = releases.map(trimRelease);
+  let body = JSON.stringify(list);
+  if (body.length > MAX_RELEASE_ROW) {
+    // Too big for a row: older releases lose their notes (the newest keep theirs).
+    list = list.map((r, i) => (i < 30 ? r : { ...r, body: "" }));
+    body = JSON.stringify(list);
   }
+  await env.DB.prepare("INSERT OR REPLACE INTO release_cache (id, at, pushed, body) VALUES (1, ?, ?, ?)")
+    .bind(Math.floor(Date.now() / 1000), pushed ? 1 : 0, body).run();
+  return list;
+}
+
+async function loadReleaseCache(env) {
+  const row = await env.DB.prepare("SELECT at, pushed, body FROM release_cache WHERE id = 1").first();
+  if (row) {
+    try { return { at: row.at, pushed: Boolean(row.pushed), releases: JSON.parse(row.body) }; } catch (_) { return null; }
+  }
+  // Before D1 it was kept in R2: move it over once.
+  const legacy = await env.FILES.get(LEGACY_RELEASES_KEY);
+  if (!legacy) return null;
+  try {
+    const old = await legacy.json();
+    if (!old || !Array.isArray(old.releases)) return null;
+    const releases = await saveReleaseCache(env, old.releases, old.pushed);
+    await env.FILES.delete(LEGACY_RELEASES_KEY);
+    return { at: old.at || 0, pushed: Boolean(old.pushed), releases };
+  } catch (_) {
+    return null;
+  }
+}
+
+async function releaseList(env, ctx) {
+  const cached = await loadReleaseCache(env);
   const now = Math.floor(Date.now() / 1000);
   const fresh = cached && cached.pushed ? PUSHED_FRESH_S : RELEASES_FRESH_S;
   if (cached && Array.isArray(cached.releases) && now - (cached.at || 0) < fresh) {
     return cached.releases;
   }
   try {
-    const releases = await fetchGithubReleases(env);
-    ctx.waitUntil(env.FILES.put(RELEASES_KEY, JSON.stringify({ at: now, releases }), {
-      httpMetadata: { contentType: "application/json" },
-    }));
-    return releases;
+    const releases = (await fetchGithubReleases(env)).filter((r) => r && !r.draft);
+    ctx.waitUntil(saveReleaseCache(env, releases, false));
+    return releases.map(trimRelease);
   } catch (err) {
     if (cached && Array.isArray(cached.releases)) return cached.releases;   // GitHub down or rate-limited
     throw err;
@@ -257,6 +299,55 @@ async function report(request, env) {
   return json({ ok: true, id: id.slice(0, 8) });
 }
 
+// ---------------------------------------------------------------- lag stats
+
+const STATS_MAX_BYTES = 4096;
+const STATS_MIN_GAP_S = 240;        // one summary per install every ~5 minutes
+const STATS_PER_HOUR_PER_IP = 40;   // a few PCs behind one address is fine
+const STATS_KEEP_DAYS = 90;
+
+function num(v, lo, hi) {
+  const n = Number(v);
+  return Number.isFinite(n) && n >= lo && n <= hi ? n : null;
+}
+
+async function lagStats(request, env) {
+  const raw = await request.text();
+  if (raw.length > STATS_MAX_BYTES) return json({ error: "too big" }, 413);
+  let d;
+  try { d = JSON.parse(raw); } catch (_) { return json({ error: "bad json" }, 400); }
+  if (!d || typeof d !== "object") return json({ error: "bad json" }, 400);
+  const install = String(d.install || "");
+  if (!/^[0-9a-f]{32}$/.test(install)) return json({ error: "bad install id" }, 400);
+  const minutes = num(d.minutes, 0.5, 120);
+  if (minutes === null) return json({ error: "bad minutes" }, 400);
+  const mode = ["screen", "memory", "off"].includes(d.mode) ? d.mode : "off";
+
+  const now = Math.floor(Date.now() / 1000);
+  const ip = request.headers.get("CF-Connecting-IP") || "";
+  const sender = await sha256Hex(`${env.REPORT_SALT || "gdquiet"}|stats|${ip}`);
+  const recent = await env.DB.prepare(
+    "SELECT (SELECT COUNT(*) FROM lag_stats WHERE install = ?1 AND created_at > ?2) AS mine, " +
+    "(SELECT COUNT(*) FROM lag_stats WHERE sender = ?3 AND created_at > ?4) AS ours"
+  ).bind(install, now - STATS_MIN_GAP_S, sender, now - 3600).first();
+  if (recent && (recent.mine > 0 || recent.ours >= STATS_PER_HOUR_PER_IP)) return json({ error: "too soon" }, 429);
+
+  await env.DB.prepare(
+    "INSERT INTO lag_stats (created_at, install, app_version, windows, cpu_cores, mode, minutes, in_level, cpu_pct, " +
+    "scan_ms_avg, scan_ms_p95, reads_per_s, fps_avg, fps_low, country, sender) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+  ).bind(
+    now, install, clip(d.app_version, 40), clip(d.windows, 60), num(d.cpu_cores, 1, 512), mode, minutes,
+    num(d.in_level, 0, 1), num(d.cpu_pct, 0, 6400), num(d.scan_ms_avg, 0, 60000), num(d.scan_ms_p95, 0, 60000),
+    num(d.reads_per_s, 0, 1000), num(d.fps_avg, 0, 2000), num(d.fps_low, 0, 2000),
+    clip(request.cf && request.cf.country, 4), sender,
+  ).run();
+  // Now and then, forget summaries older than STATS_KEEP_DAYS.
+  if (Math.random() < 0.02) {
+    await env.DB.prepare("DELETE FROM lag_stats WHERE created_at < ?").bind(now - STATS_KEEP_DAYS * 86400).run();
+  }
+  return json({ ok: true });
+}
+
 // ---------------------------------------------------------------- admin (release workflow)
 
 async function authorized(request, env) {
@@ -271,11 +362,8 @@ async function pushReleases(request, env) {
   let releases;
   try { releases = await request.json(); } catch (_) { return json({ error: "bad json" }, 400); }
   if (!Array.isArray(releases)) return json({ error: "expected a list" }, 400);
-  const now = Math.floor(Date.now() / 1000);
-  await env.FILES.put(RELEASES_KEY, JSON.stringify({ at: now, pushed: true, releases }), {
-    httpMetadata: { contentType: "application/json" },
-  });
-  const pruned = await pruneFiles(env, releases);
+  const kept = await saveReleaseCache(env, releases.filter((r) => r && !r.draft), true);
+  const pruned = await pruneFiles(env, kept);
   return json({ ok: true, releases: releases.length, pruned });
 }
 
@@ -350,8 +438,7 @@ async function health(env) {
   }
   let latest = null;
   try {
-    const stored = await env.FILES.get(RELEASES_KEY);
-    const cached = stored ? await stored.json() : null;
+    const cached = await loadReleaseCache(env);
     const releases = cached && Array.isArray(cached.releases) ? cached.releases : [];
     const best = latestStable(releases);
     checks.releases = best ? "ok" : "failing";

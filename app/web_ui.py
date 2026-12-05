@@ -7,6 +7,7 @@ import ctypes
 from ctypes import wintypes
 import io
 import os
+import platform
 from pathlib import Path
 import re
 import sys
@@ -647,6 +648,11 @@ class GDQuietWebApp:
             get_profiles_ref=self._level_profiles_ref,
         )
 
+        # "Share lag stats" (off until turned on, see _stats_loop): before the screen
+        # watcher starts, since every reading is noted for it.
+        self._stats_lock = threading.Lock()
+        self._stats_reset(time.monotonic())
+
         # Runs, deaths and alerts: set up before the OBS overlay server and the screen
         # watcher start below, whose threads use them from their first reading (5.4.0
         # restarted the watcher with "no attribute '_last_menu_at'" when it was after).
@@ -701,6 +707,7 @@ class GDQuietWebApp:
         self.level_sync.start()
         self.perf = PerformanceMonitor(app_data_dir() / "performance.json", self._perf_context)
         self.perf.start()
+        threading.Thread(target=self._stats_loop, daemon=True, name="GDQuiet-LagStats").start()
 
         self._start_tray_icon()
         atexit.register(self._cleanup_sync)
@@ -3127,6 +3134,7 @@ class GDQuietWebApp:
             self._apply_mute_state(False, force_reapply=True, fade_volume=fade_volume, stage_volume=stage_volume)
 
         self._track_stats(reading, testing)
+        self._stats_note(reading)
 
         with self.reading_lock:
             self._latest_reading = reading
@@ -4118,6 +4126,102 @@ class GDQuietWebApp:
             self.obs_clipper.level_entered()
         else:
             self.obs_clipper.level_left()
+
+    # ---- Opt-in lag stats ----
+
+    STATS_EVERY_S = 300.0
+    STATS_MAX_SAMPLES = 3000
+
+    def _stats_reset(self, now: float) -> None:
+        self._stats_started = now
+        self._stats_scan_ms: list[float] = []
+        self._stats_reads = 0
+        self._stats_playing = 0
+        try:
+            t = psutil.Process().cpu_times()
+            self._stats_cpu = t.user + t.system
+        except Exception:
+            self._stats_cpu = None
+
+    def _stats_note(self, reading: ScreenReading) -> None:
+        """One reading, for the next lag summary (cheap: it runs for every reading)."""
+        with self._stats_lock:
+            self._stats_reads += 1
+            if reading.is_playing:
+                self._stats_playing += 1
+            ms = reading.scan_ms
+            if isinstance(ms, (int, float)) and len(self._stats_scan_ms) < self.STATS_MAX_SAMPLES:
+                self._stats_scan_ms.append(float(ms))
+
+    def _stats_summary(self, now: float) -> dict[str, Any] | None:
+        """What a lag summary sends: numbers only, nothing about you or your levels."""
+        with self._stats_lock:
+            minutes = (now - self._stats_started) / 60.0
+            samples, reads, playing, cpu0 = sorted(self._stats_scan_ms), self._stats_reads, self._stats_playing, self._stats_cpu
+            self._stats_reset(now)
+        if minutes < 0.5:
+            return None
+        cpu_pct = None
+        try:
+            t = psutil.Process().cpu_times()
+            if cpu0 is not None:
+                cpu_pct = round(100.0 * ((t.user + t.system) - cpu0) / (minutes * 60.0), 2)
+        except Exception:
+            pass
+        fps_avg = fps_low = None
+        try:
+            in_level = [fps for _t, fps, playing in self.perf.snapshot().get("history", []) if playing]
+            if in_level:
+                fps_avg, fps_low = round(sum(in_level) / len(in_level), 1), round(min(in_level), 1)
+        except Exception:
+            pass
+        with self.cfg_lock:
+            watching = bool(self.cfg.get("watch_enabled", True))
+            memory_pct = bool(self.cfg.get("memory_reading_accepted", False) and self.cfg.get("memory_read_percent", False))
+        status = getattr(getattr(self, "watcher", None), "memory_status", None)
+        memory_ok = memory_pct and isinstance(status, tuple) and status[0] in ("ok", "menu")
+        return {
+            "app_version": APP_VERSION,
+            "windows": platform.platform(terse=True)[:60],
+            "cpu_cores": os.cpu_count(),
+            "mode": "off" if not watching else "memory" if memory_ok else "screen",
+            "minutes": round(minutes, 2),
+            "in_level": round(playing / reads, 3) if reads else None,
+            "cpu_pct": cpu_pct,
+            "scan_ms_avg": round(sum(samples) / len(samples), 2) if samples else None,
+            "scan_ms_p95": round(samples[int(len(samples) * 0.95) - 1 if len(samples) > 1 else 0], 2) if samples else None,
+            "reads_per_s": round(reads / (minutes * 60.0), 2),
+            "fps_avg": fps_avg,
+            "fps_low": fps_low,
+        }
+
+    def _stats_install_id(self) -> str:
+        with self.cfg_lock:
+            install = str(self.cfg.get("stats_install_id") or "")
+            if re.fullmatch(r"[0-9a-f]{32}", install):
+                return install
+            install = os.urandom(16).hex()
+            self.cfg["stats_install_id"] = install
+        self._save_cfg()
+        return install
+
+    def _stats_loop(self) -> None:
+        """Every STATS_EVERY_S, if "Share lag stats" is on, send a lag summary."""
+        while not self._closing:
+            for _ in range(int(self.STATS_EVERY_S)):
+                if self._closing:
+                    return
+                time.sleep(1.0)
+            with self.cfg_lock:
+                on = bool(self.cfg.get("share_lag_stats", False))
+            summary = self._stats_summary(time.monotonic())   # always: the window restarts
+            if not on or summary is None or not online_api.allowed():
+                continue
+            try:
+                online_api.post_json(online_api.STATS_URL, {"install": self._stats_install_id(), **summary},
+                                     f"GDQuiet/{APP_VERSION}", timeout_s=10.0)
+            except Exception as exc:
+                log().debug("Couldn't send lag stats: %s", exc)
 
     def _recover_obs_recording(self) -> None:
         try:

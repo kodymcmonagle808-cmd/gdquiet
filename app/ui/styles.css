@@ -833,3 +833,4 @@ ol.steps code{font-family:var(--mono);font-size:11.5px;color:var(--accent-ink);b
 .lvl-main .lvl-bits .bit::before{content:"·";display:inline-block;width:12px;text-align:center;color:var(--faint)}
 /* Long names get two lines before they're cut off. */
 .lvl-main b .lvl-name{white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.25}
+.report-share{margin-top:10px;border-top:1px solid var(--line);border-bottom:0;padding-bottom:0}
