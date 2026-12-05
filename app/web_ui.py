@@ -721,9 +721,35 @@ class GDQuietWebApp:
         self._update_thread = threading.Thread(target=self._update_scheduler_loop, daemon=True)
         self._update_thread.start()
 
+    # The window is titled STARTING_TITLE until the page has loaded, then WINDOW_TITLE.
+    # The launcher keeps its progress bar up until a window titled "GD Quiet" exists;
+    # the window used to exist (blank) seconds before the page in it was ready, so the
+    # bar finished and closed and GD Quiet showed up ~5 s later.
+    WINDOW_TITLE = "GD Quiet"
+    STARTING_TITLE = "GD Quiet (starting)"
+    UI_READY_FALLBACK_S = 20.0
+
     def attach_window(self, window: webview.Window) -> None:
         self.window = window
         window.events.closing += self._on_window_closing
+        self._ui_ready = False
+
+        def fallback() -> None:
+            # Never stay "starting" (the page failed to load or call in): title it anyway.
+            time.sleep(self.UI_READY_FALLBACK_S)
+            self.ui_ready()
+
+        threading.Thread(target=fallback, daemon=True).start()
+
+    def ui_ready(self) -> None:
+        """The page has loaded and shown its first state: take the real title."""
+        if getattr(self, "_ui_ready", False) or self.window is None:
+            return
+        self._ui_ready = True
+        try:
+            self.window.set_title(self.WINDOW_TITLE)
+        except Exception:
+            pass
 
     def _on_window_closing(self) -> bool:
         if self._force_exit:
@@ -5076,6 +5102,9 @@ class WebApi:
     def get_diagnostics(self) -> str:
         return self._app.get_diagnostics()
 
+    def ui_ready(self) -> None:
+        self._app.ui_ready()
+
     def send_report(self, kind: str, note: str) -> dict[str, Any]:
         return self._app.send_report(kind, note)
 
@@ -5114,7 +5143,7 @@ def run_web_app() -> None:
     ico_path = _resource_path("assets/gdquiet.ico")
 
     window = webview.create_window(
-        "GD Quiet",
+        GDQuietWebApp.STARTING_TITLE,   # "GD Quiet" once the page is ready (see attach_window)
         url=str(ui_index),
         js_api=api,
         width=1160,

@@ -51,7 +51,8 @@ def claim(kernel32: Any = None) -> bool:
 def show_running_copy(user32: Any = None) -> None:
     """Bring the running GD Quiet's window forward (also from the tray)."""
     u32 = user32 or ctypes.windll.user32
-    hwnd = u32.FindWindowW(None, WINDOW_TITLE)
+    # (Titled "GD Quiet (starting)" until its page has loaded: see web_ui.attach_window.)
+    hwnd = u32.FindWindowW(None, WINDOW_TITLE) or u32.FindWindowW(None, WINDOW_TITLE + " (starting)")
     if hwnd:
         u32.ShowWindow(hwnd, 5)   # SW_SHOW (it may be hidden in the tray)
         u32.ShowWindow(hwnd, 9)   # SW_RESTORE (it may be minimized)

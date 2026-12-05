@@ -581,3 +581,30 @@ class MemoryStatsTests(unittest.TestCase):
             self.assertLessEqual(save.call_count, 1)
         finally:
             done()
+
+
+class ReadyTitleTests(unittest.TestCase):
+    def test_window_gets_its_title_only_when_the_page_is_ready(self) -> None:
+        import single_instance
+
+        web_ui, app, done = make_app()
+        try:
+            titles: list[str] = []
+            window = type("W", (), {"set_title": lambda self, t: titles.append(t),
+                                     "events": type("E", (), {"closing": type("C", (), {"__iadd__": lambda s, f: s})()})()})()
+            with patch.object(web_ui.GDQuietWebApp, "UI_READY_FALLBACK_S", 60.0):
+                app.attach_window(window)  # type: ignore[arg-type]
+            self.assertEqual(titles, [])                 # still "GD Quiet (starting)": the launcher waits
+            web_ui.WebApi(app).ui_ready()
+            web_ui.WebApi(app).ui_ready()
+            self.assertEqual(titles, ["GD Quiet"])       # once, when the page is ready
+            self.assertNotEqual(web_ui.GDQuietWebApp.STARTING_TITLE, "GD Quiet")
+            # A second launch still finds it while it's starting.
+            found = []
+            u32 = type("U", (), {"FindWindowW": lambda self, _c, t: found.append(t) or (7 if "starting" in t else 0),
+                                 "ShowWindow": lambda self, h, n: None, "SetForegroundWindow": lambda self, h: None})()
+            single_instance.show_running_copy(u32)
+            self.assertIn("GD Quiet (starting)", found)
+        finally:
+            app.window = None
+            done()
