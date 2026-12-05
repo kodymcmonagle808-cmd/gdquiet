@@ -569,8 +569,10 @@ class MemoryStatsTests(unittest.TestCase):
         try:
             app._active_level_key = app._active_memory_key = "id:9"
             app._active_memory_label = "ToE 2 StartPos (9)"
-            app.watcher = SimpleNamespace(  # type: ignore[assignment]memory_level_label="ToE 2 StartPos (9)",
-                                          memory_level_info=SimpleNamespace(attempts=1859, best=0, practice_best=0))
+            app.watcher = SimpleNamespace(  # type: ignore[assignment]
+                memory_level_label="ToE 2 StartPos (9)",
+                memory_level_info=SimpleNamespace(attempts=1859, best=0, practice_best=0),
+            )
             with patch.object(app, "_save_cfg") as save:
                 for _ in range(3):
                     app._apply_memory_stats()
