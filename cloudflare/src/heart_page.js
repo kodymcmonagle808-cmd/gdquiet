@@ -32,7 +32,7 @@ export const HEART_PAGE_HTML = `<!DOCTYPE html>
   <h1>Heart rate in Geometry Dash</h1>
   <p class="sub" id="sub">Saved from GD Quiet</p>
   <div id="levels"></div>
-  <footer>Saved with GD Quiet's Heart rate (beta) from a Pulsoid heart-rate monitor. Not medical data. The player can delete this page from GD Quiet at any time.</footer>
+  <footer>Saved with GD Quiet's Heart rate (beta) from a heart-rate monitor. Not medical data. The player can delete this page from GD Quiet at any time.</footer>
 </div>
 <script>
 (function () {
