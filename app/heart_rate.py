@@ -36,9 +36,10 @@ DEVICE_URL = "https://pulsoid.net/oauth2/device_authorization"
 TOKEN_URL = "https://pulsoid.net/oauth2/token"
 KEYS_PAGE = "https://pulsoid.net/ui/keys"
 SCOPE = "data:heart_rate:read"
-# GD Quiet's Pulsoid API client (pulsoid.net/ui/api-clients). Empty: "Connect with
-# Pulsoid" isn't offered and players paste a token instead (a Pulsoid BRO feature).
-CLIENT_ID = os.environ.get("GDQUIET_PULSOID_CLIENT_ID", "")
+# GD Quiet's Pulsoid API client (pulsoid.net/ui/api-clients): public by design (the
+# device flow needs no secret, and the client secret must never be in the app).
+# "Connect with Pulsoid" uses it; pasting a token (a Pulsoid BRO feature) still works.
+CLIENT_ID = os.environ.get("GDQUIET_PULSOID_CLIENT_ID", "84b8ca7b-f064-4525-bb0a-3a4307fc7a6b")
 
 POLL_S = 1.0                 # Pulsoid's docs: once per 500 ms is reasonable; once a second is plenty
 STALE_S = 8.0                # a reading older than this: the monitor isn't sending

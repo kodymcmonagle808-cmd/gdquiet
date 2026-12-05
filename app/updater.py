@@ -17,9 +17,11 @@ from typing import Any, Callable
 
 import online_api
 
-APP_VERSION = "6.6.6"
+APP_VERSION = "6.6.7"
 PATCH_NOTES = """
-- The update window now stays up, with its bar moving, until GD Quiet is actually open, instead of finishing early and leaving a few seconds with nothing on screen
+- New: Heart rate tab (beta). Connect your Pulsoid account to see your heart rate while you play: live BPM, the last 10 minutes, and per level your average and peak BPM, your BPM when you die, and where in the level your heart races. You can show your BPM on the OBS overlay too
+- Heart rate is off until you read and accept its terms. Everything stays on your PC unless you click "Save online"
+- Fixed: "Install update" could reopen the old version instead of updating
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
