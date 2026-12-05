@@ -3305,16 +3305,17 @@
 
   function hrConnect(h) {
     const box = $("hr-connect");
-    const sig = JSON.stringify([h.source, h.device, h.scan, heartScanning, h.connected, h.can_oauth, h.login]);
+    const sig = JSON.stringify([h.source, h.device, h.widget, h.scan, heartScanning, h.connected, h.can_oauth, h.login]);
     if (box.dataset.sig === sig) return;
     box.dataset.sig = sig;
     box.textContent = "";
-    // Where the heart rate comes from: Bluetooth (free) or Pulsoid (its BRO plan).
+    // Where the heart rate comes from: Bluetooth (free), an OBS widget link (free), or Pulsoid (its BRO plan).
     const pick = hrEl("div", undefined, "hr-source");
-    [["bluetooth", "Bluetooth (free)"], ["pulsoid", "Pulsoid (BRO)"]].forEach(([id, label]) =>
+    [["bluetooth", "Bluetooth (free)"], ["widget", "OBS widget link (free)"], ["pulsoid", "Pulsoid (BRO)"]].forEach(([id, label]) =>
       pick.appendChild(hrButton(label, "hr-src" + (h.source === id ? " on" : ""), () => heartCall((a) => a.heart_set_source(id)))));
     box.appendChild(pick);
     if (h.source === "pulsoid") return hrPulsoid(h, box);
+    if (h.source === "widget") return hrWidget(h, box);
     const dev = h.device || {};
     if (dev.address) {
       box.appendChild(hrEl("span", `Using ${dev.name || "your heart-rate monitor"}.`, "sub-desc"));
@@ -3342,8 +3343,26 @@
     }
   }
 
+  function hrWidget(h, box) {
+    const w = h.widget || {};
+    if (w.set) {
+      box.appendChild(hrEl("span", `Reading the heart rate your widget shows${w.host ? ` (${w.host})` : ""}, the same way OBS does. The link is kept encrypted on this PC.`, "sub-desc"));
+      box.appendChild(hrButton("Use another link", "btn ghost sm", () => heartCall((a) => a.heart_forget_widget())));
+      return;
+    }
+    box.appendChild(hrEl("span", "Paste the heart-rate widget link you add to OBS as a browser source (Pulsoid, HypeRate, Stromno and others; free plans work). GD Quiet opens it in the background and reads the number it shows. Your phone or watch app must be sending your heart rate.", "sub-desc"));
+    const row = hrEl("div", undefined, "hr-token");
+    const input = hrEl("input", undefined, "inp");
+    input.type = "password";
+    input.placeholder = "https://pulsoid.net/widget/view/...";
+    input.setAttribute("aria-label", "Heart-rate widget link");
+    row.appendChild(input);
+    row.appendChild(hrButton("Use link", "btn sm", () => { const v = input.value; input.value = ""; heartCall((a) => a.heart_set_widget(v)); }));
+    box.appendChild(row);
+  }
+
   function hrPulsoid(h, box) {
-    box.appendChild(hrEl("span", "Pulsoid only lets other apps read your heart rate on its BRO plan (it has a free trial). Without BRO, use Bluetooth.", "sub-desc"));
+    box.appendChild(hrEl("span", "Pulsoid only lets other apps connect directly on its BRO plan (it has a free trial). Without BRO, use your Pulsoid widget link or Bluetooth.", "sub-desc"));
     if (h.connected) {
       box.appendChild(hrEl("span", "Connected to Pulsoid. Your token is kept encrypted on this PC.", "sub-desc"));
       box.appendChild(hrButton("Disconnect", "btn ghost sm", () => heartCall((a) => a.heart_disconnect())));

@@ -140,6 +140,87 @@ class BluetoothTests(unittest.TestCase):
             store.close()
 
 
+class WidgetTests(unittest.TestCase):
+    def test_widget_links(self) -> None:
+        self.assertEqual(hr.check_widget_url(" pulsoid.net/widget/view/abc "), "https://pulsoid.net/widget/view/abc")
+        self.assertEqual(hr.check_widget_url("https://app.hyperate.io/1A2B"), "https://app.hyperate.io/1A2B")
+        for bad in ("", "http://pulsoid.net/widget/view/abc", "file:///C:/x.html", "https://localhost/x",
+                    "https://192.168.1.5/x", "javascript:alert(1)", "https://nodot/x"):
+            with self.assertRaises(ValueError, msg=bad):
+                hr.check_widget_url(bad)
+
+    def test_reads_the_number_a_widget_shows(self) -> None:
+        shown = [None, 72, 74.0, True, "x", 999, 75]
+
+        class Page:
+            closed = False
+
+            def evaluate(self, js: str):
+                assert "querySelectorAll" in js
+                return shown.pop(0) if shown else 75
+
+            def close(self) -> None:
+                Page.closed = True
+
+        opened = []
+        with patch.object(hr.WidgetHeartRate, "READ_S", 0.01):
+            w = hr.WidgetHeartRate("https://pulsoid.net/widget/view/abc", lambda url: opened.append(url) or Page())
+            seen = set()
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline and (len(seen) < 3 or shown):
+                r = w.latest()
+                if r:
+                    seen.add(r[0])
+                time.sleep(0.002)
+            w.stop()
+        self.assertEqual(opened, ["https://pulsoid.net/widget/view/abc"])
+        self.assertTrue({72, 74, 75} <= seen)            # True, "x" and 999 are never readings
+        self.assertNotIn(1, seen)
+        self.assertNotIn(999, seen)
+        self.assertEqual(w.status, "live")
+        self.assertTrue(Page.closed)
+
+    def test_reloads_a_widget_that_stops_showing_a_number(self) -> None:
+        opened = []
+
+        class Page:
+            def evaluate(self, js: str):
+                return None
+
+            def close(self) -> None:
+                pass
+
+        with patch.object(hr.WidgetHeartRate, "READ_S", 0.01), patch.object(hr.WidgetHeartRate, "RELOAD_AFTER_S", 0.1),                 patch.object(hr.WidgetHeartRate, "NO_DATA_AFTER_S", 0.05):
+            w = hr.WidgetHeartRate("https://x.example/w", lambda url: opened.append(url) or Page())
+            time.sleep(1.5)
+            w.stop()
+        self.assertGreaterEqual(len(opened), 2)
+        self.assertIsNone(w.latest())
+
+    def test_monitor_reads_a_widget_link(self) -> None:
+        class Page:
+            def evaluate(self, js: str):
+                return 91
+
+            def close(self) -> None:
+                pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = hr.HeartRateStore(Path(tmp) / "hr.db")
+            mon = hr.HeartRateMonitor(store, lambda: ("widget", "https://x.example/w"), lambda: True,
+                                      lambda: ("", "", None, False), open_page=lambda url: Page())
+            with patch.object(hr, "POLL_S", 0.05), patch.object(hr.WidgetHeartRate, "READ_S", 0.02):
+                mon.start()
+                deadline = time.monotonic() + 3
+                while mon.live_bpm is None and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                mon.stop()
+                time.sleep(0.2)
+            self.assertEqual(mon.live_bpm, 91)
+            self.assertTrue(store.recent(60))
+            store.close()
+
+
 class AppTests(unittest.TestCase):
     def test_terms_first_then_local_only_until_save_online(self) -> None:
         web_ui, app, done = make_app()
@@ -194,6 +275,28 @@ class AppTests(unittest.TestCase):
             self.assertEqual(app._heart_source(), ("", ""))                  # no Pulsoid token
             with patch("web_ui.scan_heart_monitors", side_effect=OSError("no adapter")):
                 self.assertTrue(api.heart_scan()["scan"]["error"])
+        finally:
+            done()
+
+    def test_widget_link_is_kept_encrypted(self) -> None:
+        web_ui, app, done = make_app()
+        try:
+            api = web_ui.WebApi(app)
+            api.heart_accept(True)
+            api.set_setting("heart_widget_url_enc", "abc")
+            self.assertEqual(app.cfg["heart_widget_url_enc"], "")        # only heart_set_widget sets it
+            api.heart_set_widget("http://pulsoid.net/widget/view/x")
+            self.assertEqual(app._heart_source(), ("", ""))              # refused: not https
+            h = api.heart_set_widget("pulsoid.net/widget/view/secret-id")
+            self.assertEqual(app._heart_source(), ("widget", "https://pulsoid.net/widget/view/secret-id"))
+            self.assertNotIn("secret-id", app.cfg["heart_widget_url_enc"])
+            self.assertEqual(h["widget"], {"set": True, "host": "pulsoid.net"})
+            self.assertNotIn("heart_widget_url_enc", api.get_state(False, True)["cfg"])
+            self.assertNotIn("secret-id", str(h))
+            with self.assertRaises(RuntimeError):
+                app._open_widget_page("https://pulsoid.net/widget/view/secret-id")   # no window yet
+            api.heart_forget_widget()
+            self.assertEqual(app._heart_source(), ("", ""))
         finally:
             done()
 

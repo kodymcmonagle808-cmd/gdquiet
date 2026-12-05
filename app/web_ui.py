@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import tkinter as tk
 from typing import Any
@@ -27,7 +28,7 @@ from auth import DiscordAuth
 from diagnostics import build_report, install_crash_logging, log, mark_clean_exit, setup_logging
 from difficulty_icons import DifficultyIcons
 from heart_rate import CLIENT_ID as PULSOID_CLIENT_ID, KEYS_PAGE as PULSOID_KEYS_PAGE
-from heart_rate import DeviceLogin, HeartRateMonitor, HeartRateStore, PulsoidError, scan_heart_monitors, validate_token
+from heart_rate import DeviceLogin, HeartRateMonitor, HeartRateStore, PulsoidError, check_widget_url, scan_heart_monitors, validate_token
 from level_lookup import LevelLookup
 from perf_monitor import PerformanceMonitor
 from run_tracker import DeathStats, RunTracker
@@ -498,6 +499,7 @@ class GDQuietWebApp:
 
     def __init__(self) -> None:
         self.window: webview.Window | None = None
+        self._gui_up = threading.Event()     # the main window is up: other windows can open
         self._maximized = False
 
         setup_logging(app_data_dir())
@@ -662,6 +664,7 @@ class GDQuietWebApp:
         self.heart_store = HeartRateStore(app_data_dir() / "heart_rate.db")
         self.heart = HeartRateMonitor(
             self.heart_store, self._heart_source, self._heart_on, self._heart_context, log=log().info,
+            open_page=self._open_widget_page,
         )
         self.heart_login: DeviceLogin | None = None
         self.heart.start()
@@ -758,6 +761,7 @@ class GDQuietWebApp:
         if getattr(self, "_ui_ready", False) or self.window is None:
             return
         self._ui_ready = True
+        self._gui_up.set()
         try:
             self.window.set_title(self.WINDOW_TITLE)
         except Exception:
@@ -997,7 +1001,7 @@ class GDQuietWebApp:
     # Settings the page never reads, left out of its 4-times-a-second refresh: all the
     # level profiles were sent twice (here and as "levels"), 230 KB with 440 levels.
     PAGE_SKIPS_CFG = ("level_profiles", "recording_output_history", "routed_apps_history", "obs_ws_password_enc",
-                      "pulsoid_token_enc", "heart_online_key_enc")
+                      "pulsoid_token_enc", "heart_online_key_enc", "heart_widget_url_enc")
 
     def get_state(self, want_preview: bool = True, slim: bool = False) -> dict[str, Any]:
         """Everything the page shows. `want_preview`: the Screen capture page (the only
@@ -1300,7 +1304,8 @@ class GDQuietWebApp:
             value = clean_overlay_style(value)
         if key == "obs_ws_password_enc":
             return self.get_state()   # only set_obs_password() stores it (encrypted)
-        if key in ("pulsoid_token_enc", "heart_online_id", "heart_online_key_enc", "heart_rate_accepted"):
+        if key in ("pulsoid_token_enc", "heart_online_id", "heart_online_key_enc", "heart_rate_accepted",
+                   "heart_widget_url_enc", "heart_widget_host"):
             return self.get_state()   # only the Heart rate tab's own actions set these
         if key in ("memory_read_speed", "memory_level_speed") and value not in ("fast", "normal", "saver"):
             return self.get_state()
@@ -4241,12 +4246,16 @@ class GDQuietWebApp:
         return self._secret("pulsoid_token_enc")
 
     def _heart_source(self) -> tuple[str, str]:
-        """("bluetooth", address), ("pulsoid", token), or ("", "") if nothing is set up."""
+        """("bluetooth", address), ("widget", link), ("pulsoid", token), or ("", "") if nothing is set up."""
         with self.cfg_lock:
             source = str(self.cfg.get("heart_source") or "bluetooth")
             address = str(self.cfg.get("heart_ble_address") or "")
         if source == "bluetooth" and address:
             return "bluetooth", address
+        if source == "widget":
+            url = self._secret("heart_widget_url_enc")
+            if url:
+                return "widget", url
         if source == "pulsoid":
             token = self._pulsoid_token()
             if token:
@@ -4274,6 +4283,47 @@ class GDQuietWebApp:
             self.cfg["heart_rate_enabled"] = True
         self._save_cfg()
         log().info("Heart rate: using a Bluetooth monitor")
+        return self.get_heart()
+
+    WIDGET_WINDOW_TITLE = "GD Quiet heart rate widget"
+
+    def _open_widget_page(self, url: str) -> "_WidgetPage":
+        """Open a heart-rate widget link in a hidden window (no js_api: the page can't
+        reach GD Quiet). Called on the widget reader's thread."""
+        if not self._gui_up.is_set():
+            raise RuntimeError("GD Quiet is still starting")
+        window = webview.create_window(self.WIDGET_WINDOW_TITLE, url=url, hidden=True, width=480, height=320, focus=False)
+        if window is None:
+            raise RuntimeError("no window")
+        if not window.events.loaded.wait(30):
+            try:
+                window.destroy()
+            except Exception:
+                pass
+            raise RuntimeError("the page didn't load")
+        return _WidgetPage(window)
+
+    def heart_set_widget(self, url: str) -> dict[str, Any]:
+        """Use a heart-rate widget link (the one added to OBS): kept encrypted on this PC."""
+        try:
+            url = check_widget_url(url)
+        except ValueError as exc:
+            self._footer_message = str(exc)
+            return self.get_heart()
+        self._set_secret("heart_widget_url_enc", url)
+        with self.cfg_lock:
+            self.cfg["heart_source"] = "widget"
+            self.cfg["heart_widget_host"] = (urllib.parse.urlsplit(url).hostname or "")[:80]
+            self.cfg["heart_rate_enabled"] = True
+        self._save_cfg()
+        log().info("Heart rate: using a widget link")
+        return self.get_heart()
+
+    def heart_forget_widget(self) -> dict[str, Any]:
+        self._set_secret("heart_widget_url_enc", "")
+        with self.cfg_lock:
+            self.cfg["heart_widget_host"] = ""
+        self._save_cfg()
         return self.get_heart()
 
     def heart_forget_device(self) -> dict[str, Any]:
@@ -4326,6 +4376,7 @@ class GDQuietWebApp:
             "connected": bool(self._pulsoid_token()), "can_oauth": bool(PULSOID_CLIENT_ID),
             "source": str(self.cfg.get("heart_source") or "bluetooth"),
             "device": {"address": str(self.cfg.get("heart_ble_address") or ""), "name": str(self.cfg.get("heart_ble_name") or "")},
+            "widget": {"set": bool(self.cfg.get("heart_widget_url_enc")), "host": str(self.cfg.get("heart_widget_host") or "")},
             "scan": getattr(self, "_heart_scan", None),
             "keys_page": PULSOID_KEYS_PAGE,
             "status": self.heart.status, "message": self.heart.message, "bpm": self.heart.live_bpm,
@@ -4432,7 +4483,7 @@ class GDQuietWebApp:
         return self.get_heart()
 
     def heart_set_source(self, source: str) -> dict[str, Any]:
-        if source in ("bluetooth", "pulsoid"):
+        if source in ("bluetooth", "widget", "pulsoid"):
             with self.cfg_lock:
                 self.cfg["heart_source"] = source
             self._save_cfg()
@@ -5200,6 +5251,19 @@ class GDQuietWebApp:
         mark_clean_exit()   # closed normally: next start doesn't report a crash
 
 
+class _WidgetPage:
+    """A heart-rate widget page in a hidden window (see GDQuietWebApp._open_widget_page)."""
+
+    def __init__(self, window: Any) -> None:
+        self.window = window
+
+    def evaluate(self, js: str) -> Any:
+        return self.window.evaluate_js(js)
+
+    def close(self) -> None:
+        self.window.destroy()
+
+
 class WebApi:
     """Thin pywebview JS API wrapper exposing methods of GDQuietWebApp."""
 
@@ -5451,6 +5515,12 @@ class WebApi:
 
     def heart_forget_device(self) -> dict[str, Any]:
         return self._app.heart_forget_device()
+
+    def heart_set_widget(self, url: str) -> dict[str, Any]:
+        return self._app.heart_set_widget(url)
+
+    def heart_forget_widget(self) -> dict[str, Any]:
+        return self._app.heart_forget_widget()
 
     def heart_set_source(self, source: str) -> dict[str, Any]:
         return self._app.heart_set_source(source)

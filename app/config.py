@@ -71,6 +71,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "heart_source": "bluetooth",    # "bluetooth" (free, straight from the monitor) or "pulsoid" (BRO)
     "heart_ble_address": "",        # the Bluetooth monitor picked in the Heart rate tab
     "heart_ble_name": "",
+    "heart_widget_url_enc": "",     # a heart-rate widget link (OBS browser-source kind), DPAPI
+    "heart_widget_host": "",
     "heart_online_id": "",          # "Save online": the copy's ID...
     "heart_online_key_enc": "",     # ...and the key to update or delete it (DPAPI)
     # Levels tab: list startpos copies under the level they're a copy of (off until turned on).

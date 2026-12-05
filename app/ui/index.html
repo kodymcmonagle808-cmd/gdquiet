@@ -697,16 +697,17 @@
 
       <section class="view" id="view-heart">
         <div class="page-head">
-          <div class="head-meta"><h1>Heart rate <span class="beta-tag">Beta</span></h1><span class="cap-note">Your heart rate while you play, from Pulsoid</span></div>
+          <div class="head-meta"><h1>Heart rate <span class="beta-tag">Beta</span></h1><span class="cap-note">Your heart rate while you play</span></div>
           <span class="saved"><span class="saved-txt">Saved</span></span>
         </div>
 
         <!-- Shown until the heart-rate terms are accepted. -->
         <div class="panel pad hr-terms" id="hr-terms" hidden>
           <h2>Before you turn this on</h2>
-          <p>Heart rate is a beta feature. It reads your heart rate straight from your heart-rate monitor over <b>Bluetooth</b>, or from <b>Pulsoid</b> (pulsoid.net). Please read this first:</p>
+          <p>Heart rate is a beta feature. It reads your heart rate straight from your heart-rate monitor over <b>Bluetooth</b>, from the <b>heart-rate widget link</b> you use in OBS, or from <b>Pulsoid</b> (pulsoid.net). Please read this first:</p>
           <ul>
-            <li><b>What's read:</b> your heart rate (BPM), about once a second, from the monitor you pick (over Bluetooth, on this PC) or your Pulsoid account, only while this is switched on.</li>
+            <li><b>What's read:</b> your heart rate (BPM), about once a second, from the monitor you pick (over Bluetooth, on this PC), the widget link you paste, or your Pulsoid account, only while this is switched on.</li>
+            <li><b>Widget link:</b> GD Quiet opens the link in a hidden window on this PC and reads the number it shows, like OBS does. The link is kept encrypted on this PC. The widget's own service (for example Pulsoid or HypeRate) and its terms and privacy policy apply.</li>
             <li><b>Where it's kept:</b> on this PC only, in GD Quiet's app data folder (<code>heart_rate.db</code>), with the level and % you were at. It's kept 60 days. You can delete all of it here at any time.</li>
             <li><b>What goes online:</b> nothing, unless you click <b>Save online</b>. That uploads a summary (per level: attempts, average and peak BPM, BPM at deaths, BPM by %), never every reading, to GD Quiet's server. Anyone with its link can see it, and you can delete it here at any time.</li>
             <li><b>Pulsoid:</b> GD Quiet asks Pulsoid for your heart rate with a token you give it (kept encrypted on this PC). Pulsoid only allows this on its <b>BRO plan</b> (it has a free trial). Pulsoid's own terms and privacy policy apply to your Pulsoid account.</li>
@@ -749,7 +750,7 @@
               <div class="panel-group">
                 <div class="panel-title">Heart-rate source</div>
                 <div class="panel pad-rows">
-                  <div class="togrow"><div><span>Read my heart rate</span><span class="sub-desc">While on, GD Quiet reads your BPM about once a second from your monitor (Bluetooth) or Pulsoid.</span></div>
+                  <div class="togrow"><div><span>Read my heart rate</span><span class="sub-desc">While on, GD Quiet reads your BPM about once a second from your monitor (Bluetooth), your widget link, or Pulsoid.</span></div>
                     <button type="button" class="toggle" id="hr-enabled" aria-label="Read my heart rate"></button></div>
                   <div class="hr-connect" id="hr-connect"></div>
                   <div class="togrow"><div><span>Show BPM on the OBS overlay</span><span class="sub-desc">Adds &#9829; and your BPM to the overlay on the OBS tab.</span></div>

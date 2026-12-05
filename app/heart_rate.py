@@ -287,6 +287,174 @@ class BluetoothHeartRate:
 
 
 # ---------------------------------------------------------------------------
+# A heart-rate widget link (the kind added to OBS as a browser source)
+# ---------------------------------------------------------------------------
+
+# Finds the heart rate a widget page is showing: the biggest visible number from
+# 30 to 250 (alone, or followed by "bpm"), looking inside shadow DOMs and same-site
+# frames too. A number much smaller than the page's biggest text (a "max 140" in
+# the corner while the main number shows "--") doesn't count. Numbers drawn on a
+# canvas can't be read.
+WIDGET_READ_JS = r"""
+(function () {
+  var best = null, bestSize = -1, biggest = 0;
+  function shown(el) {
+    for (var e = el; e && e.nodeType === 1; e = e.parentElement) {
+      var s = getComputedStyle(e);
+      if (s.display === "none" || s.visibility === "hidden" || parseFloat(s.opacity) === 0) return false;
+    }
+    return true;
+  }
+  function own(el) {
+    var t = "";
+    for (var n = el.firstChild; n; n = n.nextSibling) if (n.nodeType === 3) t += n.nodeValue;
+    return t.trim();
+  }
+  function visit(root, depth) {
+    if (!root || depth > 4) return;
+    var all = root.querySelectorAll("*");
+    for (var i = 0; i < all.length && i < 5000; i++) {
+      var el = all[i];
+      if (el.shadowRoot) visit(el.shadowRoot, depth + 1);
+      if (el.tagName === "IFRAME") { try { visit(el.contentDocument, depth + 1); } catch (e) {} }
+      var text = own(el);
+      if (!text) continue;
+      var m = /^(\d{2,3})(\s*bpm)?$/i.exec(text);
+      if (!m) {
+        if (/[0-9-]/.test(text) && text.length <= 8 && shown(el)) biggest = Math.max(biggest, parseFloat(getComputedStyle(el).fontSize) || 0);
+        continue;
+      }
+      var v = parseInt(m[1], 10);
+      if (v < 30 || v > 250 || !shown(el)) continue;
+      var size = parseFloat(getComputedStyle(el).fontSize) || 0;
+      if (size > bestSize) { best = v; bestSize = size; }
+    }
+  }
+  visit(document, 0);
+  return best !== null && bestSize >= biggest * 0.6 ? best : null;
+})()
+"""
+
+WIDGET_HOSTS_HINT = "Pulsoid, HypeRate, Stromno and other heart-rate widgets"
+
+
+def check_widget_url(url: str) -> str:
+    """The cleaned-up link, or raises ValueError with a message for the player."""
+    url = str(url or "").strip()
+    if not url:
+        raise ValueError("Paste your heart-rate widget link.")
+    if "://" not in url:
+        url = "https://" + url
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "https" or not parts.hostname or "." not in parts.hostname:
+        raise ValueError("That doesn't look like a widget link: it should start with https://")
+    host = parts.hostname.lower()
+    if host in ("localhost",) or host.endswith(".local") or host.replace(".", "").isdigit():
+        raise ValueError("Use the widget's web link (https://...), not a local address.")
+    return urllib.parse.urlunsplit(parts)
+
+
+class WidgetHeartRate:
+    """Reads the heart rate off a widget page, the way OBS shows it: the page is
+    opened in a hidden window and the number it shows is read once a second.
+
+    `open_page(url)` returns a page with `evaluate(js)` and `close()` (in the app:
+    a hidden pywebview window with no access to GD Quiet).
+    """
+
+    READ_S = 1.0
+    RELOAD_AFTER_S = 90.0     # nothing shown for this long: reload the page
+    NO_DATA_AFTER_S = 15.0
+
+    def __init__(self, url: str, open_page: Callable[[str], Any] | None) -> None:
+        self.address = url
+        self.bpm: int | None = None
+        self.measured_at = 0.0
+        self.status = "connecting"      # connecting | live | lost
+        self.message = "Opening your widget link..."
+        self._open_page = open_page
+        self._page: Any = None
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True, name="GDQuiet-HeartRateWidget")
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._close_page()
+
+    def latest(self) -> tuple[int, float] | None:
+        return (self.bpm, self.measured_at) if self.bpm is not None else None
+
+    def _close_page(self) -> None:
+        with self._lock:
+            page, self._page = self._page, None
+        if page is not None:
+            try:
+                page.close()
+            except Exception:
+                pass
+
+    def _run(self) -> None:
+        wait = 2.0
+        while not self._stop.is_set():
+            if self._open_page is None:
+                self.status, self.message = "lost", "Widget links can't be read here."
+                return
+            try:
+                page = self._open_page(self.address)
+            except Exception as exc:
+                self.status, self.message = "lost", f"Couldn't open your widget link ({exc})."
+                self._stop.wait(wait)
+                wait = min(30.0, wait * 2)
+                continue
+            with self._lock:
+                if self._stop.is_set():
+                    try:
+                        page.close()
+                    except Exception:
+                        pass
+                    return
+                self._page = page
+            wait = 2.0
+            self._read(page)
+            self._close_page()
+            if not self._stop.is_set():
+                self.status = "connecting"
+                self.message = "Your widget stopped showing a heart rate. Reloading it..."
+                self._stop.wait(1.0)
+
+    def _read(self, page: Any) -> None:
+        """Read until the page stops showing a heart rate for RELOAD_AFTER_S (or errors)."""
+        opened = last_seen = time.time()
+        errors = 0
+        while not self._stop.is_set():
+            try:
+                value = page.evaluate(WIDGET_READ_JS)
+                errors = 0
+            except Exception:
+                errors += 1
+                if errors >= 5:
+                    return
+                value = None
+            now = time.time()
+            bpm = value if isinstance(value, int) and not isinstance(value, bool) else None
+            if bpm is None and isinstance(value, float) and value.is_integer():
+                bpm = int(value)
+            if bpm is not None and 30 <= bpm <= 250:
+                self.bpm, self.measured_at = bpm, now
+                self.status, self.message = "live", ""
+                last_seen = now
+            elif now - last_seen > self.NO_DATA_AFTER_S:
+                self.status = "connecting" if self.bpm is None and now - opened < self.RELOAD_AFTER_S else "lost"
+                self.message = ("Your widget isn't showing a heart rate. Is your monitor on and sending to it? "
+                                "Check the link shows your heart rate in a browser.")
+            if now - last_seen > self.RELOAD_AFTER_S:
+                return
+            self._stop.wait(self.READ_S)
+
+
+# ---------------------------------------------------------------------------
 # Storage (this PC only)
 # ---------------------------------------------------------------------------
 
@@ -443,17 +611,20 @@ class HeartRateStore:
 class HeartRateMonitor:
     """Reads the heart rate in the background while it's switched on.
 
-    `get_source()` returns ("bluetooth", device address), ("pulsoid", token) or
-    ("", "") for none. `get_context()` returns (level key, level name, % or None,
+    `get_source()` returns ("bluetooth", device address), ("widget", link),
+    ("pulsoid", token) or ("", "") for none. `open_page` opens a widget link (see
+    WidgetHeartRate). `get_context()` returns (level key, level name, % or None,
     playing) for each reading, so it can be stored against what was happening.
     """
 
     def __init__(self, store: HeartRateStore, get_source: Callable[[], tuple[str, str]], is_on: Callable[[], bool],
                  get_context: Callable[[], tuple[str, str, float | None, bool]],
-                 log: Callable[..., Any] | None = None) -> None:
+                 log: Callable[..., Any] | None = None, open_page: Callable[[str], Any] | None = None) -> None:
         self.store = store
         self._get_source = get_source
-        self._ble: BluetoothHeartRate | None = None
+        self._open_page = open_page
+        self._ble: Any = None              # a BluetoothHeartRate or WidgetHeartRate
+        self._ble_kind = ""
         self._is_on = is_on
         self._get_context = get_context
         self._log = log
@@ -482,10 +653,12 @@ class HeartRateMonitor:
             self._ble.stop()
             self._ble = None
 
-    def _bluetooth(self, address: str) -> BluetoothHeartRate:
-        if self._ble is None or self._ble.address != address:
+    def _reader(self, source: str, address: str) -> Any:
+        """The live connection for a Bluetooth monitor or a widget link."""
+        if self._ble is None or self._ble.address != address or self._ble_kind != source:
             self._close_ble()
-            self._ble = BluetoothHeartRate(address)
+            self._ble = BluetoothHeartRate(address) if source == "bluetooth" else WidgetHeartRate(address, self._open_page)
+            self._ble_kind = source
         return self._ble
 
     @property
@@ -505,7 +678,7 @@ class HeartRateMonitor:
         last_measured = 0.0
         while not self._stop.is_set():
             source, value = self._get_source() if self._is_on() else ("", "")
-            if source != "bluetooth":
+            if source not in ("bluetooth", "widget"):
                 self._close_ble()
             if not value:
                 self.status, self.message, self.bpm = "off", "", None
@@ -513,8 +686,14 @@ class HeartRateMonitor:
                 continue
             if self.status == "off":
                 self.status = "connecting"
-            if source == "bluetooth":
-                ble = self._bluetooth(value)
+            if time.time() - self._pruned_at > 3600:
+                self._pruned_at = time.time()
+                try:
+                    self.store.prune()
+                except Exception:
+                    pass
+            if source in ("bluetooth", "widget"):
+                ble = self._reader(source, value)
                 reading = ble.latest()
                 fresh = reading is not None and time.time() - reading[1] <= STALE_S
                 self.status = "live" if fresh else ("no_data" if ble.status == "live" else ble.status)
@@ -562,10 +741,4 @@ class HeartRateMonitor:
                         self.store.add_sample(measured, bpm, level, pct, playing)
                     except Exception as exc:
                         self._note("Heart rate: couldn't store a reading: %s", exc)
-            if time.time() - self._pruned_at > 3600:
-                self._pruned_at = time.time()
-                try:
-                    self.store.prune()
-                except Exception:
-                    pass
             self._stop.wait(POLL_S)

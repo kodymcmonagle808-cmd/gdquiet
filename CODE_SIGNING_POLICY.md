@@ -66,7 +66,11 @@ program only contacts other networked systems in these cases:
 - **Heart rate (beta, off until you accept its terms in the Heart rate tab):**
   while it's switched on, GD Quiet reads your heart rate about once a second,
   either straight from the heart-rate monitor you pick over Bluetooth (on this
-  PC; nothing is sent anywhere), or from Pulsoid (`dev.pulsoid.net`) with your
+  PC; nothing is sent anywhere), from the heart-rate widget link you paste
+  (the kind added to OBS as a browser source: GD Quiet opens it in a hidden
+  window on this PC and reads the number it shows; the link is kept encrypted
+  to your Windows account, and the widget's own service and its terms apply),
+  or from Pulsoid (`dev.pulsoid.net`) with your
   Pulsoid token (kept encrypted to your Windows account on this PC; Pulsoid only
   allows this on its BRO plan). Readings are stored on this PC only
   (`heart_rate.db` in GD Quiet's app data folder), with the level and % you
