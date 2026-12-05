@@ -263,7 +263,8 @@ async function download(tag, name, env, ctx, method) {
       "Content-Type": "application/octet-stream",
       "Content-Disposition": `attachment; filename="${name}"`,
       "Content-Length": String(object.size),
-      "Cache-Control": "public, max-age=31536000, immutable",
+      // A version's files never change, but the permanent installer is rebuilt under the same URL.
+      "Cache-Control": /^v\d/.test(tag) ? "public, max-age=31536000, immutable" : "no-cache",
       "X-GDQuiet-Source": "r2",
     });
     return new Response(method === "HEAD" ? null : object.body, { headers });
