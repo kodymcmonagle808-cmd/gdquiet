@@ -2159,6 +2159,35 @@ class ScreenPercentWatcher:
                             self._stop.wait(0.5)
                             continue
 
+                    custom = cfg.get("custom_region")
+                    tied_to_game = watch_mode != "custom_region" or (
+                        isinstance(custom, dict) and custom.get("kind") == "window_rel"
+                    )
+                    if tied_to_game and not region_shows_process(rect, target_process):
+                        # Another window is on top of the game here (alt-tabbed): reading it
+                        # would read that window. A rising % in it (a download, a video) could
+                        # mute your apps and record a fake run. Read as "no % visible" instead.
+                        should_mute, is_playing = self._update_mute_state(
+                            None, threshold, unmute_100, left_level=False,
+                            unmute_on_death=unmute_death, unmute_on_pause=unmute_pause, mute_until=zone_end,
+                        )
+                        level_name_candidate, level_label_raw, level_detection_error = self._take_level_result()
+                        self._on_reading(
+                            ScreenReading(
+                                percent=None,
+                                raw_text="",
+                                should_mute=should_mute,
+                                is_playing=is_playing,
+                                status_text="Geometry Dash is covered by another window: not reading the %",
+                                preview_image=None,
+                                level_name_candidate=level_name_candidate,
+                                level_detection_error=level_detection_error,
+                                level_label_raw=level_label_raw,
+                            )
+                        )
+                        self._stop.wait(max(idle_wait_s, 0.25))
+                        continue
+
                     frame_t0 = time.perf_counter()
                     try:
                         shot = sct.grab(rect)

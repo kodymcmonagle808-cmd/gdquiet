@@ -28,6 +28,7 @@ RATED_FRESH_S = 30 * 24 * 3600
 UNRATED_FRESH_S = 24 * 3600
 FAILED_RETRY_S = 10 * 60      # the server was down or offline: try that ID again later
 MIN_ONLINE_ID = 128           # lower IDs are GD's own levels, not on the server
+MAX_CACHED = 5000             # the cache file keeps the most recently looked up this many
 TIMEOUT_S = 8.0
 
 _DEMON_TIERS = {0: "hard_demon", 1: "hard_demon", 2: "hard_demon", 3: "easy_demon",
@@ -69,7 +70,11 @@ def fetch_level(level_id: int, timeout_s: float = TIMEOUT_S) -> dict[str, Any] |
     )
     with urllib.request.urlopen(req, timeout=timeout_s) as resp:
         text = resp.read(256 * 1024).decode("utf-8", errors="replace").strip()
-    if text in ("-1", ""):
+    if not text:
+        # GD's server sends nothing when it's overloaded: an error to retry later, not
+        # "no such level" (that was cached for a day, so the difficulty never showed).
+        raise OSError("empty answer from Geometry Dash's server")
+    if text == "-1":
         return None
     info = parse_level(text)
     if info is None or info["id"] != int(level_id):
@@ -152,6 +157,10 @@ class LevelLookup:
         entry = {"found": info is not None, "at": time.time(), **(info or {})}
         with self._lock:
             self._cache[str(level_id)] = entry
+            if len(self._cache) > MAX_CACHED:
+                # Oldest first: one entry per level ID ever seen made it grow forever.
+                for old in sorted(self._cache, key=lambda k: float((self._cache[k] or {}).get("at") or 0))[: len(self._cache) - MAX_CACHED]:
+                    self._cache.pop(old, None)
             self._busy.discard(level_id)
             self._save()
         if info is not None:

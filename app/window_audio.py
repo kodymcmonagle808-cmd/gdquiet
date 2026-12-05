@@ -560,8 +560,21 @@ class AudioMuteController:
 # device-dependent, so `run_recording_self_test` checks it on the user's PC.
 
 
+def _bare_device(dev: Any) -> Any:
+    """An AudioDevice without its properties. pycaw's CreateDevice reads every
+    property a device has (about 20 ms) just to wrap it; GD Quiet only needs its
+    ID and volume control (FriendlyName needs with_properties)."""
+    from pycaw.utils import AudioDevice, AudioDeviceState
+
+    return AudioDevice(dev.GetId(), AudioDeviceState(dev.GetState()), {}, dev)
+
+
 def _default_output_device() -> Any:
-    return AudioUtilities.GetSpeakers()
+    from pycaw.api.mmdeviceapi import IMMDeviceEnumerator
+    from pycaw.constants import CLSID_MMDeviceEnumerator
+
+    enumerator = comtypes.CoCreateInstance(CLSID_MMDeviceEnumerator, IMMDeviceEnumerator, comtypes.CLSCTX_INPROC_SERVER)
+    return _bare_device(enumerator.GetDefaultAudioEndpoint(0, 1))  # pyright: ignore[reportAttributeAccessIssue]
 
 
 def _is_default_output(device_id: str) -> bool:
@@ -571,7 +584,10 @@ def _is_default_output(device_id: str) -> bool:
         return False
 
 
-def _output_device_by_id(device_id: str) -> Any | None:
+def _output_device_by_id(device_id: str, with_properties: bool = False) -> Any | None:
+    """The output with this ID (None if Windows doesn't have it). Without
+    `with_properties` it isn't wrapped by pycaw's slow CreateDevice: this runs on
+    every re-mute (every 0.4 s) in "Keep audio in recordings" mode."""
     from pycaw.api.mmdeviceapi import IMMDeviceEnumerator
     from pycaw.constants import CLSID_MMDeviceEnumerator
 
@@ -580,7 +596,8 @@ def _output_device_by_id(device_id: str) -> Any | None:
             CLSID_MMDeviceEnumerator, IMMDeviceEnumerator, comtypes.CLSCTX_INPROC_SERVER
         )
         # GetDevice is a COM method comtypes adds at runtime, so type checkers can't see it.
-        return AudioUtilities.CreateDevice(enumerator.GetDevice(device_id))  # pyright: ignore[reportAttributeAccessIssue]
+        dev = enumerator.GetDevice(device_id)  # pyright: ignore[reportAttributeAccessIssue]
+        return AudioUtilities.CreateDevice(dev) if with_properties else _bare_device(dev)
     except Exception:
         return None
 
@@ -818,27 +835,55 @@ class _AudioPolicyConfig:
 
 
 def list_output_devices() -> list[tuple[str, str, bool]]:
-    """Active output devices as (id, name, is_default)."""
+    """Active output devices as (id, name, is_default).
+
+    Asks Windows for active outputs only and reads just their name: pycaw's
+    GetAllDevices wraps every device (unplugged ones and microphones too, 29 on one
+    test PC) by reading all its properties, about 350 ms, every 10 s while the
+    window was open."""
+    from pycaw.api.mmdeviceapi import IMMDeviceEnumerator
+    from pycaw.constants import CLSID_MMDeviceEnumerator
+
     out: list[tuple[str, str, bool]] = []
     with com_scope():
         try:
-            default_id = str(_default_output_device().id)
-        except Exception:
-            default_id = ""
-        try:
-            devices = AudioUtilities.GetAllDevices()
+            enumerator = comtypes.CoCreateInstance(
+                CLSID_MMDeviceEnumerator, IMMDeviceEnumerator, comtypes.CLSCTX_INPROC_SERVER
+            )
+            # eRender (outputs only), DEVICE_STATE_ACTIVE
+            collection = enumerator.EnumAudioEndpoints(0, 1)  # pyright: ignore[reportAttributeAccessIssue]
+            count = collection.GetCount()
         except Exception:
             return out
-        for dev in devices:
+        try:
+            default_id = str(enumerator.GetDefaultAudioEndpoint(0, 1).GetId())  # pyright: ignore[reportAttributeAccessIssue]
+        except Exception:
+            default_id = ""
+        name_key = _property_key(_FRIENDLY_NAME_KEY)
+        for i in range(count):
             try:
-                if not str(dev.state).endswith("Active") or not dev.id:
-                    continue
-                if str(dev.id).startswith("{0.0.1."):
-                    continue  # capture device (microphone)
-                out.append((str(dev.id), str(dev.FriendlyName), str(dev.id) == default_id))
+                dev = collection.Item(i)
+                dev_id = str(dev.GetId())
+                value = dev.OpenPropertyStore(0).GetValue(ctypes.byref(name_key))
+                name = str(value.GetValue() or "")
+                value.clear()
             except Exception:
                 continue
+            if dev_id:
+                out.append((dev_id, name or dev_id, dev_id == default_id))
     return out
+
+
+_FRIENDLY_NAME_KEY = ("{a45c254e-df1c-4efd-8020-67d146a850e0}", 14)  # PKEY_Device_FriendlyName
+
+
+def _property_key(spec: tuple[str, int]) -> Any:
+    from pycaw.api.mmdeviceapi.depend import PROPERTYKEY
+
+    key = PROPERTYKEY()
+    key.fmtid = comtypes.GUID(spec[0])
+    key.pid = spec[1]
+    return key
 
 
 _DEVICE_DESC_KEY = ("{a45c254e-df1c-4efd-8020-67d146a850e0}", 2)  # PKEY_Device_DeviceDesc
@@ -1718,7 +1763,7 @@ def run_route_self_test(route_ctrl: AppRouteController, selected: Iterable[str])
     if not route_ctrl.target_id:
         return "unknown", "Pick a recording output first."
     with com_scope():
-        target = _output_device_by_id(route_ctrl.target_id)
+        target = _output_device_by_id(route_ctrl.target_id, with_properties=True)   # its name
         if target is None:
             return "unknown", "The recording output isn't connected."
         target_name = str(target.FriendlyName or "the recording output")

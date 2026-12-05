@@ -85,6 +85,21 @@ def media_duration(path: str | Path) -> float | None:
     return None
 
 
+OBS_EXES = {"obs64.exe", "obs32.exe", "obs.exe"}
+
+
+def obs_running() -> bool:
+    """Is OBS open on this PC? (GD Quiet only ever talks to OBS on 127.0.0.1.)"""
+    if os.environ.get("GDQUIET_ASSUME_OBS_RUNNING"):
+        return True   # the tests talk to a fake OBS
+    try:
+        import psutil
+
+        return any((p.info.get("name") or "").lower() in OBS_EXES for p in psutil.process_iter(["name"]))
+    except Exception:
+        return True   # can't tell: try as before
+
+
 class CutCancelled(RuntimeError):
     """GD Quiet is closing: a cut in progress stops (its half-written file is removed)."""
 
@@ -440,6 +455,7 @@ class ObsClipper:
         self._own_started_at = 0.0     # when it did (time.monotonic()): to tell if it's still that one
         self._to_delete: list[str] = []  # GD Quiet's own recordings it couldn't delete yet (retried)
         self._cancel = threading.Event()  # set as GD Quiet closes: a cut still running stops
+        self._obs_closed_noted = False   # "OBS isn't open" noted for the current stretch
         self.status: dict[str, Any] = {"ok": None, "message": "", "at": 0.0}
         # What the last talk with OBS found, for the OBS tab's setup checklist:
         # None = not known yet (no test or clip since GD Quiet started).
@@ -700,6 +716,14 @@ class ObsClipper:
         return False
 
     def _enter_level(self, _job: dict[str, Any]) -> None:
+        if not obs_running():
+            # OBS isn't open: nothing to record with. Every level entered used to try,
+            # fail, log an error and show it in the app (28 times in one player's log).
+            if not self._obs_closed_noted:
+                self._obs_closed_noted = True
+                self._note("OBS isn't open, so attempts aren't recorded for clips until it is")
+            return
+        self._obs_closed_noted = False
         try:
             with self._open() as obs:
                 self._check(connected=True, auth=True)

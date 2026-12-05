@@ -375,7 +375,9 @@ class PerformanceMonitor:
             text = json.dumps({"levels": self.stats.levels})   # a snapshot, while the sampler can't change it
             self.stats.changed = False
         try:
-            tmp = self._path.with_suffix(".tmp")
+            # Its own temp name: two saves at once (the watcher and the UI or shutdown) wrote
+            # one ".tmp" together, which could corrupt the file and lose everything in it.
+            tmp = self._path.with_name(f"{self._path.name}.{threading.get_ident()}.tmp")
             tmp.write_text(text, encoding="utf-8")
             tmp.replace(self._path)
         except Exception:

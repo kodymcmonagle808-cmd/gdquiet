@@ -133,7 +133,9 @@ class DeathStats:
             text = json.dumps({"levels": self._levels})   # a snapshot, taken while nothing can change it
             self._dirty = False
         try:
-            tmp = self._path.with_suffix(".tmp")
+            # Its own temp name: two saves at once (the watcher and the UI or shutdown) wrote
+            # one ".tmp" together, which could corrupt the file and lose everything in it.
+            tmp = self._path.with_name(f"{self._path.name}.{threading.get_ident()}.tmp")
             tmp.write_text(text, encoding="utf-8")
             tmp.replace(self._path)
         except Exception:

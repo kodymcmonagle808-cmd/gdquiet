@@ -3428,19 +3428,34 @@ class GDQuietWebApp:
                 else:
                     levels = {}
 
-            with self.apply_lock:
-                self._previewing = False   # a real mute or restore ends a mixer preview
-                if levels:
-                    self.audio_ctrl.apply_levels(levels)
-                else:
-                    self.audio_ctrl.restore()
-                # Always: it only presses the hotkey when Discord's state has to change.
-                # Skipping it on a re-apply lost a deafen or undeafen whenever one was
-                # waiting at the same moment (Discord then stayed deafened after a death).
-                # Before the music: pausing or playing it goes through Windows' media
-                # controls and the app (up to a few seconds), and Discord waited on that.
-                self.discord_ctrl.set_deafened(want_mute, hk, auto_deaf)
-                self._sync_media_pause(pause_now)
+            try:
+                with self.apply_lock:
+                    self._previewing = False   # a real mute or restore ends a mixer preview
+                    if levels:
+                        self.audio_ctrl.apply_levels(levels)
+                    else:
+                        self.audio_ctrl.restore()
+                    # Always: it only presses the hotkey when Discord's state has to change.
+                    # Skipping it on a re-apply lost a deafen or undeafen whenever one was
+                    # waiting at the same moment (Discord then stayed deafened after a death).
+                    # Before the music: pausing or playing it goes through Windows' media
+                    # controls and the app (up to a few seconds), and Discord waited on that.
+                    self.discord_ctrl.set_deafened(want_mute, hk, auto_deaf)
+                    self._sync_media_pause(pause_now)
+            except Exception as exc:
+                # Never let this thread end: with it gone nothing could be muted or
+                # unmuted again until GD Quiet restarted (an output unplugged mid-mute
+                # did it: Windows' audio calls fail while the default device changes).
+                # Log it, wait a moment and try the same state again.
+                now_err = time.monotonic()
+                if now_err - getattr(self, "_apply_error_logged_at", 0.0) >= 60.0:
+                    self._apply_error_logged_at = now_err
+                    log().error("Changing app audio failed (trying again): %s", exc, exc_info=True)
+                time.sleep(1.0)
+                with self._apply_cond:
+                    if self._pending_mute is None and not self._apply_stop:
+                        self._force_reapply = True
+                continue
             # After the mute, not before: a mute waiting at your % never waits on these.
             self._background_checks()
             if want_mute and getattr(self.audio_ctrl, "route_mode", False):

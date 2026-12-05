@@ -380,3 +380,84 @@ class LagStatsTests(unittest.TestCase):
 
     def test_off_by_default(self) -> None:
         self.assertFalse(config.DEFAULT_CONFIG["share_lag_stats"])
+
+
+class WorkerSurvivalTests(unittest.TestCase):
+    def test_audio_worker_survives_a_failing_audio_call(self) -> None:
+        import comtypes
+
+        _web_ui, app, done = make_app()
+        try:
+            calls = {"n": 0}
+
+            def flaky(levels):
+                calls["n"] += 1
+                if calls["n"] == 1:
+                    raise comtypes.COMError(-2147023728, "Element not found (no output device)", None)
+
+            with patch.object(app.audio_ctrl, "apply_levels", side_effect=flaky), patch.object(
+                app.audio_ctrl, "restore"
+            ) as restore, patch.object(app, "_mixer_profile", return_value=None), patch(
+                "web_ui.mute_levels", return_value={"spotify.exe": None}
+            ):
+                app._apply_mute_state(True)
+                deadline = time.monotonic() + 5
+                while calls["n"] < 2 and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertGreaterEqual(calls["n"], 2)        # retried after the failure
+                self.assertTrue(app._apply_thread.is_alive())  # and the worker is still there
+                app._apply_mute_state(False)
+                deadline = time.monotonic() + 3
+                while not restore.called and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertTrue(restore.called)               # it can still unmute
+        finally:
+            done()
+
+
+class ObsClosedTests(unittest.TestCase):
+    def test_entering_levels_with_obs_closed_is_quiet(self) -> None:
+        notes: list[str] = []
+        c = obs_clips.ObsClipper(lambda: (4455, ""), log=lambda fmt, *a: notes.append(fmt % a))
+        with patch.dict(os.environ, {"GDQUIET_ASSUME_OBS_RUNNING": ""}), patch.object(
+            obs_clips, "obs_running", return_value=False
+        ), patch.object(c, "_open", side_effect=AssertionError("tried OBS")) as opened:
+            for _ in range(5):
+                c._enter_level({})
+        opened.assert_not_called()
+        self.assertEqual(len(notes), 1)                  # said once, not on every level
+        self.assertNotEqual(c.status.get("ok"), False)   # no error shown in the app
+
+
+class CoveredGameTests(unittest.TestCase):
+    def test_percent_isnt_read_from_a_window_covering_the_game(self) -> None:
+        import screen_reader as sr
+
+        readings: list = []
+        cfg = dict(config.DEFAULT_CONFIG)
+        cfg["level_label_enabled"] = False
+        w = sr.ScreenPercentWatcher(get_settings=lambda: cfg, on_reading=readings.append)
+
+        class NoGrab:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def grab(self, _rect):
+                raise AssertionError("read the screen while the game was covered")
+
+        with patch.object(sr, "compute_capture_rect", return_value=({"left": 0, "top": 0, "width": 1920, "height": 108}, "GD")), \
+                patch.object(sr, "region_shows_process", return_value=False), \
+                patch.object(sr.mss, "MSS", return_value=NoGrab()), \
+                patch.object(sr.WinRtPercentOcr, "available", return_value=True):
+            w.start()
+            deadline = time.monotonic() + 3
+            while not readings and time.monotonic() < deadline:
+                time.sleep(0.05)
+            w.stop()
+            time.sleep(0.3)
+        self.assertTrue(readings)
+        self.assertIn("covered", readings[0].status_text)
+        self.assertFalse(any(r.should_mute for r in readings))
