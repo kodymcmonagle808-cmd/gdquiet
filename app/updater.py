@@ -17,11 +17,20 @@ from typing import Any, Callable
 
 import online_api
 
-APP_VERSION = "6.6.4"
+APP_VERSION = "6.6.5"
 PATCH_NOTES = """
-- Updates are more reliable: GD Quiet now checks for and downloads updates through its own server first, so busy networks (school, LAN cafes, shared Wi-Fi) no longer get blocked by GitHub's limit. Every download is still checked against GitHub's fingerprint, and GitHub is used whenever the server can't answer
-- New "Report a problem" in Settings: sends your diagnostics and a note straight to the developer (nothing is sent until you click Send report)
-- New "Look up difficulty online" (Settings, level detection): without game memory, a level's difficulty and stars are looked up by its ID once, so "Only mute on demons" and "Starting % by difficulty" work with the screen too
+- Fixed: Chrome (or another app) could stay muted after a run, even in the menus. Windows passes an app's mute on to its next audio stream, and GD Quiet now unmutes those too
+- New-best and mute sounds are GD Quiet's own soft chime now, instead of Windows' sound that's an error "ding" on many PCs
+- Much less lag in Geometry Dash's menus with screen reading (about a quarter of the CPU it used), and the level label is read less often mid-level
+- The Audio mixer tab and other pages stop refreshing while GD Quiet is minimized or in the tray, and the mixer's meters use far less CPU
+- GD Quiet no longer reads the % from another window covering the game (alt-tabbed), which could mute your apps or record fake runs
+- If something goes wrong changing app audio (an output unplugged), GD Quiet keeps working instead of no longer muting until restarted
+- If GD Quiet closes unexpectedly mid-level, it stops its own OBS recording next time, and tells you if it had you deafened on Discord
+- With OBS closed, "Clip attempts from your recording" no longer shows an error on every level
+- Fixed a "new best" being logged every minute for levels with game memory stats
+- Settings and OBS tabs: panels no longer leave big gaps when something expands. Level rows: names, stats and the startpos "Under" list fit properly
+- New in Settings: "Share lag stats" (off unless you turn it on) sends anonymous performance numbers to help find lag
+- Faster startup and update checks, and "download again" now points to plugtopower.com/gdquiet
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
