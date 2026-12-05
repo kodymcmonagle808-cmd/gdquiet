@@ -623,3 +623,25 @@ class UpdateRestartTests(unittest.TestCase):
                 patch.object(updater.subprocess, "Popen", side_effect=lambda args, **k: started.append(args)):
             updater.restart_through_launcher(Path("C:/GD Quiet/GDQuiet.exe"), 5864)
         self.assertEqual(started[1][1:3], ["--relaunch-after", "5864"])   # not packaged: this process
+
+
+class LauncherWindowTests(unittest.TestCase):
+    def test_only_the_started_apps_visible_window_counts(self) -> None:
+        import tkinter as tk
+
+        try:
+            root = tk.Tk()
+        except tk.TclError:
+            self.skipTest("no display")
+        try:
+            root.title("GD Quiet")
+            root.geometry("200x100+-3000+-3000")   # off screen: still "visible" to Windows
+            root.update()
+            me = os.getpid()
+            self.assertTrue(launcher.app_window_open(me))          # our process's visible "GD Quiet"
+            self.assertFalse(launcher.app_window_open(4))          # another process: doesn't count
+            root.withdraw()
+            root.update()
+            self.assertFalse(launcher.app_window_open(me))         # hidden: doesn't count
+        finally:
+            root.destroy()

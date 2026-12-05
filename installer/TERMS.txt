@@ -104,6 +104,16 @@ GD Quiet makes these network requests:
     country and a salted hash of your IP address (used only to limit how
     often stats are sent). Nothing about you, your levels or your screen.
     Kept 90 days.
+  - Heart rate (beta, only after you accept its terms in the Heart rate tab):
+    while it's switched on, GD Quiet reads your heart rate about once a
+    second from the heart-rate monitor you pick over Bluetooth (on this PC,
+    nothing is sent), or from Pulsoid (dev.pulsoid.net) with your Pulsoid
+    token (kept encrypted on this PC). Readings are stored on this PC only
+    (heart_rate.db) with the level and % you were at, for 60 days. Only if
+    you click "Save online" is a summary (per level: attempts, average and
+    peak BPM, BPM at deaths, BPM by %, no individual readings) sent to
+    GD Quiet's server, viewable by anyone with its link until you delete it.
+    GD Quiet is not a medical device.
   - "Look up difficulty online" (on by default, can be turned off in
     Settings): when a level's difficulty isn't read from game memory, its
     level ID is sent to www.boomlings.com, Geometry Dash's server (the same

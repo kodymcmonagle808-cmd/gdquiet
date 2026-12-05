@@ -68,6 +68,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "heart_rate_enabled": False,
     "pulsoid_token_enc": "",        # the Pulsoid token, encrypted to this Windows account (DPAPI)
     "heart_overlay": True,          # show BPM on the OBS overlay
+    "heart_source": "bluetooth",    # "bluetooth" (free, straight from the monitor) or "pulsoid" (BRO)
+    "heart_ble_address": "",        # the Bluetooth monitor picked in the Heart rate tab
+    "heart_ble_name": "",
     "heart_online_id": "",          # "Save online": the copy's ID...
     "heart_online_key_enc": "",     # ...and the key to update or delete it (DPAPI)
     # Levels tab: list startpos copies under the level they're a copy of (off until turned on).

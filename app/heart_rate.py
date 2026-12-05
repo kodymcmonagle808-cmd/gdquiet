@@ -1,7 +1,10 @@
-"""Heart rate from Pulsoid (the "Heart rate" tab, beta).
+"""Heart rate (the "Heart rate" tab, beta): over Bluetooth, or from Pulsoid.
 
-Pulsoid (pulsoid.net) relays a heart-rate monitor's readings. GD Quiet reads
-the player's latest BPM about once a second with their access token, and
+Bluetooth (free): GD Quiet connects straight to the heart-rate monitor (chest
+straps and watches that broadcast heart rate use the standard Bluetooth Heart
+Rate service). Pulsoid (pulsoid.net) relays a monitor's readings, but only lets
+other apps read them on its BRO plan. Either way GD Quiet reads the
+player's latest BPM about once a second, and
 keeps every reading on this PC only, with the level and % being played at
 the time (heart_rate.db in GD Quiet's app data folder). From that it shows
 live BPM, BPM over the last minutes, and per level: average and peak BPM
@@ -185,6 +188,105 @@ class DeviceLogin:
 
 
 # ---------------------------------------------------------------------------
+# Bluetooth (free: straight from the monitor)
+# ---------------------------------------------------------------------------
+
+HR_SERVICE = "0000180d-0000-1000-8000-00805f9b34fb"        # Bluetooth Heart Rate service
+HR_MEASUREMENT = "00002a37-0000-1000-8000-00805f9b34fb"    # its Heart Rate Measurement characteristic
+
+
+def parse_hr_measurement(data: bytes | bytearray) -> int | None:
+    """BPM from a Heart Rate Measurement notification (bit 0 of the flags: 16-bit value)."""
+    if not data or len(data) < 2:
+        return None
+    if data[0] & 0x01:
+        if len(data) < 3:
+            return None
+        bpm = int.from_bytes(bytes(data[1:3]), "little")
+    else:
+        bpm = int(data[1])
+    return bpm if MIN_BPM <= bpm <= MAX_BPM else None
+
+
+def scan_heart_monitors(timeout_s: float = 6.0) -> list[dict[str, Any]]:
+    """Nearby Bluetooth devices broadcasting heart rate: [{"address", "name", "rssi"}], strongest first."""
+    import asyncio
+
+    from bleak import BleakScanner
+
+    async def scan() -> list[dict[str, Any]]:
+        found = await BleakScanner.discover(timeout=timeout_s, return_adv=True)
+        out = []
+        for device, adv in found.values():
+            uuids = [u.lower() for u in (adv.service_uuids or [])]
+            if HR_SERVICE not in uuids:
+                continue
+            out.append({"address": device.address, "name": adv.local_name or device.name or "Heart-rate monitor",
+                        "rssi": adv.rssi})
+        return sorted(out, key=lambda d: -(d["rssi"] or -999))
+
+    return asyncio.run(scan())
+
+
+class BluetoothHeartRate:
+    """A connection to one monitor, kept up on its own thread (reconnects when it drops)."""
+
+    RETRY_MAX_S = 30.0
+
+    def __init__(self, address: str) -> None:
+        self.address = address
+        self.bpm: int | None = None
+        self.measured_at = 0.0
+        self.status = "connecting"      # connecting | live | lost
+        self.message = "Connecting to your heart-rate monitor..."
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True, name="GDQuiet-HeartRateBT")
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def latest(self) -> tuple[int, float] | None:
+        return (self.bpm, self.measured_at) if self.bpm is not None else None
+
+    def _on_data(self, _sender: Any, data: bytearray) -> None:
+        bpm = parse_hr_measurement(data)
+        if bpm is not None:
+            self.bpm, self.measured_at = bpm, time.time()
+            self.status, self.message = "live", ""
+
+    def _run(self) -> None:
+        import asyncio
+
+        asyncio.run(self._keep_connected())
+
+    async def _keep_connected(self) -> None:
+        import asyncio
+
+        from bleak import BleakClient
+
+        wait = 2.0
+        while not self._stop.is_set():
+            try:
+                async with BleakClient(self.address, timeout=15.0) as client:
+                    await client.start_notify(HR_MEASUREMENT, self._on_data)
+                    self.status, self.message = "connecting", "Connected. Waiting for your heart rate..."
+                    wait = 2.0
+                    while not self._stop.is_set() and client.is_connected:
+                        await asyncio.sleep(0.5)
+            except Exception as exc:
+                self.status = "lost"
+                self.message = ("Can't reach your heart-rate monitor: is it on, nearby, and not connected to "
+                                f"another app or phone? ({type(exc).__name__})")
+            if self._stop.is_set():
+                return
+            if self.status == "live":
+                self.status, self.message = "lost", "Your heart-rate monitor disconnected. Reconnecting..."
+            await asyncio.sleep(wait)
+            wait = min(self.RETRY_MAX_S, wait * 2)
+
+
+# ---------------------------------------------------------------------------
 # Storage (this PC only)
 # ---------------------------------------------------------------------------
 
@@ -339,17 +441,19 @@ class HeartRateStore:
 
 
 class HeartRateMonitor:
-    """Polls Pulsoid in the background while it's switched on with a token.
+    """Reads the heart rate in the background while it's switched on.
 
-    `get_context()` returns (level key, level name, % or None, playing) for each
-    reading, so it can be stored against what was happening in the game.
+    `get_source()` returns ("bluetooth", device address), ("pulsoid", token) or
+    ("", "") for none. `get_context()` returns (level key, level name, % or None,
+    playing) for each reading, so it can be stored against what was happening.
     """
 
-    def __init__(self, store: HeartRateStore, get_token: Callable[[], str], is_on: Callable[[], bool],
+    def __init__(self, store: HeartRateStore, get_source: Callable[[], tuple[str, str]], is_on: Callable[[], bool],
                  get_context: Callable[[], tuple[str, str, float | None, bool]],
                  log: Callable[..., Any] | None = None) -> None:
         self.store = store
-        self._get_token = get_token
+        self._get_source = get_source
+        self._ble: BluetoothHeartRate | None = None
         self._is_on = is_on
         self._get_context = get_context
         self._log = log
@@ -371,6 +475,18 @@ class HeartRateMonitor:
 
     def stop(self) -> None:
         self._stop.set()
+        self._close_ble()
+
+    def _close_ble(self) -> None:
+        if self._ble is not None:
+            self._ble.stop()
+            self._ble = None
+
+    def _bluetooth(self, address: str) -> BluetoothHeartRate:
+        if self._ble is None or self._ble.address != address:
+            self._close_ble()
+            self._ble = BluetoothHeartRate(address)
+        return self._ble
 
     @property
     def live_bpm(self) -> int | None:
@@ -388,13 +504,33 @@ class HeartRateMonitor:
         backoff = POLL_S
         last_measured = 0.0
         while not self._stop.is_set():
-            token = self._get_token() if self._is_on() else ""
-            if not token:
+            source, value = self._get_source() if self._is_on() else ("", "")
+            if source != "bluetooth":
+                self._close_ble()
+            if not value:
                 self.status, self.message, self.bpm = "off", "", None
                 self._stop.wait(1.0)
                 continue
             if self.status == "off":
                 self.status = "connecting"
+            if source == "bluetooth":
+                ble = self._bluetooth(value)
+                reading = ble.latest()
+                fresh = reading is not None and time.time() - reading[1] <= STALE_S
+                self.status = "live" if fresh else ("no_data" if ble.status == "live" else ble.status)
+                self.message = "" if fresh else (ble.message or "No reading from your heart-rate monitor for a while.")
+                if reading is not None:
+                    self.bpm, self.measured_at = reading
+                if fresh and reading is not None and reading[1] > last_measured:
+                    last_measured = reading[1]
+                    try:
+                        level, _name, pct, playing = self._get_context()
+                        self.store.add_sample(reading[1], reading[0], level, pct, playing)
+                    except Exception as exc:
+                        self._note("Heart rate: couldn't store a reading: %s", exc)
+                self._stop.wait(POLL_S)
+                continue
+            token = value
             try:
                 reading = latest_bpm(token)
             except PulsoidError as exc:

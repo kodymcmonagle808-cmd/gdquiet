@@ -80,7 +80,7 @@ class StoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             store = hr.HeartRateStore(Path(tmp) / "hr.db")
             now = time.time()
-            mon = hr.HeartRateMonitor(store, lambda: "tok", lambda: True, lambda: ("id:18", "ToE 2", 55.5, True))
+            mon = hr.HeartRateMonitor(store, lambda: ("pulsoid", "tok"), lambda: True, lambda: ("id:18", "ToE 2", 55.5, True))
             with patch.object(hr, "latest_bpm", return_value=(101, now)), patch.object(hr, "POLL_S", 0.05):
                 mon.start()
                 deadline = time.monotonic() + 3
@@ -95,12 +95,48 @@ class StoreTests(unittest.TestCase):
     def test_nothing_is_read_while_switched_off(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             store = hr.HeartRateStore(Path(tmp) / "hr.db")
-            mon = hr.HeartRateMonitor(store, lambda: "tok", lambda: False, lambda: ("", "", None, False))
+            mon = hr.HeartRateMonitor(store, lambda: ("pulsoid", "tok"), lambda: False, lambda: ("", "", None, False))
             with patch.object(hr, "latest_bpm", side_effect=AssertionError("asked Pulsoid while off")):
                 mon.start()
                 time.sleep(0.3)
                 mon.stop()
             self.assertEqual(mon.status, "off")
+            store.close()
+
+
+class BluetoothTests(unittest.TestCase):
+    def test_heart_rate_measurement(self) -> None:
+        self.assertEqual(hr.parse_hr_measurement(bytes([0x00, 72])), 72)            # 8-bit
+        self.assertEqual(hr.parse_hr_measurement(bytes([0x01, 0x8C, 0x00])), 140)   # 16-bit
+        self.assertEqual(hr.parse_hr_measurement(bytes([0x16, 95, 0x10, 0x03])), 95)  # with RR intervals after it
+        self.assertIsNone(hr.parse_hr_measurement(bytes([0x06, 0])))                 # no contact: 0
+        self.assertIsNone(hr.parse_hr_measurement(b""))
+
+    def test_monitor_reads_a_bluetooth_monitor(self) -> None:
+        class FakeBT:
+            def __init__(self, address: str) -> None:
+                self.address, self.status, self.message = address, "live", ""
+                self.stopped = False
+
+            def latest(self):
+                return 88, time.time()
+
+            def stop(self) -> None:
+                self.stopped = True
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = hr.HeartRateStore(Path(tmp) / "hr.db")
+            mon = hr.HeartRateMonitor(store, lambda: ("bluetooth", "AA:BB"), lambda: True, lambda: ("", "", None, False))
+            with patch.object(hr, "BluetoothHeartRate", FakeBT), patch.object(hr, "POLL_S", 0.05),                     patch.object(hr, "latest_bpm", side_effect=AssertionError("asked Pulsoid")):
+                mon.start()
+                deadline = time.monotonic() + 3
+                while mon.live_bpm is None and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                mon.stop()
+                time.sleep(0.2)
+            self.assertEqual(mon.live_bpm, 88)
+            self.assertEqual(mon.status, "live")
+            self.assertTrue(store.recent(60))
             store.close()
 
 
@@ -138,6 +174,26 @@ class AppTests(unittest.TestCase):
             # Withdrawing consent switches it off.
             api.heart_accept(False)
             self.assertFalse(app.cfg["heart_rate_enabled"])
+        finally:
+            done()
+
+    def test_picking_a_bluetooth_monitor(self) -> None:
+        web_ui, app, done = make_app()
+        try:
+            api = web_ui.WebApi(app)
+            api.heart_accept(True)
+            self.assertEqual(app._heart_source(), ("", ""))                  # nothing picked yet
+            with patch("web_ui.scan_heart_monitors", return_value=[{"address": "AA:BB", "name": "Polar H10", "rssi": -60}]):
+                h = api.heart_scan()
+            self.assertEqual(h["scan"]["devices"][0]["name"], "Polar H10")
+            h = api.heart_use_device("AA:BB", "Polar H10")
+            self.assertEqual(app._heart_source(), ("bluetooth", "AA:BB"))
+            self.assertTrue(app.cfg["heart_rate_enabled"])
+            self.assertEqual(h["device"]["name"], "Polar H10")
+            api.heart_set_source("pulsoid")
+            self.assertEqual(app._heart_source(), ("", ""))                  # no Pulsoid token
+            with patch("web_ui.scan_heart_monitors", side_effect=OSError("no adapter")):
+                self.assertTrue(api.heart_scan()["scan"]["error"])
         finally:
             done()
 

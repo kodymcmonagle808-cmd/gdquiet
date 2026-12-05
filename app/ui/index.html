@@ -704,12 +704,12 @@
         <!-- Shown until the heart-rate terms are accepted. -->
         <div class="panel pad hr-terms" id="hr-terms" hidden>
           <h2>Before you turn this on</h2>
-          <p>Heart rate is a beta feature. It reads your heart rate from <b>Pulsoid</b> (pulsoid.net), which takes it from your heart-rate monitor. Please read this first:</p>
+          <p>Heart rate is a beta feature. It reads your heart rate straight from your heart-rate monitor over <b>Bluetooth</b>, or from <b>Pulsoid</b> (pulsoid.net). Please read this first:</p>
           <ul>
-            <li><b>What's read:</b> your heart rate (BPM), about once a second, from your Pulsoid account, only while this is switched on.</li>
+            <li><b>What's read:</b> your heart rate (BPM), about once a second, from the monitor you pick (over Bluetooth, on this PC) or your Pulsoid account, only while this is switched on.</li>
             <li><b>Where it's kept:</b> on this PC only, in GD Quiet's app data folder (<code>heart_rate.db</code>), with the level and % you were at. It's kept 60 days. You can delete all of it here at any time.</li>
             <li><b>What goes online:</b> nothing, unless you click <b>Save online</b>. That uploads a summary (per level: attempts, average and peak BPM, BPM at deaths, BPM by %), never every reading, to GD Quiet's server. Anyone with its link can see it, and you can delete it here at any time.</li>
-            <li><b>Pulsoid:</b> GD Quiet asks Pulsoid for your heart rate with a token you give it (kept encrypted on this PC). Pulsoid's own terms and privacy policy apply to your Pulsoid account.</li>
+            <li><b>Pulsoid:</b> GD Quiet asks Pulsoid for your heart rate with a token you give it (kept encrypted on this PC). Pulsoid only allows this on its <b>BRO plan</b> (it has a free trial). Pulsoid's own terms and privacy policy apply to your Pulsoid account.</li>
             <li><b>Not medical:</b> GD Quiet isn't a medical device. Readings can be wrong, late or missing. Don't use them for health decisions.</li>
             <li><b>Beta:</b> it may change or break. Heart-rate data is health data: only turn this on if you're fine with it being stored as described.</li>
           </ul>
@@ -747,9 +747,9 @@
             </div>
             <div class="stack">
               <div class="panel-group">
-                <div class="panel-title">Pulsoid</div>
+                <div class="panel-title">Heart-rate source</div>
                 <div class="panel pad-rows">
-                  <div class="togrow"><div><span>Read my heart rate</span><span class="sub-desc">While on and connected, GD Quiet reads your BPM about once a second.</span></div>
+                  <div class="togrow"><div><span>Read my heart rate</span><span class="sub-desc">While on, GD Quiet reads your BPM about once a second from your monitor (Bluetooth) or Pulsoid.</span></div>
                     <button type="button" class="toggle" id="hr-enabled" aria-label="Read my heart rate"></button></div>
                   <div class="hr-connect" id="hr-connect"></div>
                   <div class="togrow"><div><span>Show BPM on the OBS overlay</span><span class="sub-desc">Adds &#9829; and your BPM to the overlay on the OBS tab.</span></div>

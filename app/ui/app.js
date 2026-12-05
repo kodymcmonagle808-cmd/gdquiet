@@ -3294,18 +3294,59 @@
     svg.addEventListener("pointerleave", () => { tip.style.display = "none"; dot.setAttribute("visibility", "hidden"); });
   }
 
+  let heartScanning = false;
+
+  function hrButton(text, cls, onClick) {
+    const b = hrEl("button", text, cls);
+    b.type = "button";
+    b.addEventListener("click", onClick);
+    return b;
+  }
+
   function hrConnect(h) {
     const box = $("hr-connect");
-    const sig = JSON.stringify([h.connected, h.can_oauth, h.login]);
+    const sig = JSON.stringify([h.source, h.device, h.scan, heartScanning, h.connected, h.can_oauth, h.login]);
     if (box.dataset.sig === sig) return;
     box.dataset.sig = sig;
     box.textContent = "";
+    // Where the heart rate comes from: Bluetooth (free) or Pulsoid (its BRO plan).
+    const pick = hrEl("div", undefined, "hr-source");
+    [["bluetooth", "Bluetooth (free)"], ["pulsoid", "Pulsoid (BRO)"]].forEach(([id, label]) =>
+      pick.appendChild(hrButton(label, "hr-src" + (h.source === id ? " on" : ""), () => heartCall((a) => a.heart_set_source(id)))));
+    box.appendChild(pick);
+    if (h.source === "pulsoid") return hrPulsoid(h, box);
+    const dev = h.device || {};
+    if (dev.address) {
+      box.appendChild(hrEl("span", `Using ${dev.name || "your heart-rate monitor"}.`, "sub-desc"));
+      box.appendChild(hrButton("Use another monitor", "btn ghost sm", () => heartCall((a) => a.heart_forget_device())));
+      return;
+    }
+    box.appendChild(hrEl("span", "Wear your heart-rate monitor and turn it on. Chest straps and watches that broadcast heart rate over Bluetooth work (on a watch, turn on its heart-rate broadcast). Many monitors only allow one connection: close other apps using it first.", "sub-desc"));
+    const search = hrButton(heartScanning ? "Searching..." : "Search for monitors", "btn primary sm", async () => {
+      heartScanning = true;
+      hrConnect(heartLast || h);
+      await heartCall((a) => a.heart_scan());
+      heartScanning = false;
+      if (heartLast) hrConnect(heartLast);
+    });
+    search.disabled = heartScanning;
+    box.appendChild(search);
+    const scan = h.scan;
+    if (scan && !heartScanning) {
+      if (scan.error) box.appendChild(hrEl("span", scan.error, "sub-desc"));
+      else if (!scan.devices.length) box.appendChild(hrEl("span", "No heart-rate monitor found. Make sure it's on, worn, close to the PC, and not connected to another app or phone.", "sub-desc"));
+      const list = hrEl("div", undefined, "hr-devices");
+      scan.devices.forEach((d) => list.appendChild(hrButton(`${d.name}${d.rssi ? ` (${d.rssi} dBm)` : ""}`, "hr-device",
+        () => heartCall((a) => a.heart_use_device(d.address, d.name)))));
+      box.appendChild(list);
+    }
+  }
+
+  function hrPulsoid(h, box) {
+    box.appendChild(hrEl("span", "Pulsoid only lets other apps read your heart rate on its BRO plan (it has a free trial). Without BRO, use Bluetooth.", "sub-desc"));
     if (h.connected) {
       box.appendChild(hrEl("span", "Connected to Pulsoid. Your token is kept encrypted on this PC.", "sub-desc"));
-      const b = hrEl("button", "Disconnect", "btn ghost sm");
-      b.type = "button";
-      b.addEventListener("click", () => heartCall((a) => a.heart_disconnect()));
-      box.appendChild(b);
+      box.appendChild(hrButton("Disconnect", "btn ghost sm", () => heartCall((a) => a.heart_disconnect())));
       return;
     }
     if (h.login && h.login.status === "waiting") {
@@ -3315,28 +3356,20 @@
     }
     if (h.login && h.login.message) box.appendChild(hrEl("span", h.login.message, "sub-desc"));
     if (h.can_oauth) {
-      const b = hrEl("button", "Connect with Pulsoid", "btn primary sm");
-      b.type = "button";
-      b.addEventListener("click", () => heartCall((a) => a.heart_connect()));
-      box.appendChild(b);
-      box.appendChild(hrEl("span", "Or paste a Pulsoid token:", "sub-desc"));
+      box.appendChild(hrButton("Connect with Pulsoid", "btn primary sm", () => heartCall((a) => a.heart_connect())));
+      box.appendChild(hrEl("span", "Or paste a Pulsoid token (pulsoid.net, Keys):", "sub-desc"));
     } else {
-      box.appendChild(hrEl("span", "Paste a Pulsoid token: on pulsoid.net open Keys (ui/keys), create one that can read heart rate, and paste it here. (Pulsoid makes tokens part of its BRO plan.)", "sub-desc"));
+      box.appendChild(hrEl("span", "Paste a Pulsoid token: on pulsoid.net open Keys, create one that can read heart rate, and paste it here.", "sub-desc"));
     }
     const row = hrEl("div", undefined, "hr-token");
     const input = hrEl("input", undefined, "inp");
     input.type = "password";
     input.placeholder = "Pulsoid token";
     input.setAttribute("aria-label", "Pulsoid token");
-    const save = hrEl("button", "Connect", "btn sm");
-    save.type = "button";
-    save.addEventListener("click", () => { const v = input.value; input.value = ""; heartCall((a) => a.heart_set_token(v)); });
-    row.appendChild(input); row.appendChild(save);
+    row.appendChild(input);
+    row.appendChild(hrButton("Connect", "btn sm", () => { const v = input.value; input.value = ""; heartCall((a) => a.heart_set_token(v)); }));
     box.appendChild(row);
-    const link = hrEl("button", "Open Pulsoid's Keys page", "lvl-apps-btn");
-    link.type = "button";
-    link.addEventListener("click", () => api() && api().open_url && api().open_url(h.keys_page));
-    box.appendChild(link);
+    box.appendChild(hrButton("Open Pulsoid's Keys page", "lvl-apps-btn", () => api() && api().open_url && api().open_url(h.keys_page)));
   }
 
   function hrLevels(h) {
@@ -3420,11 +3453,15 @@
     const heart = $("hr-heart");
     heart.classList.toggle("live", live && h.enabled);
     if (live) heart.style.setProperty("--beat", `${(60 / Math.max(30, h.bpm)).toFixed(2)}s`);
-    const words = { off: h.connected ? "Switched off" : "Not connected", connecting: "Connecting to Pulsoid...", live: "Live from Pulsoid",
+    const ble = h.source !== "pulsoid";
+    const ready = ble ? !!(h.device && h.device.address) : h.connected;
+    const words = { off: ready ? "Switched off" : (ble ? "Pick your monitor" : "Not connected"),
+                    connecting: ble ? (h.message || "Connecting to your monitor...") : "Connecting to Pulsoid...",
+                    live: ble ? "Live over Bluetooth" : "Live from Pulsoid", lost: h.message || "Monitor disconnected",
                     no_data: h.message || "No heart rate from Pulsoid", error: h.message || "Can't reach Pulsoid", auth: h.message || "Connect again" };
     const st = $("hr-status");
-    st.textContent = h.enabled || h.status !== "off" ? words[h.status] || "" : (h.connected ? "Switched off" : "Not connected");
-    st.classList.toggle("bad", ["error", "auth", "no_data"].includes(h.status));
+    st.textContent = h.enabled || h.status !== "off" ? words[h.status] || "" : words.off;
+    st.classList.toggle("bad", ["error", "auth", "no_data", "lost"].includes(h.status));
     hrConnect(h);
     hrChart(h.recent || []);
     const s = h.session || {};

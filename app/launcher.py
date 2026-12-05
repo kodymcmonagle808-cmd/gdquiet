@@ -54,7 +54,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 # Raise this whenever this file changes: GD Quiet replaces an older launcher with the new one.
-LAUNCHER_VERSION = 5
+LAUNCHER_VERSION = 6
 
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=30"
@@ -439,12 +439,71 @@ def start_app(live: Path, args: list[str]) -> Any:
     return subprocess.Popen([str(live / APP_EXE), *args], cwd=str(live), env=env, close_fds=True)
 
 
-def app_window_open() -> bool:
-    """Has GD Quiet's own window been created yet?"""
+def _child_pids(parent: int) -> set[int]:
+    """Processes started by `parent` (the packaged app runs as a parent and a child)."""
+    import ctypes
+    from ctypes import wintypes
+
+    class PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
+                    ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+                    ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD), ("szExeFile", ctypes.c_wchar * 260)]
+
+    k32 = ctypes.windll.kernel32
+    k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    snap = k32.CreateToolhelp32Snapshot(0x00000002, 0)   # TH32CS_SNAPPROCESS
+    if not snap or snap == wintypes.HANDLE(-1).value:
+        return set()
+    found: set[int] = set()
+    try:
+        entry = PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+        ok = k32.Process32FirstW(snap, ctypes.byref(entry))
+        while ok:
+            if entry.th32ParentProcessID == parent:
+                found.add(int(entry.th32ProcessID))
+            ok = k32.Process32NextW(snap, ctypes.byref(entry))
+    finally:
+        k32.CloseHandle(snap)
+    return found
+
+
+def app_window_open(pid: int | None = None) -> bool:
+    """Has the GD Quiet we started (process `pid`, or its child) shown its window yet?
+
+    Only a visible window titled "GD Quiet" (the app takes that title once its page
+    has loaded) from that process counts. Any window with that title used to count,
+    from any program, hidden or not: something else with the title made the bar
+    finish and close seconds before GD Quiet was on screen."""
     try:
         import ctypes
+        from ctypes import wintypes
 
-        return bool(ctypes.windll.user32.FindWindowW(None, APP_WINDOW_TITLE))
+        user32 = ctypes.windll.user32
+        ours = {int(pid)} | _child_pids(int(pid)) if pid else set()
+        found = [False]
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def check(hwnd: int, _lparam: int) -> bool:
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            length = user32.GetWindowTextLengthW(hwnd)
+            if length != len(APP_WINDOW_TITLE):
+                return True
+            title = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, title, length + 1)
+            if title.value != APP_WINDOW_TITLE:
+                return True
+            owner = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+            if not ours or int(owner.value) in ours:
+                found[0] = True
+                return False
+            return True
+
+        user32.EnumWindows(check, 0)
+        return found[0]
     except Exception:
         return True
 
@@ -453,8 +512,9 @@ def wait_for_app_window(proc: Any, timeout_s: float = APP_OPEN_WAIT_S) -> bool:
     """Keep the launcher window up until GD Quiet's window exists, so there's
     no gap with nothing on screen while it starts. True if the window appeared."""
     end = time.monotonic() + timeout_s
+    pid = getattr(proc, "pid", None)
     while time.monotonic() < end:
-        if app_window_open():
+        if app_window_open(pid):
             return True
         try:
             if proc is not None and proc.poll() is not None:

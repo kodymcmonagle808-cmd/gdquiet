@@ -27,7 +27,7 @@ from auth import DiscordAuth
 from diagnostics import build_report, install_crash_logging, log, mark_clean_exit, setup_logging
 from difficulty_icons import DifficultyIcons
 from heart_rate import CLIENT_ID as PULSOID_CLIENT_ID, KEYS_PAGE as PULSOID_KEYS_PAGE
-from heart_rate import DeviceLogin, HeartRateMonitor, HeartRateStore, PulsoidError, validate_token
+from heart_rate import DeviceLogin, HeartRateMonitor, HeartRateStore, PulsoidError, scan_heart_monitors, validate_token
 from level_lookup import LevelLookup
 from perf_monitor import PerformanceMonitor
 from run_tracker import DeathStats, RunTracker
@@ -661,7 +661,7 @@ class GDQuietWebApp:
         # (Before the watcher and the OBS overlay: both use it from their first reading.)
         self.heart_store = HeartRateStore(app_data_dir() / "heart_rate.db")
         self.heart = HeartRateMonitor(
-            self.heart_store, self._pulsoid_token, self._heart_on, self._heart_context, log=log().info,
+            self.heart_store, self._heart_source, self._heart_on, self._heart_context, log=log().info,
         )
         self.heart_login: DeviceLogin | None = None
         self.heart.start()
@@ -4240,6 +4240,49 @@ class GDQuietWebApp:
     def _pulsoid_token(self) -> str:
         return self._secret("pulsoid_token_enc")
 
+    def _heart_source(self) -> tuple[str, str]:
+        """("bluetooth", address), ("pulsoid", token), or ("", "") if nothing is set up."""
+        with self.cfg_lock:
+            source = str(self.cfg.get("heart_source") or "bluetooth")
+            address = str(self.cfg.get("heart_ble_address") or "")
+        if source == "bluetooth" and address:
+            return "bluetooth", address
+        if source == "pulsoid":
+            token = self._pulsoid_token()
+            if token:
+                return "pulsoid", token
+        return "", ""
+
+    def heart_scan(self) -> dict[str, Any]:
+        """Look for Bluetooth heart-rate monitors nearby (about 6 seconds)."""
+        try:
+            self._heart_scan = {"devices": scan_heart_monitors(6.0), "error": "", "at": time.time()}
+        except Exception as exc:
+            log().info("Heart rate: Bluetooth scan failed: %s", exc)
+            self._heart_scan = {"devices": [], "at": time.time(),
+                                "error": "Couldn't search over Bluetooth. Is Bluetooth on in Windows settings?"}
+        return self.get_heart()
+
+    def heart_use_device(self, address: str, name: str = "") -> dict[str, Any]:
+        address = str(address or "").strip()
+        if not address:
+            return self.get_heart()
+        with self.cfg_lock:
+            self.cfg["heart_source"] = "bluetooth"
+            self.cfg["heart_ble_address"] = address
+            self.cfg["heart_ble_name"] = str(name or "")[:60]
+            self.cfg["heart_rate_enabled"] = True
+        self._save_cfg()
+        log().info("Heart rate: using a Bluetooth monitor")
+        return self.get_heart()
+
+    def heart_forget_device(self) -> dict[str, Any]:
+        with self.cfg_lock:
+            self.cfg["heart_ble_address"] = ""
+            self.cfg["heart_ble_name"] = ""
+        self._save_cfg()
+        return self.get_heart()
+
     def _heart_on(self) -> bool:
         with self.cfg_lock:
             return bool(self.cfg.get("heart_rate_accepted", False) and self.cfg.get("heart_rate_enabled", False))
@@ -4281,6 +4324,9 @@ class GDQuietWebApp:
         state: dict[str, Any] = {
             "accepted": accepted, "enabled": enabled, "overlay": overlay,
             "connected": bool(self._pulsoid_token()), "can_oauth": bool(PULSOID_CLIENT_ID),
+            "source": str(self.cfg.get("heart_source") or "bluetooth"),
+            "device": {"address": str(self.cfg.get("heart_ble_address") or ""), "name": str(self.cfg.get("heart_ble_name") or "")},
+            "scan": getattr(self, "_heart_scan", None),
             "keys_page": PULSOID_KEYS_PAGE,
             "status": self.heart.status, "message": self.heart.message, "bpm": self.heart.live_bpm,
             "login": None, "online": {"id": online_id, "url": f"{online_api.API_BASE}/heart/{online_id}" if online_id else ""},
@@ -4344,6 +4390,7 @@ class GDQuietWebApp:
         self._set_secret("pulsoid_token_enc", token)
         with self.cfg_lock:
             self.cfg["heart_rate_enabled"] = True
+            self.cfg["heart_source"] = "pulsoid"
         self._save_cfg()
         self._footer_message = "Connected to Pulsoid."
         log().info("Heart rate: connected to Pulsoid (token)")
@@ -4359,6 +4406,7 @@ class GDQuietWebApp:
             self._set_secret("pulsoid_token_enc", token)
             with self.cfg_lock:
                 self.cfg["heart_rate_enabled"] = True
+                self.cfg["heart_source"] = "pulsoid"
             self._save_cfg()
             log().info("Heart rate: connected to Pulsoid")
 
@@ -4377,9 +4425,17 @@ class GDQuietWebApp:
             self.heart_login = None
         self._set_secret("pulsoid_token_enc", "")
         with self.cfg_lock:
-            self.cfg["heart_rate_enabled"] = False
+            if self.cfg.get("heart_source") == "pulsoid":
+                self.cfg["heart_source"] = "bluetooth"
         self._save_cfg()
         log().info("Heart rate: disconnected from Pulsoid")
+        return self.get_heart()
+
+    def heart_set_source(self, source: str) -> dict[str, Any]:
+        if source in ("bluetooth", "pulsoid"):
+            with self.cfg_lock:
+                self.cfg["heart_source"] = source
+            self._save_cfg()
         return self.get_heart()
 
     def heart_delete_local(self) -> dict[str, Any]:
@@ -5386,6 +5442,18 @@ class WebApi:
 
     def heart_delete_online(self) -> dict[str, Any]:
         return self._app.heart_delete_online()
+
+    def heart_scan(self) -> dict[str, Any]:
+        return self._app.heart_scan()
+
+    def heart_use_device(self, address: str, name: str = "") -> dict[str, Any]:
+        return self._app.heart_use_device(address, name)
+
+    def heart_forget_device(self) -> dict[str, Any]:
+        return self._app.heart_forget_device()
+
+    def heart_set_source(self, source: str) -> dict[str, Any]:
+        return self._app.heart_set_source(source)
 
     def open_url(self, url: str) -> bool:
         return self._app.open_url(url)
