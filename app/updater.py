@@ -17,10 +17,10 @@ from typing import Any, Callable
 
 import online_api
 
-APP_VERSION = "6.6.8"
+APP_VERSION = "6.6.9"
 PATCH_NOTES = """
-- Heart rate (beta) now works for free over Bluetooth: pick your heart-rate monitor (chest straps and watches that broadcast heart rate) in the Heart rate tab, no account needed. Pulsoid still works too, with its BRO plan
-- The update window now stays up until GD Quiet is actually on screen
+- Heart rate (beta): use the heart-rate widget link you already have in OBS (Pulsoid, HypeRate, Stromno and others, free plans too). Paste it in the Heart rate tab and GD Quiet reads the number it shows. Works with an Apple Watch through the Pulsoid or HypeRate watch app
+- Old heart-rate readings are now cleared after 60 days for every source, not just Pulsoid
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
