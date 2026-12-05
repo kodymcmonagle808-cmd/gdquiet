@@ -393,7 +393,7 @@ class WorkerSurvivalTests(unittest.TestCase):
             def flaky(levels):
                 calls["n"] += 1
                 if calls["n"] == 1:
-                    raise comtypes.COMError(-2147023728, "Element not found (no output device)", None)
+                    raise comtypes.COMError(-2147023728, "Element not found (no output device)", None)  # type: ignore[attr-defined, arg-type]
 
             with patch.object(app.audio_ctrl, "apply_levels", side_effect=flaky), patch.object(
                 app.audio_ctrl, "restore"
@@ -461,3 +461,121 @@ class CoveredGameTests(unittest.TestCase):
         self.assertTrue(readings)
         self.assertIn("covered", readings[0].status_text)
         self.assertFalse(any(r.should_mute for r in readings))
+
+
+class InputErrorTests(unittest.TestCase):
+    def test_an_input_error_goes_away_after_a_good_value(self) -> None:
+        cfg = dict(config.DEFAULT_CONFIG)
+        cfg["level_profiles"] = {"id:1": {"name": "A", "level_id": "1", "enabled": True, "mute_at_percent": 50.0}}
+        web_ui, app, done = make_app(cfg)
+        try:
+            api = web_ui.WebApi(app)
+            api.set_level_threshold("id:1", "abc")
+            self.assertEqual(app._footer_message, "That needs to be a number.")
+            api.set_level_threshold("id:1", "45")
+            self.assertEqual(app._footer_message, "")
+            api.set_level_mute_until("id:1", "30")       # below the mute %: refused
+            self.assertTrue(app._footer_message.startswith("Unmute at needs"))
+            api.set_level_mute_until("id:1", "80")
+            self.assertEqual(app._footer_message, "")
+            app._footer_message = "Level detected: A"   # other messages are left alone
+            api.set_threshold(60)
+            self.assertEqual(app._footer_message, "Level detected: A")
+        finally:
+            done()
+
+
+class ChromeStaysMutedTests(unittest.TestCase):
+    """Windows remembers an app's mute and hands it to the app's next session."""
+
+    class Vol:
+        def __init__(self, muted: bool = False) -> None:
+            self.muted, self.volume = int(muted), 1.0
+
+        def GetMute(self):
+            return self.muted
+
+        def SetMute(self, m, _ctx):
+            self.muted = int(m)
+
+        def GetMasterVolume(self):
+            return self.volume
+
+        def SetMasterVolume(self, v, _ctx):
+            self.volume = v
+
+    class Session:
+        def __init__(self, name: str, pid: int, muted: bool = False, sid: str = "") -> None:
+            from types import SimpleNamespace
+
+            self.Process = SimpleNamespace(name=lambda: name, pid=pid)
+            self.SimpleAudioVolume = ChromeStaysMutedTests.Vol(muted)
+            self.ProcessId = pid
+            self._sid = sid or f"{name}-{pid}"
+            self._ctl = SimpleNamespace(GetSessionInstanceIdentifier=lambda: self._sid)
+
+    def _run(self, ctl, sessions):
+        with patch.object(window_audio.AudioUtilities, "GetAllSessions", return_value=sessions), \
+                patch.object(window_audio.psutil, "pid_exists", return_value=False):
+            yield
+
+    def test_chrome_sessions_that_come_and_go_end_up_unmuted(self) -> None:
+        S = self.Session
+        ctl = window_audio.AudioMuteController()
+        tab1 = S("chrome.exe", 100)
+        mine = S("spotify.exe", 200, muted=True)            # you muted Spotify yourself
+        with patch.object(window_audio.AudioUtilities, "GetAllSessions", return_value=[tab1, mine]):
+            ctl.apply_levels({"chrome.exe": None, "spotify.exe": None})
+        self.assertEqual(tab1.SimpleAudioVolume.muted, 1)
+        # Mid-run: the first tab's session ends; a new one starts muted (Windows' memory of our mute).
+        tab2 = S("chrome.exe", 101, muted=True)
+        with patch.object(window_audio.AudioUtilities, "GetAllSessions", return_value=[tab2, mine]):
+            ctl.apply_levels({"chrome.exe": None, "spotify.exe": None})
+        # You die: unmute.
+        with patch.object(window_audio.AudioUtilities, "GetAllSessions", return_value=[tab2, mine]), \
+                patch.object(window_audio.psutil, "pid_exists", return_value=False):
+            ctl.restore()
+        self.assertEqual(tab2.SimpleAudioVolume.muted, 0)    # was left muted before the fix
+        self.assertEqual(mine.SimpleAudioVolume.muted, 1)    # yours: untouched
+        self.assertFalse(ctl.has_active_effect)
+
+    def test_a_session_that_ended_while_muted_is_unmuted_when_it_comes_back(self) -> None:
+        S = self.Session
+        ctl = window_audio.AudioMuteController()
+        tab = S("chrome.exe", 100)
+        with patch.object(window_audio.AudioUtilities, "GetAllSessions", return_value=[tab]):
+            ctl.apply_levels({"chrome.exe": None})
+        with patch.object(window_audio.AudioUtilities, "GetAllSessions", return_value=[]), \
+                patch.object(window_audio.psutil, "pid_exists", return_value=False):
+            ctl.restore()                                     # no Chrome session right now
+        later = S("chrome.exe", 300, muted=True)              # in the menus: starts muted
+        with patch.object(window_audio.AudioUtilities, "GetAllSessions", return_value=[later]):
+            self.assertEqual(ctl.retry_pending_unmute(), ["chrome.exe"])
+        self.assertEqual(later.SimpleAudioVolume.muted, 0)
+        # Once seen, its mute is yours again: muting it yourself later sticks.
+        later.SimpleAudioVolume.muted = 1
+        with patch.object(window_audio.AudioUtilities, "GetAllSessions", return_value=[later]):
+            self.assertEqual(ctl.retry_pending_unmute(), [])
+        self.assertEqual(later.SimpleAudioVolume.muted, 1)
+
+
+class MemoryStatsTests(unittest.TestCase):
+    def test_a_lower_number_from_memory_doesnt_flip_back_and_forth(self) -> None:
+        from types import SimpleNamespace
+
+        cfg = dict(config.DEFAULT_CONFIG)
+        cfg["level_profiles"] = {"id:9": {"name": "ToE 2 StartPos", "level_id": "9", "gd_best": 12, "gd_attempts": 1858}}
+        _web_ui, app, done = make_app(cfg)
+        try:
+            app._active_level_key = app._active_memory_key = "id:9"
+            app._active_memory_label = "ToE 2 StartPos (9)"
+            app.watcher = SimpleNamespace(  # type: ignore[assignment]memory_level_label="ToE 2 StartPos (9)",
+                                          memory_level_info=SimpleNamespace(attempts=1859, best=0, practice_best=0))
+            with patch.object(app, "_save_cfg") as save:
+                for _ in range(3):
+                    app._apply_memory_stats()
+            p = app.cfg["level_profiles"]["id:9"]
+            self.assertEqual((p["gd_best"], p["gd_attempts"]), (12, 1859))   # best kept, attempts up
+            self.assertLessEqual(save.call_count, 1)
+        finally:
+            done()

@@ -90,6 +90,7 @@ from window_audio import (
     GAME_EXES,
     AudioController,
     MuteTarget,
+    play_chime,
     _friendly_name,
     app_peak_levels,
     list_mute_targets,
@@ -1210,7 +1211,16 @@ class GDQuietWebApp:
 
     # ---- Settings & Controls ----
 
+    # Messages for a value that couldn't be used. Each input handler clears the last
+    # one first: it stayed on screen after a correct value, as if that was refused.
+    INPUT_ERRORS = ("That needs to be a number.", "Unmute at needs to be above the mute %")
+
+    def _clear_input_error(self) -> None:
+        if self._footer_message.startswith(self.INPUT_ERRORS):
+            self._footer_message = ""
+
     def set_threshold(self, pct: Any) -> dict[str, Any]:
+        self._clear_input_error()
         clamped = _finite_pct(pct)
         if clamped is None:
             self._footer_message = "That needs to be a number."
@@ -1222,6 +1232,7 @@ class GDQuietWebApp:
         return self.get_state()
 
     def set_setting(self, key: str, value: Any) -> dict[str, Any]:
+        self._clear_input_error()
         if key not in DEFAULT_CONFIG:
             log().warning("Ignored unknown setting %r", key)
             return self.get_state()
@@ -1600,6 +1611,7 @@ class GDQuietWebApp:
         only while that level is played, and synced with the level. Taking it
         away there means the level uses the overall mixer level again.
         """
+        self._clear_input_error()
         name = str(app or "").strip().lower()
         if not name:
             return self.get_state()
@@ -1655,6 +1667,7 @@ class GDQuietWebApp:
     def set_default_mute_volume(self, value: Any) -> dict[str, Any]:
         """The default level for apps without their own: 0 means Mute (the Audio
         action), above 0 means Duck to that %. Same as Settings > Audio action."""
+        self._clear_input_error()
         pct = _finite_pct(value)
         if pct is None:
             self._footer_message = "That needs to be a number."
@@ -2005,6 +2018,7 @@ class GDQuietWebApp:
 
     def set_difficulty_start_pct(self, difficulty: str, value: Any) -> dict[str, Any]:
         """Set (or clear, with an empty value) the starting % for one difficulty."""
+        self._clear_input_error()
         if difficulty not in DIFFICULTIES:
             return self.get_state()
         if value is None or str(value).strip() == "":
@@ -2372,6 +2386,7 @@ class GDQuietWebApp:
         With a level ID the level is stored and matched by ID, so levels that share
         a name stay separate. "Name (12345)" typed into the name box works too.
         """
+        self._clear_input_error()
         level_name = re.sub(r"\s+", " ", str(name or "")).strip()[:80]
         raw_id = str(level_id if level_id is not None else "").strip()
         if raw_id and not raw_id.isdigit():
@@ -2425,6 +2440,7 @@ class GDQuietWebApp:
 
     def set_level_threshold(self, key: str, threshold: Any) -> dict[str, Any]:
         """Set a level's %, or clear it with an empty value (the level then keeps the current %)."""
+        self._clear_input_error()
         if threshold is None or str(threshold).strip() == "":
             pct: float | None = None
         else:
@@ -2451,6 +2467,7 @@ class GDQuietWebApp:
     def set_level_mute_until(self, key: str, value: Any) -> dict[str, Any]:
         """Set where a level's mute zone ends (audio comes back at this %), or clear it
         with an empty value (the level then uses the overall setting)."""
+        self._clear_input_error()
         if value is None or str(value).strip() == "":
             pct: float | None = None
         else:
@@ -2921,10 +2938,18 @@ class GDQuietWebApp:
             profile = profiles.get(key)
             if not isinstance(profile, dict):
                 return
+            # Stats only go up (level sync keeps the higher number too). Lowering them made a
+            # tug-of-war: sync put the cloud's higher best back, memory lowered it again,
+            # once a minute, each time logged as a "new best", saved and synced.
+            values = {
+                k: v for k, v in values.items()
+                if not isinstance(profile.get(k), (int, float)) or isinstance(profile.get(k), bool) or v > profile[k]
+            }
             updated = {**profile, **values}
             if updated == profile:
                 return
-            new_best = updated.get("gd_best") != profile.get("gd_best")
+            old_best = profile.get("gd_best")
+            new_best = "gd_best" in values and isinstance(old_best, (int, float)) and values["gd_best"] > old_best
             profiles[key] = updated
             self.cfg["level_profiles"] = profiles
         if new_best and profile.get("gd_best") is not None:
@@ -3118,10 +3143,7 @@ class GDQuietWebApp:
                 self._last_audio_enforce_at = now_m
             self._apply_mute_state(effective_mute, fade_volume=fade_volume, stage_volume=stage_volume)
             if mute_changed and sound_feedback:
-                try:
-                    ctypes.windll.user32.MessageBeep(0x00000040 if effective_mute else 0x0)
-                except Exception:
-                    pass
+                play_chime("mute" if effective_mute else "unmute")
             if mute_changed and effective_mute and reading.percent is not None:
                 self._raise_alert(f"Past {threshold:g}%: {'ducked' if audio_mode == 'duck' else 'muted'}")
         elif effective_mute and (now_m - self._last_audio_enforce_at) >= remute_interval_s:
@@ -3220,10 +3242,7 @@ class GDQuietWebApp:
         log().info("Alert: %s", text)
         self._raise_alert(text)
         if beep:
-            try:
-                ctypes.windll.user32.MessageBeep(0x00000040)
-            except Exception:
-                pass
+            play_chime("best")
 
     def _raise_alert(self, text: str) -> None:
         with self.cfg_lock:
@@ -3397,6 +3416,14 @@ class GDQuietWebApp:
                     if quiet and route.has_pending_unroute:
                         with self.apply_lock:
                             route.retry_pending_unroute()
+                    if quiet:
+                        # An app's muted session ended before the unmute (Chrome does this):
+                        # Windows gives its next session that mute. Unmute it when it shows up.
+                        with self.apply_lock:
+                            for controller in (self.audio_ctrl.apps, route.fallback):
+                                fixed = controller.retry_pending_unmute()
+                                if fixed:
+                                    log().info("Unmuted %s (it came back muted after GD Quiet's mute)", ", ".join(fixed))
                 except Exception:
                     pass
                 if time.monotonic() - self._stuck_checked_at >= self.STUCK_CHECK_S:

@@ -16,7 +16,9 @@ import urllib.request
 from typing import Any
 
 API_BASE = "https://gdquiet-api.kodymcmonagle808.workers.dev"
-RELEASES_URL = f"{API_BASE}/v1/releases"
+# The newest 30 releases with their notes (the beta channel checks every 5 minutes:
+# the whole list was ~350 KB each time). Enough to combine the notes of skipped versions.
+RELEASES_URL = f"{API_BASE}/v1/releases?per_page=30"
 LATEST_URL = f"{API_BASE}/v1/releases/latest"
 REPORT_URL = f"{API_BASE}/v1/report"
 STATS_URL = f"{API_BASE}/v1/stats"

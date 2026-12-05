@@ -21,3 +21,4 @@ os.environ["GDQUIET_NO_LOG_FILE"] = "1"
 os.environ["GDQUIET_NO_GAME_ACCESS"] = "1"
 os.environ["GDQUIET_NO_ONLINE_API"] = "1"
 os.environ["GDQUIET_ASSUME_OBS_RUNNING"] = "1"   # clip tests use a fake OBS (see obs_clips.obs_running)
+os.environ["GDQUIET_NO_SOUNDS"] = "1"   # no chimes from the tests (window_audio.play_chime)

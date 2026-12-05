@@ -81,9 +81,18 @@ async function fetchGithubReleases(env) {
 
 /** The release list: from R2 if it's fresh, else from GitHub (R2's copy if GitHub fails). */
 /** Only the fields the app and launcher read (GitHub's full objects are mostly users and URLs). */
+/** A release's notes without the "Earlier updates" list the workflow appends (the
+ *  last 8 releases' notes, repeated in every release): GD Quiet builds that list
+ *  itself from each release's own notes, and it was most of the list's size. */
+function ownNotes(body) {
+  const text = String(body || "");
+  const cut = text.indexOf("### Earlier updates");
+  return cut >= 0 ? text.slice(0, cut).replace(/\n-{3,}\s*$/, "").trimEnd() : text;
+}
+
 function trimRelease(r) {
   return {
-    tag_name: r.tag_name, name: r.name, body: r.body, draft: Boolean(r.draft), prerelease: Boolean(r.prerelease),
+    tag_name: r.tag_name, name: r.name, body: ownNotes(r.body), draft: Boolean(r.draft), prerelease: Boolean(r.prerelease),
     html_url: r.html_url, published_at: r.published_at, created_at: r.created_at,
     assets: (r.assets || []).map((a) => ({
       name: a.name, size: a.size, digest: a.digest, content_type: a.content_type,
@@ -109,7 +118,8 @@ async function saveReleaseCache(env, releases, pushed) {
 async function loadReleaseCache(env) {
   const row = await env.DB.prepare("SELECT at, pushed, body FROM release_cache WHERE id = 1").first();
   if (row) {
-    try { return { at: row.at, pushed: Boolean(row.pushed), releases: JSON.parse(row.body) }; } catch (_) { return null; }
+    // trimRelease again: a row saved by an older version of this Worker may hold more.
+    try { return { at: row.at, pushed: Boolean(row.pushed), releases: JSON.parse(row.body).map(trimRelease) }; } catch (_) { return null; }
   }
   // Before D1 it was kept in R2: move it over once.
   const legacy = await env.FILES.get(LEGACY_RELEASES_KEY);

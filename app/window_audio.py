@@ -274,6 +274,18 @@ class AudioMuteController:
         self._is_muted = False
         self._marker_path = marker_path
         self._marker_state: Any = None
+        # Windows remembers an app's mute and gives it to the app's next audio session.
+        # Chrome opens and closes sessions all the time (each tab, each video), so:
+        # apps GD Quiet muted in this mute (a new session of one that starts muted got
+        # our mute from Windows, not from you), and apps whose muted session ended
+        # before the unmute (their next session is unmuted when it appears). Without
+        # this Chrome stayed muted after the run, in the menus.
+        self._our_apps: set[str] = set()
+        self._pending_unmute: set[str] = set()
+        # This mute's sessions: None until it starts; sessions already muted when it
+        # started (or not adopted) are yours and are never unmuted by GD Quiet.
+        self._cycle_keys: set[tuple[str, int, str]] | None = None
+        self._user_muted_keys: set[tuple[str, int, str]] = set()
 
     # ---- crash safety ----
 
@@ -281,7 +293,7 @@ class AudioMuteController:
         """Write which apps are muted/ducked (lock held). Only when it changes."""
         if self._marker_path is None:
             return
-        muted = sorted({key[0] for key in self._muted_sessions})
+        muted = sorted({key[0] for key in self._muted_sessions} | self._pending_unmute)
         ducked: dict[str, float] = {}
         for key, volume in self._ducked_sessions.items():
             ducked[key[0]] = max(ducked.get(key[0], 0.0), float(volume))
@@ -324,6 +336,7 @@ class AudioMuteController:
         wanted = {n.lower() for n in names if n}
         volumes = {k.lower(): v for k, v in (volumes or {}).items()}
         fixed: set[str] = set()
+        seen: set[str] = set()
         with self._lock, com_scope():
             try:
                 sessions = AudioUtilities.GetAllSessions()
@@ -344,8 +357,12 @@ class AudioMuteController:
                     key = self._session_key(session, name, int(session.Process.pid))
                     self._muted_sessions.discard(key)
                     self._ducked_sessions.pop(key, None)
+                    if name in wanted:
+                        seen.add(name)
                 except Exception:
                     continue
+            # Not running (or silent) now: their next session gets the remembered mute.
+            self._pending_unmute |= wanted - seen
             self._is_muted = bool(self._muted_sessions)
             self._write_marker()
         return sorted(fixed)
@@ -454,6 +471,8 @@ class AudioMuteController:
                     self._write_marker()
                     return
 
+                first_pass = self._cycle_keys is None
+                cycle = self._cycle_keys = self._cycle_keys if self._cycle_keys is not None else set()
                 for session in sessions:
                     try:
                         if not session.Process:
@@ -462,6 +481,9 @@ class AudioMuteController:
                         pid = int(session.Process.pid)
                         key = self._session_key(session, proc_name, pid)
                         vol = session.SimpleAudioVolume
+                        # A session that appeared during this mute (not there when it started).
+                        appeared = not first_pass and key not in cycle
+                        cycle.add(key)
 
                         if proc_name not in wanted:
                             self._restore_session(key, vol)
@@ -489,6 +511,16 @@ class AudioMuteController:
                             if int(vol.GetMute()) == 0:
                                 vol.SetMute(1, None)
                                 self._muted_sessions.add(key)
+                                self._our_apps.add(proc_name)
+                            elif key not in self._muted_sessions:
+                                if (appeared and proc_name in self._our_apps) or proc_name in self._pending_unmute:
+                                    # Started muted during this mute, in an app GD Quiet muted
+                                    # (or left muted last time): Windows carried our mute over
+                                    # to it. Ours to unmute after.
+                                    self._muted_sessions.add(key)
+                                    self._our_apps.add(proc_name)
+                                else:
+                                    self._user_muted_keys.add(key)   # muted by you: leave it
                     except Exception:
                         continue
                 self._is_muted = bool(self._muted_sessions)
@@ -542,11 +574,63 @@ class AudioMuteController:
             except Exception:
                 return False
 
+        gone_apps = {k[0] for k in remaining_muted if is_gone(k)}
         remaining_muted = {k for k in remaining_muted if not is_gone(k)}
         remaining_ducked = {k: v for k, v in remaining_ducked.items() if not is_gone(k)}
         self._muted_sessions = remaining_muted
         self._ducked_sessions = remaining_ducked
         self._is_muted = bool(self._muted_sessions)
+        if not remaining_muted and not remaining_ducked:
+            # Fully restored: sessions of our apps that got our mute from Windows (never
+            # seen while muting) are unmuted too, and apps with no session right now
+            # wait for their next one (see retry_pending_unmute).
+            ours = self._our_apps | self._pending_unmute
+            live: set[str] = set()
+            for session in sessions:
+                try:
+                    if not session.Process:
+                        continue
+                    name = session.Process.name().lower()
+                    if name not in ours:
+                        continue
+                    live.add(name)
+                    key = self._session_key(session, name, int(session.Process.pid))
+                    if key not in self._user_muted_keys and int(session.SimpleAudioVolume.GetMute()):
+                        session.SimpleAudioVolume.SetMute(0, None)
+                except Exception:
+                    continue
+            self._pending_unmute = (self._pending_unmute | gone_apps | self._our_apps) - live
+            self._our_apps = set()
+            self._cycle_keys = None
+            self._user_muted_keys = set()
+
+    def retry_pending_unmute(self) -> list[str]:
+        """Apps whose muted session ended before GD Quiet could unmute it: Windows gives
+        their next session that mute. Unmute it once it appears. Call while not muting."""
+        if not self._pending_unmute or self._muted_sessions:
+            return []
+        fixed: list[str] = []
+        with self._lock, com_scope():
+            try:
+                sessions = AudioUtilities.GetAllSessions()
+            except Exception:
+                return []
+            for session in sessions:
+                try:
+                    if not session.Process:
+                        continue
+                    name = session.Process.name().lower()
+                    if name not in self._pending_unmute:
+                        continue
+                    if int(session.SimpleAudioVolume.GetMute()):
+                        session.SimpleAudioVolume.SetMute(0, None)
+                        fixed.append(name)
+                    # Seen once: from now on its mute is yours to set.
+                    self._pending_unmute.discard(name)
+                except Exception:
+                    continue
+            self._write_marker()
+        return sorted(set(fixed))
 
 
 # ---------------------------------------------------------------------------
@@ -569,12 +653,13 @@ def _bare_device(dev: Any) -> Any:
     return AudioDevice(dev.GetId(), AudioDeviceState(dev.GetState()), {}, dev)
 
 
-def _default_output_device() -> Any:
+def _default_output_device(with_properties: bool = False) -> Any:
     from pycaw.api.mmdeviceapi import IMMDeviceEnumerator
     from pycaw.constants import CLSID_MMDeviceEnumerator
 
     enumerator = comtypes.CoCreateInstance(CLSID_MMDeviceEnumerator, IMMDeviceEnumerator, comtypes.CLSCTX_INPROC_SERVER)
-    return _bare_device(enumerator.GetDefaultAudioEndpoint(0, 1))  # pyright: ignore[reportAttributeAccessIssue]
+    dev = enumerator.GetDefaultAudioEndpoint(0, 1)  # pyright: ignore[reportAttributeAccessIssue]
+    return AudioUtilities.CreateDevice(dev) if with_properties else _bare_device(dev)
 
 
 def _is_default_output(device_id: str) -> bool:
@@ -1752,6 +1837,49 @@ def _write_test_tone(path: Path, seconds: float = 1.6, freq: float = 440.0, ampl
         wav.writeframes(bytes(frames))
 
 
+_CHIMES = {
+    # GD Quiet's own sounds: two short soft notes. Windows' "Asterisk" / "Default
+    # Beep" (MessageBeep) played before, and on many PCs those are its error sounds.
+    "best": (784.0, 1175.0),    # up: a new best or a level completed
+    "mute": (659.0, 523.0),     # down: apps muted (Play sound chime on audio change)
+    "unmute": (523.0, 659.0),   # up: audio back
+}
+
+
+def _write_chime(path: Path, notes: tuple[float, float], amplitude: float = 0.12) -> None:
+    rate, note_s = 44100, 0.11
+    frames = bytearray()
+    for freq in notes:
+        total = int(rate * note_s)
+        for i in range(total):
+            # Quick fade in, longer fade out: a soft "ding", no clicks.
+            env = min(1.0, i / 300) * (1.0 - i / total) ** 1.5
+            frames += struct.pack("<h", int(32767 * amplitude * env * math.sin(2 * math.pi * freq * i / rate)))
+    with wave.open(str(path), "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(rate)
+        wav.writeframes(bytes(frames))
+
+
+def play_chime(kind: str) -> None:
+    """Play one of GD Quiet's chimes without waiting. Never Windows' error sound:
+    with SND_NODEFAULT a missing file plays nothing instead of the default beep."""
+    notes = _CHIMES.get(kind)
+    if notes is None or os.environ.get("GDQUIET_NO_SOUNDS"):
+        return   # (the tests: no sounds on the developer's PC)
+    try:
+        import tempfile
+        import winsound
+
+        path = Path(tempfile.gettempdir()) / f"gdquiet_chime_{kind}.wav"
+        if not path.is_file():
+            _write_chime(path, notes)
+        winsound.PlaySound(str(path), winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+    except Exception:
+        pass
+
+
 def run_route_self_test(route_ctrl: AppRouteController, selected: Iterable[str]) -> tuple[str, str]:
     """Check the recording output on this PC with a real app.
 
@@ -1819,13 +1947,14 @@ def run_recording_self_test(device_ctrl: OutputDeviceMuteController, tone_path: 
     """
     import winsound
 
-    flags = winsound.SND_FILENAME | winsound.SND_ASYNC
+    # SND_NODEFAULT: if the tone can't be played, silence (not Windows' error sound).
+    flags = winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT
     name = "your output device"
     unmuted_peak = 0.0
     try:
         _write_test_tone(tone_path)
         with com_scope():
-            device = _default_output_device()
+            device = _default_output_device(with_properties=True)   # its name, for the message
             if device is None:
                 return "unknown", "No output device found."
             name = str(device.FriendlyName or name)
