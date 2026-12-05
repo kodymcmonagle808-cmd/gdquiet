@@ -1789,39 +1789,56 @@
             .map((p) => `<option value="${escapeHtml(p.key)}"${choice === p.key ? " selected" : ""}>${escapeHtml(p.name)}</option>`)
             .join("");
           const autoName = !choice && l.parent ? (allLevels.find((p) => p.key === l.parent) || {}).name : "";
-          groupPick = ` · <label class="lvl-under" title="Which level this startpos copy is listed under">Under <select data-level-parent aria-label="Group ${escapeHtml(l.name)} under">
+          // Its own line: inline, a long level name pushed the list out of the row.
+          groupPick = `<label class="lvl-under" title="Which level this startpos copy is listed under"><span>Under</span><select data-level-parent aria-label="Group ${escapeHtml(l.name)} under">
             <option value=""${choice ? "" : " selected"}>${autoName ? `${escapeHtml(autoName)} (auto)` : "Automatic"}</option>
             <option value="none"${choice === "none" ? " selected" : ""}>Nothing (on its own)</option>${opts}</select></label>`;
         }
         const armed = armedDeleteKey === l.key;
         const apps = !l.has_apps ? "Current apps" : l.app_count === 1 ? "1 app" : `${l.app_count} apps`;
-        const idTxt = l.level_id ? `ID ${escapeHtml(l.level_id)} · ` : "No ID · ";
+        // A line of details: each item stays in one piece, lines only break between
+        // items, and the CSS hides the dot in front of whichever item starts a line.
+        const bits = (items, cls = "") =>
+          `<span class="lvl-line${cls ? " " + cls : ""}"><span class="lvl-bits">${items
+            .filter(Boolean)
+            .map((html) => `<span class="bit">${html}</span>`)
+            .join("")}</span></span>`;
+        const idTxt = l.level_id ? `ID ${escapeHtml(l.level_id)}` : "No ID";
         const isDemon = (l.difficulty || "").endsWith("_demon");
         const diffBits = [
           l.stars !== null && l.stars !== undefined && l.stars > 0 ? `★${Number(l.stars)}` : "",
           l.difficulty_name ? escapeHtml(l.difficulty_name) : "",
         ].filter(Boolean);
         const diffTxt = diffBits.length
-          ? `<span class="lvl-diff${isDemon ? " demon" : ""}" title="Read from game memory">${diffBits.join(" ")}</span> · `
+          ? `<span class="lvl-diff${isDemon ? " demon" : ""}" title="Read from game memory">${diffBits.join(" ")}</span>`
           : "";
         const bestTxt = (v) => `${Number(v).toFixed(v >= 99.95 || Number.isInteger(Number(v)) ? 0 : 2)}%`;
         const statsTxt =
           l.best || l.attempts || l.practice_best
-            ? `<span class="lvl-stats"${l.stats_from_game ? ' title="From Geometry Dash"' : ""}>Best ${bestTxt(l.best)}${
-                l.attempts ? ` · ${l.attempts} ${l.attempts === 1 ? "attempt" : "attempts"}` : ""
-              }${l.practice_best ? ` · Practice ${bestTxt(l.practice_best)}` : ""} · <button type="button" class="lvl-reset${
-                armedResetKey === l.key ? " armed" : ""
-              }" data-level-reset title="Clear this level's best % and attempts">${
-                armedResetKey === l.key ? "Click again to reset" : "Reset stats"
-              }</button></span>`
+            ? bits(
+                [
+                  `<span${l.stats_from_game ? ' title="From Geometry Dash"' : ""}>Best ${bestTxt(l.best)}</span>`,
+                  l.attempts ? `${l.attempts} ${l.attempts === 1 ? "attempt" : "attempts"}` : "",
+                  l.practice_best ? `Practice ${bestTxt(l.practice_best)}` : "",
+                  `<button type="button" class="lvl-reset${armedResetKey === l.key ? " armed" : ""}" data-level-reset title="Clear this level's best % and attempts">${
+                    armedResetKey === l.key ? "Click again to reset" : "Reset stats"
+                  }</button>`,
+                ],
+                "lvl-stats",
+              )
             : "";
         const face = l.difficulty ? faceImg(l.difficulty, "lvl-face", l.difficulty_name) : "";
         const fav = `<button type="button" class="lvl-fav${l.favorite ? " on" : ""}" data-level-fav aria-pressed="${l.favorite ? "true" : "false"}" title="${l.favorite ? "Remove from favorites" : "Favorite: keep at the top"}" aria-label="${l.favorite ? "Remove" : "Add"} ${escapeHtml(l.name)} ${l.favorite ? "from" : "to"} favorites"><svg viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" fill="none"><path d="M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z"/></svg></button>`;
         return `<div class="lvl-row${l.enabled ? "" : " off"}${l.active ? " active" : ""}${l.favorite ? " fav" : ""}${child ? " child" : ""}${open ? " group-open" : ""}" data-key="${key}">
           ${fav}${face}<div class="lvl-main">
             <b title="${escapeHtml(l.name)}">${spTag}<span class="lvl-name">${escapeHtml(l.name)}</span>${group}</b>
-            <span>${l.active ? '<em>Playing now</em> · ' : ""}${diffTxt}${idTxt}<button type="button" class="lvl-apps-btn" data-level-apps title="Choose which apps this level mutes">${apps}</button>${groupPick}</span>
-            ${statsTxt}
+            ${bits([
+              l.active ? "<em>Playing now</em>" : "",
+              diffTxt,
+              idTxt,
+              `<button type="button" class="lvl-apps-btn" data-level-apps title="Choose which apps this level mutes">${apps}</button>`,
+            ])}
+            ${statsTxt}${groupPick}
           </div>
           <div class="lvl-zone" title="Mute from the first % until the second. Leave the second empty to stay muted to the end.">
             <div class="val lvl-pct"><input class="inp" data-level-threshold value="${l.threshold === null || l.threshold === undefined ? "" : Number(l.threshold)}" placeholder="—" aria-label="Threshold for ${escapeHtml(l.name)}" /><span class="unit">%</span></div>

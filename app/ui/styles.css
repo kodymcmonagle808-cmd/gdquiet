@@ -784,8 +784,10 @@ ol.steps code{font-family:var(--mono);font-size:11.5px;color:var(--accent-ink);b
 .ov-howto{margin:10px 0 0}
 .clip-opts .togrow.off{opacity:.45}
 .togrow .sub-desc code{white-space:nowrap}
-.lvl-main .lvl-under{font-size:11px;color:var(--faint);white-space:nowrap}
-.lvl-under select{max-width:170px;height:20px;margin-left:3px;padding:0 4px;font-size:11px;color:var(--accent-ink);background:var(--sunken);border:1px solid var(--line2);border-radius:2px;cursor:pointer}
+/* "Under <level>" on its own line; the list shrinks to the row instead of spilling under the % boxes. */
+.lvl-main .lvl-under{display:flex;align-items:center;gap:5px;min-width:0;margin-top:3px;font-size:11px;color:var(--faint)}
+.lvl-main .lvl-under span{flex:none}
+.lvl-under select{flex:0 1 auto;min-width:0;max-width:100%;height:20px;padding:0 4px;font-size:11px;color:var(--accent-ink);background:var(--sunken);border:1px solid var(--line2);border-radius:2px;cursor:pointer;text-overflow:ellipsis}
 .lvl-under select:focus{outline:none;border-color:var(--accent-ink)}
 
 /* OBS tab: auto-clip setup checklist */
@@ -822,3 +824,12 @@ ol.steps code{font-family:var(--mono);font-size:11.5px;color:var(--accent-ink);b
 .report-row .report-note{flex:1;min-width:0;text-align:left}
 .report-status{font-size:11.5px;color:var(--muted);margin-top:7px;min-height:15px}
 .report-status.ok{color:var(--accent-ink)}
+/* Level rows: a line of details wraps between items, never inside one ("1858 / attempts").
+   Every item has a dot in front; the list is pulled left by one dot's width and clipped, so the
+   dot in front of whichever item starts a line is hidden (no stray "·" at a line's start or end). */
+.lvl-main .lvl-line{display:block;overflow:hidden}
+.lvl-main .lvl-bits{display:flex;flex-wrap:wrap;margin-left:-12px}
+.lvl-main .lvl-bits .bit{white-space:nowrap}
+.lvl-main .lvl-bits .bit::before{content:"·";display:inline-block;width:12px;text-align:center;color:var(--faint)}
+/* Long names get two lines before they're cut off. */
+.lvl-main b .lvl-name{white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.25}
