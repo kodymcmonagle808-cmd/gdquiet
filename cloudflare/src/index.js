@@ -1,3 +1,5 @@
+import { DASHBOARD_HTML } from "./dashboard.js";
+
 // GD Quiet's online helper (Cloudflare Worker).
 //
 //   GET  /v1/releases          GitHub's release list, cached (each asset gets a mirror_url);
@@ -6,6 +8,8 @@
 //   GET  /dl/<tag>/<file>      a release file from R2; the first request copies it from GitHub
 //   POST /v1/report            a lag/crash report the player chose to send (stored in D1)
 //   POST /v1/stats             opt-in lag stats ("Share lag stats" in Settings), stored in D1
+//   GET  /admin                the developer's dashboard (lag stats, reports): needs ADMIN_KEY
+//   GET  /v1/admin/summary     its data; GET /v1/admin/report/<id> one report  } Bearer ADMIN_KEY
 //   GET  /health               for status pages (Instatus): 200 when D1, R2 and the release list work, else 503
 //
 //   POST /v1/admin/releases    the release workflow pushes GitHub's release list  } Bearer
@@ -60,6 +64,13 @@ async function route(request, env, ctx) {
   if (path === "/v1/report" && method === "POST") return report(request, env);
   if (path === "/v1/stats" && method === "POST") return lagStats(request, env);
 
+  if (path === "/admin" && method === "GET") return new Response(DASHBOARD_HTML, {
+    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Robots-Tag": "noindex",
+               "Content-Security-Policy": "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:" },
+  });
+  if (path === "/v1/admin/summary" && method === "GET") return adminSummary(request, env);
+  m = path.match(/^\/v1\/admin\/report\/([0-9a-f-]{8,36})$/);
+  if (m && method === "GET") return adminReport(m[1], request, env);
   if (path === "/v1/admin/releases" && method === "POST") return pushReleases(request, env);
   m = path.match(/^\/v1\/admin\/file\/([0-9a-f]{64})$/);
   if (m && method === "PUT") return uploadFile(m[1], request, env);
@@ -356,6 +367,54 @@ async function lagStats(request, env) {
     await env.DB.prepare("DELETE FROM lag_stats WHERE created_at < ?").bind(now - STATS_KEEP_DAYS * 86400).run();
   }
   return json({ ok: true });
+}
+
+// ---------------------------------------------------------------- developer dashboard
+
+async function isAdmin(request, env) {
+  const given = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+  if (!env.ADMIN_KEY || !given) return false;
+  return (await sha256Hex(given)) === (await sha256Hex(env.ADMIN_KEY));
+}
+
+async function adminSummary(request, env) {
+  if (!(await isAdmin(request, env))) return json({ error: "unauthorized" }, 401);
+  const now = Math.floor(Date.now() / 1000);
+  const day = 86400;
+  const q = (sql, ...args) => env.DB.prepare(sql).bind(...args);
+  const [totals, versions, modes, daily, cores, reports] = await env.DB.batch([
+    q(`SELECT
+         (SELECT COUNT(DISTINCT install) FROM lag_stats WHERE created_at > ?1) AS installs_7d,
+         (SELECT COUNT(DISTINCT install) FROM lag_stats WHERE created_at > ?2) AS installs_24h,
+         (SELECT COUNT(*) FROM lag_stats WHERE created_at > ?2) AS summaries_24h,
+         (SELECT COUNT(*) FROM reports WHERE created_at > ?1) AS reports_7d,
+         (SELECT AVG(cpu_pct) FROM lag_stats WHERE created_at > ?1) AS cpu_7d,
+         (SELECT AVG(scan_ms_avg) FROM lag_stats WHERE created_at > ?1 AND mode = 'screen') AS scan_7d`, now - 7 * day, now - day),
+    q(`SELECT app_version, COUNT(*) AS n, COUNT(DISTINCT install) AS installs, AVG(cpu_pct) AS cpu,
+         AVG(scan_ms_avg) AS scan, AVG(scan_ms_p95) AS scan95, AVG(reads_per_s) AS reads, AVG(fps_avg) AS fps, MIN(fps_low) AS fps_low
+       FROM lag_stats WHERE created_at > ?1 GROUP BY app_version ORDER BY MAX(created_at) DESC LIMIT 12`, now - 30 * day),
+    q(`SELECT mode, COUNT(*) AS n, COUNT(DISTINCT install) AS installs, AVG(cpu_pct) AS cpu, AVG(scan_ms_avg) AS scan
+       FROM lag_stats WHERE created_at > ?1 GROUP BY mode ORDER BY n DESC`, now - 30 * day),
+    q(`SELECT (created_at / 86400) * 86400 AS day, COUNT(DISTINCT install) AS installs, AVG(cpu_pct) AS cpu, AVG(scan_ms_avg) AS scan
+       FROM lag_stats WHERE created_at > ?1 GROUP BY day ORDER BY day`, now - 30 * day),
+    q(`SELECT CASE WHEN cpu_cores <= 4 THEN '4 or fewer' WHEN cpu_cores <= 8 THEN '5-8' WHEN cpu_cores <= 16 THEN '9-16' ELSE '17+' END AS cores,
+         COUNT(DISTINCT install) AS installs, AVG(cpu_pct) AS cpu, AVG(scan_ms_avg) AS scan
+       FROM lag_stats WHERE created_at > ?1 AND cpu_cores IS NOT NULL GROUP BY cores ORDER BY MIN(cpu_cores)`, now - 30 * day),
+    q(`SELECT substr(id, 1, 8) AS id, created_at, kind, app_version, note, country FROM reports ORDER BY created_at DESC LIMIT 30`),
+  ]);
+  return json({
+    now, totals: totals.results[0] || {}, versions: versions.results, modes: modes.results,
+    daily: daily.results, cores: cores.results, reports: reports.results,
+  }, 200, { "Cache-Control": "no-store" });
+}
+
+async function adminReport(id, request, env) {
+  if (!(await isAdmin(request, env))) return json({ error: "unauthorized" }, 401);
+  const row = await env.DB.prepare("SELECT * FROM reports WHERE id LIKE ?1 ORDER BY created_at DESC LIMIT 1")
+    .bind(`${id}%`).first();
+  if (!row) return json({ error: "not found" }, 404);
+  delete row.sender;
+  return json(row, 200, { "Cache-Control": "no-store" });
 }
 
 // ---------------------------------------------------------------- admin (release workflow)
