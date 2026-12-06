@@ -65,5 +65,26 @@ class PageScriptTests(unittest.TestCase):
             self.assertEqual(out.returncode, 0, f"{name}: {out.stderr}")
 
 
+
+class SidebarTests(unittest.TestCase):
+    def test_hidden_tabs_are_cleaned(self) -> None:
+        from test_bug_hunt import make_app
+
+        _web_ui, app, done = make_app()
+        try:
+            api = web_ui.WebApi(app)
+            api.set_setting("hidden_tabs", ["heart", "settings", "overview", "<img>", 5, "tracker", "heart"])
+            self.assertEqual(app.cfg["hidden_tabs"], ["heart", "tracker"])
+            api.set_setting("hidden_tabs", "heart")            # not a list: ignored
+            self.assertEqual(app.cfg["hidden_tabs"], ["heart", "tracker"])
+        finally:
+            done()
+
+    def test_every_tab_can_be_listed(self) -> None:
+        html = (UI / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="side-tabs"', html)
+        self.assertIn("renderSidebarTabs(cfg);", (UI / "app-state.js").read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()

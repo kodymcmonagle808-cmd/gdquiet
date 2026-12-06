@@ -136,6 +136,7 @@ function applyState(state) {
 
   renderAccount(state.account);
   renderLevelLabel(state);
+  renderSidebarTabs(cfg);
   renderBetaNotice(state);
 
   // Overview
@@ -498,4 +499,54 @@ function stopRecording(restore) {
   $("ov-record-hk").textContent = "Record";
   $("deafen-record-btn").textContent = "Record";
   if (restore && latestState) applyState(latestState);
+}
+
+// ---- Settings > Sidebar: which tabs show on the left ----
+const SIDE_ALWAYS = ["overview", "settings"];
+
+function sideHidden(cfg) {
+  const list = Array.isArray(cfg.hidden_tabs) ? cfg.hidden_tabs : [];
+  return new Set(list.filter((p) => typeof p === "string" && !SIDE_ALWAYS.includes(p)));
+}
+
+function renderSidebarTabs(cfg) {
+  const hidden = sideHidden(cfg);
+  const buttons = [...document.querySelectorAll("nav button[data-page]")];
+  buttons.forEach((b) => b.classList.toggle("user-hidden", hidden.has(b.dataset.page)));
+  const current = buttons.find((b) => b.classList.contains("on"));
+  if (current && hidden.has(current.dataset.page)) showPage("overview");
+  const box = $("side-tabs");
+  const sig = JSON.stringify([...hidden].sort());
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  box.textContent = "";
+  buttons.filter((b) => !SIDE_ALWAYS.includes(b.dataset.page)).forEach((b) => {
+    const page = b.dataset.page;
+    const label = page === "apps" ? "Apps to mute" : (b.querySelector("span") || b).firstChild.textContent.trim();
+    const row = document.createElement("div");
+    row.className = "togrow";
+    const text = document.createElement("div");
+    const name = document.createElement("span");
+    name.textContent = label;
+    text.appendChild(name);
+    if (page === "levels") {
+      const note = document.createElement("span");
+      note.className = "sub-desc";
+      note.textContent = "Only shows while level detection is on.";
+      text.appendChild(note);
+    }
+    const tog = document.createElement("button");
+    tog.type = "button";
+    tog.className = "toggle" + (hidden.has(page) ? "" : " on");
+    tog.setAttribute("aria-label", `Show ${label} in the sidebar`);
+    tog.addEventListener("click", async () => {
+      const next = new Set(sideHidden((latestState && latestState.cfg) || {}));
+      if (next.has(page)) next.delete(page); else next.add(page);
+      tog.classList.toggle("on", !next.has(page));
+      await mutate((a) => a.set_setting("hidden_tabs", [...next]));
+      flashSaved();
+    });
+    row.append(text, tog);
+    box.appendChild(row);
+  });
 }

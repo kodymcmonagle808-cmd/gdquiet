@@ -79,6 +79,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "heart_widget_host": "",
     # Tracker (Google Sheets): off until turned on and connected. GD Quiet fills in your
     # levels (name, best from 0, start-position best, attempts, difficulty) in a sheet.
+    # Tabs hidden from the sidebar (Settings > Sidebar). Overview and Settings always show.
+    "hidden_tabs": [],
     "tracker_enabled": False,
     "google_refresh_enc": "",       # Google sign-in, encrypted to this Windows account (DPAPI)
     "tracker_sheet_id": "",

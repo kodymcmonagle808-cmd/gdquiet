@@ -962,6 +962,10 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesM
                 log().warning("Ignored setting %r: wrong kind of value (%s)", key, type(value).__name__)
                 return self.get_state()
             value = fixed
+        if key == "hidden_tabs":
+            # Tab names only; Overview and Settings can't be hidden (or you couldn't get back).
+            value = sorted({str(v) for v in value if isinstance(v, str) and v.isalnum() and len(v) <= 20}
+                           - {"overview", "settings"})
         if key in _NUMERIC_BOUNDS:
             try:
                 parsed = float(value)
