@@ -17,10 +17,10 @@ from typing import Any, Callable
 
 import online_api
 
-APP_VERSION = "6.6.9"
+APP_VERSION = "6.7.0"
 PATCH_NOTES = """
-- Heart rate (beta): use the heart-rate widget link you already have in OBS (Pulsoid, HypeRate, Stromno and others, free plans too). Paste it in the Heart rate tab and GD Quiet reads the number it shows. Works with an Apple Watch through the Pulsoid or HypeRate watch app
-- Old heart-rate readings are now cleared after 60 days for every source, not just Pulsoid
+- GD Quiet's update server moved to gdquiet-api.plugtopower.com. Updates, reports and "Save online" now use the new address
+- The launcher is updated to use the new address
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
