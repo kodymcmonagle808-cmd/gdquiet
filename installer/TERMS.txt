@@ -52,8 +52,8 @@ GD Quiet does NOT collect, transmit, or sell:
   - Gameplay video, screenshots, or OCR text (these never leave your PC;
     OBS clips are saved and cut on your PC too);
   - Audio streams, microphone input, or Discord voice/chat data;
-  - Analytics, usage tracking, or automatic crash telemetry. (The optional
-    "Share lag stats" below sends performance numbers only if you turn it on.)
+  - Analytics or usage tracking. (The optional "Share lag stats" and
+    "Send crash reports" below send only if you turn them on.)
 
 Report a problem: only when you click "Send report" in Settings, GD Quiet
 sends the same text as "Copy diagnostics" (its settings, your saved levels,
@@ -104,6 +104,12 @@ GD Quiet makes these network requests:
     country and a salted hash of your IP address (used only to limit how
     often stats are sent). Nothing about you, your levels or your screen.
     Kept 90 days.
+  - Only if you turn on "Send crash reports" (Settings, off by default):
+    when GD Quiet crashes or hits an error, what crashed and where in its
+    code (with folder paths, names and email addresses taken out), the
+    GD Quiet, Windows and Python versions, sent to GD Quiet's server on
+    Cloudflare like a report from "Send report" (at most 5 each time
+    GD Quiet runs). No settings, levels, log or screen.
   - Heart rate (beta, only after you accept its terms in the Heart rate tab):
     while it's switched on, GD Quiet reads your heart rate about once a
     second from the heart-rate monitor you pick over Bluetooth (on this PC,

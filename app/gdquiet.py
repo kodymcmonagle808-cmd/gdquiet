@@ -1,7 +1,8 @@
 """GD Quiet entry point (bundled as GDQuiet.exe).
 
 The app itself lives in web_ui.py (pywebview + app/ui). `--self-check` is used
-by the build to confirm OCR and audio enumeration work in the packaged exe.
+to confirm OCR and audio enumeration work in the packaged exe; `--check-imports`
+is used by the release build to confirm its libraries load (both open no window).
 """
 
 from __future__ import annotations
@@ -59,6 +60,13 @@ def hand_off_to_launcher() -> bool:
     return True
 
 
+def _check_imports() -> None:
+    """The window library, its .NET bridge and the app itself load (no window is opened)."""
+    import clr  # noqa: F401
+    import webview.platforms.winforms  # noqa: F401
+    import web_ui  # noqa: F401
+
+
 def main() -> None:
     if "--self-check" in sys.argv:
         ocr = WinRtPercentOcr()
@@ -67,6 +75,13 @@ def main() -> None:
         finally:
             ocr.close()
         _ = list_mute_targets(include_background_audio=False)
+        _check_imports()
+        return
+    if "--check-imports" in sys.argv:   # the release build: its PC has no OCR language or sound
+        try:
+            _check_imports()
+        except BaseException:
+            os._exit(1)   # an exit code, not the windowed exe's error box (nobody would close it)
         return
 
     # Before taking the single-instance lock: the launcher checks it, and the

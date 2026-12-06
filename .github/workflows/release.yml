@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.12'
+          python-version: '3.14'
       - run: pip install -r app/requirements.txt
       - name: Bake release version from tag
         if: startsWith(github.ref, 'refs/tags/v')
@@ -31,6 +31,12 @@ jobs:
       # ---- The app: GDQuiet-App.zip, what the launcher downloads every release ----
       - name: Build the app (GDQuietApp.exe)
         run: pyinstaller --onefile --noconsole --name GDQuietApp --icon app/assets/gdquiet.ico --add-data "logo.png;." --add-data "app/assets/gdquiet.ico;assets" --add-data "app/ui;ui" --paths app --hidden-import web_ui --hidden-import av --collect-submodules bleak --collect-submodules winrt --collect-binaries winrt --collect-data winrt --collect-submodules pystray --collect-all webview --collect-all pythonnet --collect-all clr_loader --hidden-import=PIL._tkinter_finder app/gdquiet.py
+      - name: Check the built app starts its parts (no window)
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $p = Start-Process -FilePath dist/GDQuietApp.exe -ArgumentList '--check-imports' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Write-Error "GDQuietApp.exe --check-imports failed ($($p.ExitCode))"; exit 1 }
       # The launcher is built every release: each app update carries it, and
       # GD Quiet swaps in a newer one by itself (the installer stays the same).
       - name: Build the launcher (GDQuiet.exe)

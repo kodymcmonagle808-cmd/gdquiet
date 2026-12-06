@@ -1229,6 +1229,10 @@
                 <div><span>Share lag stats</span><span class="sub-desc">Every 5 minutes, sends anonymous numbers to GD Quiet's developer: how long reading the screen or game memory takes, GD Quiet's CPU use, Geometry Dash's FPS (with game memory on), your Windows version and CPU core count, with a random ID for this PC. Nothing about you, your levels or your screen. Kept 90 days. Off unless you turn it on.</span></div>
                 <button type="button" class="toggle" data-bool-key="share_lag_stats" aria-label="Share lag stats"></button>
               </div>
+              <div class="togrow report-share">
+                <div><span>Send crash reports</span><span class="sub-desc">If GD Quiet crashes or hits an error, sends what crashed and where in GD Quiet's code to its developer, with your GD Quiet and Windows versions. Folder paths and names are taken out. No settings, levels or screen. Off unless you turn it on.</span></div>
+                <button type="button" class="toggle" data-bool-key="send_crash_reports" aria-label="Send crash reports"></button>
+              </div>
               </div>
             </div>
           </div>
@@ -1317,6 +1321,16 @@
 <!-- Chart tooltip (Processing and Levels tabs): outside the pages so it shows on either. -->
 <div class="perf-tip" id="perf-tip" role="tooltip" hidden></div>
 
+<!-- The page script, in parts that share one scope: keep this order (app-start.js last). -->
 <script src="app.js"></script>
+<script src="app-processing.js"></script>
+<script src="app-mixer.js"></script>
+<script src="app-obs.js"></script>
+<script src="app-render.js"></script>
+<script src="app-state.js"></script>
+<script src="app-events.js"></script>
+<script src="app-loops.js"></script>
+<script src="app-heart.js"></script>
+<script src="app-start.js"></script>
 </body>
 </html>

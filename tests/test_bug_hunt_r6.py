@@ -29,7 +29,7 @@ class UpdateCheckTests(unittest.TestCase):
                                      release_notes="")
             app._update_check_lock.acquire()           # the automatic check is running
             threading.Timer(0.3, app._update_check_lock.release).start()
-            with patch("web_ui.check_for_update", return_value=info):
+            with patch("app_updates.check_for_update", return_value=info):
                 app._checking_updates = True
                 app._check_updates_sync(silent=False)
             self.assertFalse(app._checking_updates)

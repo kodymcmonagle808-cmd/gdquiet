@@ -185,8 +185,8 @@ class RenameTests(unittest.TestCase):
             return True
 
         with web_app() as (app, api), \
-                patch.object(web_ui, "rename_output_device", side_effect=rename), \
-                patch.object(web_ui, "get_output_label", side_effect=lambda d: names.get(d)):
+                patch("app_audio.rename_output_device", side_effect=rename), \
+                patch("app_audio.get_output_label", side_effect=lambda d: names.get(d)):
             api.name_recording_output("{a}")
             self.assertEqual(names["{a}"], "GD Quiet")
             api.name_recording_output("{b}")
@@ -201,8 +201,8 @@ class RenameTests(unittest.TestCase):
         cfg = dict(config.DEFAULT_CONFIG, hide_game_audio=True, keep_audio_in_recordings=False,
                    keep_audio_in_recordings_chosen=True)
         with web_app(cfg) as (app, api), \
-                patch.object(web_ui, "rename_output_device", return_value=True), \
-                patch.object(web_ui, "get_output_label", return_value="Speakers"):
+                patch("app_audio.rename_output_device", return_value=True), \
+                patch("app_audio.get_output_label", return_value="Speakers"):
             api.name_recording_output("{a}")
             self.assertFalse(app.cfg["keep_audio_in_recordings"])
             self.assertEqual(app.cfg["recording_output_id"], "{a}")
@@ -212,8 +212,8 @@ class RenameTests(unittest.TestCase):
 
         cfg = dict(config.DEFAULT_CONFIG, keep_audio_in_recordings=False, keep_audio_in_recordings_chosen=True)
         with web_app(cfg) as (app, api), \
-                patch.object(web_ui, "rename_output_device", return_value=True), \
-                patch.object(web_ui, "get_output_label", return_value="Speakers"):
+                patch("app_audio.rename_output_device", return_value=True), \
+                patch("app_audio.get_output_label", return_value="Speakers"):
             api.name_recording_output("{a}")
             self.assertTrue(app.cfg["keep_audio_in_recordings"])
 

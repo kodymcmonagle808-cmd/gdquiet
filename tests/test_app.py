@@ -1100,7 +1100,7 @@ class GDQuietTests(unittest.TestCase):
         with web_app() as (app, api):
             self.assertFalse(api.get_state()["show_update_banner"])
             with (
-                patch.object(web_ui, "check_for_update", return_value=info1),
+                patch("app_updates.check_for_update", return_value=info1),
                 patch.object(app, "_refresh_latest_stable_locked"),
             ):
                 app._check_updates_sync(silent=True)
@@ -1113,14 +1113,14 @@ class GDQuietTests(unittest.TestCase):
             self.assertFalse(st["show_update_banner"])
             # Same version stays dismissed after a background re-check.
             with (
-                patch.object(web_ui, "check_for_update", return_value=info1),
+                patch("app_updates.check_for_update", return_value=info1),
                 patch.object(app, "_refresh_latest_stable_locked"),
             ):
                 app._check_updates_sync(silent=True)
             self.assertFalse(api.get_state()["show_update_banner"])
             # A newer version shows it again.
             with (
-                patch.object(web_ui, "check_for_update", return_value=info2),
+                patch("app_updates.check_for_update", return_value=info2),
                 patch.object(app, "_refresh_latest_stable_locked"),
             ):
                 app._check_updates_sync(silent=True)
@@ -1273,7 +1273,7 @@ class GDQuietTests(unittest.TestCase):
 
         repo_root = Path(__file__).resolve().parent.parent
         html = (repo_root / "app" / "ui" / "index.html").read_text(encoding="utf-8")
-        js = (repo_root / "app" / "ui" / "app.js").read_text(encoding="utf-8")
+        js = "\n".join(p.read_text(encoding="utf-8") for p in sorted((repo_root / "app" / "ui").glob("app*.js")))
 
         # Ensure mockup preset values were removed from the HTML/JS templates
         for preset_marker in (
@@ -2118,11 +2118,11 @@ class GDQuietTests(unittest.TestCase):
 
         found = {"kind": "window_rel", "rx": 0.001, "ry": 0.25, "rw": 0.15, "rh": 0.04}
         with web_app() as (app, api):
-            with patch.object(web_ui, "find_level_label_box", return_value=(found, "Back On Track (2)", "")):
+            with patch("app_levels.find_level_label_box", return_value=(found, "Back On Track (2)", "")):
                 st = api.find_label_box()
             self.assertEqual(st["cfg"]["level_label_region"], found)
             self.assertTrue(st["level_label"]["find"]["ok"])
-            with patch.object(web_ui, "find_level_label_box", return_value=(None, "", "Couldn't find a level label.")):
+            with patch("app_levels.find_level_label_box", return_value=(None, "", "Couldn't find a level label.")):
                 st = api.find_label_box()
             self.assertEqual(st["cfg"]["level_label_region"], found)  # unchanged on failure
             self.assertFalse(st["level_label"]["find"]["ok"])
@@ -2453,10 +2453,10 @@ class GDQuietTests(unittest.TestCase):
         cfg = dict(config.DEFAULT_CONFIG, keep_audio_in_recordings=True, recording_output_id="REALTEK")
         with (
             web_app(cfg) as (app, api),
-            patch.object(web_ui, "list_output_devices", return_value=outputs),
-            patch.object(web_ui, "set_default_output", return_value=True) as switch,
-            patch.object(web_ui, "rename_output_device", return_value=True) as rename,
-            patch.object(web_ui, "get_output_label", return_value="Speakers"),
+            patch("app_audio.list_output_devices", return_value=outputs),
+            patch("app_audio.set_default_output", return_value=True) as switch,
+            patch("app_audio.rename_output_device", return_value=True) as rename,
+            patch("app_audio.get_output_label", return_value="Speakers"),
         ):
             # Can't listen on the recording output.
             st = api.set_listening_output("REALTEK")
@@ -2606,13 +2606,14 @@ class GDQuietTests(unittest.TestCase):
 
         with (
             patch.object(web_ui, "APP_VERSION", "4.4.0-beta.1"),
+            patch("app_updates.APP_VERSION", "4.4.0-beta.1"),
             patch.object(web_ui, "load_config", return_value=dict(config.DEFAULT_CONFIG, beta_updates=False)),
             patch.object(web_ui, "save_config"),
             patch.object(web_ui, "list_mute_targets", return_value=[]),
             patch.object(web_ui, "list_open_window_processes", return_value=["geometrydash.exe"]),
             patch.object(web_ui, "ScreenPercentWatcher"),
-            patch.object(web_ui, "check_for_update", return_value=stable_info),
-            patch.object(web_ui, "check_latest_stable_release", return_value=stable_info),
+            patch("app_updates.check_for_update", return_value=stable_info),
+            patch("app_updates.check_latest_stable_release", return_value=stable_info),
             patch("webbrowser.open") as mock_open,
         ):
             app = web_ui.GDQuietWebApp()
@@ -3198,9 +3199,9 @@ class RobustnessTests(unittest.TestCase):
 
         with web_app() as (app, _api):
             with (
-                patch.object(web_ui, "launcher_path", return_value=Path("C:/GD Quiet/GDQuiet.exe")),
-                patch.object(web_ui, "restart_through_launcher") as restart,
-                patch.object(web_ui, "download_update") as download,
+                patch("app_updates.launcher_path", return_value=Path("C:/GD Quiet/GDQuiet.exe")),
+                patch("app_updates.restart_through_launcher") as restart,
+                patch("app_updates.download_update") as download,
                 patch.object(web_ui.threading, "Timer"),
             ):
                 app._updating = True
@@ -3217,8 +3218,8 @@ class RobustnessTests(unittest.TestCase):
             app.watcher = fake(SimpleNamespace(in_level=True))
             app.current_want_mute = True                     # mid-run, muted
             with (
-                patch.object(web_ui, "launcher_path", return_value=Path("C:/GD Quiet/GDQuiet.exe")),
-                patch.object(web_ui, "restart_through_launcher") as restart,
+                patch("app_updates.launcher_path", return_value=Path("C:/GD Quiet/GDQuiet.exe")),
+                patch("app_updates.restart_through_launcher") as restart,
                 patch.object(web_ui.time, "sleep", side_effect=AssertionError("must not wait")),
                 patch.object(web_ui.threading, "Timer"),
             ):
@@ -3234,8 +3235,8 @@ class RobustnessTests(unittest.TestCase):
         info = updater.UpdateInfo(**{**info.__dict__, "is_downgrade": True, "tag_name": "v4.9.0"})
         with web_app() as (app, _api):
             with (
-                patch.object(web_ui, "launcher_path", return_value=Path("C:/GD Quiet/GDQuiet.exe")),
-                patch.object(web_ui, "restart_through_launcher") as restart,
+                patch("app_updates.launcher_path", return_value=Path("C:/GD Quiet/GDQuiet.exe")),
+                patch("app_updates.restart_through_launcher") as restart,
                 patch.object(web_ui.threading, "Timer"),
             ):
                 app._download_and_install(info, "Check for updates", "Downgrading to")
@@ -3270,9 +3271,9 @@ class RobustnessTests(unittest.TestCase):
 
         with web_app() as (app, _api):
             with (
-                patch.object(web_ui, "download_update", return_value=Path("setup.exe")),
-                patch.object(web_ui, "current_executable_path", return_value=Path("GDQuiet.exe")),
-                patch.object(web_ui, "launch_update_swap_and_restart", side_effect=OSError("PowerShell is blocked")),
+                patch("app_updates.download_update", return_value=Path("setup.exe")),
+                patch("app_updates.current_executable_path", return_value=Path("GDQuiet.exe")),
+                patch("app_updates.launch_update_swap_and_restart", side_effect=OSError("PowerShell is blocked")),
             ):
                 app._updating = True
                 app._download_and_install(self._update_info("a" * 64), "Install v5.0.0 update", "Downloading")
@@ -3286,8 +3287,8 @@ class RobustnessTests(unittest.TestCase):
         unverified = self._update_info("")
         with web_app() as (app, _api):
             with (
-                patch.object(web_ui, "check_for_update", return_value=unverified),
-                patch.object(web_ui, "download_update") as download,
+                patch("app_updates.check_for_update", return_value=unverified),
+                patch("app_updates.download_update") as download,
                 patch("webbrowser.open") as browser,
             ):
                 app._download_and_install(unverified, "Install v5.0.0 update", "Downloading")
@@ -3463,7 +3464,7 @@ class AudioMixerTests(unittest.TestCase):
     def test_mixer_tab_is_wired(self) -> None:
         repo_root = Path(__file__).resolve().parent.parent
         html = (repo_root / "app" / "ui" / "index.html").read_text(encoding="utf-8")
-        js = (repo_root / "app" / "ui" / "app.js").read_text(encoding="utf-8")
+        js = "\n".join(p.read_text(encoding="utf-8") for p in sorted((repo_root / "app" / "ui").glob("app*.js")))
         self.assertIn('data-page="mixer"', html)
         self.assertIn('id="view-mixer"', html)
         import web_ui

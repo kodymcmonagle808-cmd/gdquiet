@@ -104,7 +104,7 @@ class RecordingCombosTests(unittest.TestCase):
         self.assertNotIn("Ctrl+Shift+D", html)   # D is a Geometry Dash key: GD Quiet refuses it
 
     def test_recorded_labels_read_like_ctrl_alt_f5(self) -> None:
-        js = (self.UI / "app.js").read_text(encoding="utf-8")
+        js = "\n".join(p.read_text(encoding="utf-8") for p in sorted(self.UI.glob("app*.js")))
         self.assertIn('label: parts.join("+")', js)
 
 

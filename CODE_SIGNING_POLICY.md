@@ -29,7 +29,7 @@ GitHub.
 ## Privacy policy
 
 GD Quiet does not collect analytics, and nothing is sent in the background about
-how you use it unless you turn on "Share lag stats" (below; off by default). Gameplay video, screenshots, OCR text and
+how you use it unless you turn on "Share lag stats" or "Send crash reports" (below; both off by default). Gameplay video, screenshots, OCR text and
 audio never leave your PC (OBS clips are saved and cut on your PC too). The
 program only contacts other networked systems in these cases:
 
@@ -63,6 +63,14 @@ program only contacts other networked systems in these cases:
   to limit how often stats can be sent) are stored with them. Nothing about you,
   your levels or your screen. Summaries are deleted after 90 days. Turn it off to
   stop sending.
+- **Send crash reports (off until you turn it on, Settings):** when GD Quiet
+  crashes, or hits an error nothing in it caught, it sends what crashed and where
+  in GD Quiet's code (the traceback, with folder paths, names and email addresses
+  taken out) and the GD Quiet, Windows and Python versions to GD Quiet's developer
+  through the same Cloudflare service. They're stored like a report from "Send
+  report" (kind "crash", with your country and a salted hash of your IP address),
+  at most 5 each time GD Quiet runs. No settings, levels, log or screen. Turn it
+  off to stop sending.
 - **Heart rate (beta, off until you accept its terms in the Heart rate tab):**
   while it's switched on, GD Quiet reads your heart rate about once a second,
   either straight from the heart-rate monitor you pick over Bluetooth (on this

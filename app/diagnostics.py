@@ -13,6 +13,7 @@ import logging
 import os
 from logging.handlers import RotatingFileHandler
 import platform
+import re
 import threading
 import time
 from pathlib import Path
@@ -64,6 +65,50 @@ def setup_logging(log_dir: Path | None) -> logging.Logger:
 _crash_file: Any = None   # kept open for faulthandler for the life of the process
 _crash_path: Path | None = None
 
+# Crashes waiting to be sent ("Send crash reports", Settings: off until turned on).
+# Only what crashed and where (the traceback), never settings, levels or the log.
+_pending_crashes: list[str] = []
+_crash_signatures: set[str] = set()
+_pending_lock = threading.Lock()
+PENDING_CRASHES_MAX = 5
+CRASH_TEXT_MAX = 12_000
+
+# What faulthandler writes for a crash that ended GD Quiet. On Windows it also writes
+# errors that were caught and survived: those codes alone aren't a crash.
+_SURVIVED_CODES = {"0x8001010d", "0xe0434352", "0x406d1388", "0x40010006", "0xe06d7363", "0x4001000a"}
+_FAULT_RE = re.compile(r"Windows fatal exception: (?:code )?([^\r\n]+)")
+
+
+def _looks_like_hard_crash(text: str) -> bool:
+    if "Fatal Python error" in text:
+        return True
+    return any(m.strip().lower() not in _SURVIVED_CODES for m in _FAULT_RE.findall(text))
+
+
+def _queue_crash(text: str, signature: str) -> None:
+    with _pending_lock:
+        if signature in _crash_signatures or len(_crash_signatures) >= 50:
+            return
+        _crash_signatures.add(signature)
+        if len(_pending_crashes) < PENDING_CRASHES_MAX:
+            _pending_crashes.append(text[-CRASH_TEXT_MAX:])
+
+
+def take_pending_crashes() -> list[str]:
+    """The crashes not sent yet (each is sent once), oldest first."""
+    with _pending_lock:
+        taken = list(_pending_crashes)
+        _pending_crashes.clear()
+    return taken
+
+
+def had_hard_crash() -> bool:
+    """GD Quiet crashed (not just closed) the last time it ran."""
+    return _last_hard_crash
+
+
+_last_hard_crash = False
+
 
 def _enable_fault_log(crash_dir: Path) -> None:
     """A hard crash (Python itself, or a library under it, like FFmpeg cutting a
@@ -75,7 +120,7 @@ def _enable_fault_log(crash_dir: Path) -> None:
     catches and survives (COM and .NET use them), so what's in crash.log only
     counts if GD Quiet didn't close normally: a normal close deletes it
     (mark_clean_exit)."""
-    global _crash_file, _crash_path
+    global _crash_file, _crash_path, _last_hard_crash
     import faulthandler
 
     path = crash_dir / "crash.log"
@@ -86,6 +131,10 @@ def _enable_fault_log(crash_dir: Path) -> None:
     if previous:
         log().error("GD Quiet didn't close normally last time (a crash, or it was ended). "
                     "What it wrote down last:\n%s", previous[-6000:])
+        if _looks_like_hard_crash(previous):
+            _last_hard_crash = True
+            _queue_crash("GD Quiet closed unexpectedly last time. What it wrote down:\n" + previous,
+                         "hard:" + previous[:300])
     try:
         _crash_file = open(path, "w", encoding="utf-8")   # emptied: only a new crash writes to it
         faulthandler.enable(file=_crash_file, all_threads=True)
@@ -134,12 +183,30 @@ def install_crash_logging(crash_dir: Path | None = None) -> None:
             args.exc_value,
             exc_info=args.exc_value,
         )
+        note_exception(args.exc_type, args.exc_value, args.exc_traceback, getattr(args.thread, "name", "?"))
 
     def main_hook(exc_type, exc_value, tb) -> None:
         log().error("Crash: %s", exc_value, exc_info=(exc_type, exc_value, tb))
+        note_exception(exc_type, exc_value, tb, "main")
 
     threading.excepthook = thread_hook
     sys.excepthook = main_hook
+
+
+def note_exception(exc_type: Any, exc_value: Any, tb: Any, where: str) -> None:
+    """An error nothing caught: queued to send (once per place it happened)."""
+    import traceback
+
+    try:
+        frames = traceback.extract_tb(tb)
+        # The same bug from the same line counts once, whatever its message says.
+        signature = f"{getattr(exc_type, '__name__', exc_type)}@" + ";".join(
+            f"{Path(f.filename).name}:{f.lineno}" for f in frames[-4:])
+        text = f"Uncaught error in thread {where}:\n" + "".join(
+            traceback.format_exception(exc_type, exc_value, tb))
+    except Exception:
+        return
+    _queue_crash(text, signature)
 
 
 def log() -> logging.Logger:

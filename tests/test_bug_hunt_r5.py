@@ -123,7 +123,7 @@ class HeartTests(unittest.TestCase):
             done()
 
     def test_4_each_source_in_its_own_words(self) -> None:
-        js = (APP_DIR / "ui" / "app.js").read_text(encoding="utf-8")
+        js = "\n".join(p.read_text(encoding="utf-8") for p in sorted((APP_DIR / "ui").glob("app*.js")))
         self.assertIn('widget: "Live from your widget link"', js)
         self.assertNotIn('const ble = h.source !== "pulsoid";', js)
 

@@ -269,7 +269,7 @@ class AppTests(unittest.TestCase):
             # The page can't set the token (or the online key) through set_setting.
             api.set_setting("pulsoid_token_enc", "abc")
             self.assertEqual(app.cfg["pulsoid_token_enc"], "")
-            with patch("web_ui.validate_token", return_value={"scopes": [hr.SCOPE]}):
+            with patch("app_heart.validate_token", return_value={"scopes": [hr.SCOPE]}):
                 api.heart_set_token("  secret-token  ")
             self.assertEqual(app._pulsoid_token(), "secret-token")
             self.assertNotIn("secret-token", app.cfg["pulsoid_token_enc"])   # stored encrypted
@@ -298,7 +298,7 @@ class AppTests(unittest.TestCase):
             api = web_ui.WebApi(app)
             api.heart_accept(True)
             self.assertEqual(app._heart_source(), ("", ""))                  # nothing picked yet
-            with patch("web_ui.scan_heart_monitors", return_value=[{"address": "AA:BB", "name": "Polar H10", "rssi": -60}]):
+            with patch("app_heart.scan_heart_monitors", return_value=[{"address": "AA:BB", "name": "Polar H10", "rssi": -60}]):
                 h = api.heart_scan()
             self.assertEqual(h["scan"]["devices"][0]["name"], "Polar H10")
             h = api.heart_use_device("AA:BB", "Polar H10")
@@ -307,7 +307,7 @@ class AppTests(unittest.TestCase):
             self.assertEqual(h["device"]["name"], "Polar H10")
             api.heart_set_source("pulsoid")
             self.assertEqual(app._heart_source(), ("", ""))                  # no Pulsoid token
-            with patch("web_ui.scan_heart_monitors", side_effect=OSError("no adapter")):
+            with patch("app_heart.scan_heart_monitors", side_effect=OSError("no adapter")):
                 self.assertTrue(api.heart_scan()["scan"]["error"])
         finally:
             done()
