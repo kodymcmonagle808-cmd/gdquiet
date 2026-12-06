@@ -53,3 +53,6 @@ curl -s -X POST -H "Authorization: Bearer $K" -H "Content-Type: application/json
   The online helper lives only at `gdquiet-api.plugtopower.com`; never use a
   `*.workers.dev` address.
 - Releases (pushing a `v*` tag) only when the developer asks.
+- Never make a feature that would directly violate Pointercrate's or AREDL's
+  record submission rules. If I ask for something that would, tell me directly
+  before proceeding.
