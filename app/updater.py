@@ -17,10 +17,9 @@ from typing import Any, Callable
 
 import online_api
 
-APP_VERSION = "6.10.1"
+APP_VERSION = "7.0.2"
 PATCH_NOTES = """
-- Fixed: installing an update could fail and reopen the old version if Windows (for example antivirus) kept GD Quiet's folder busy for a moment. It now waits and tries again.
-- Copy diagnostics now includes what the launcher did last, so a failed update says why
+- Settings: the Sidebar section is tidier (its tabs in two columns, hidden ones grayed out), and Settings' sections are spread evenly between both columns
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
