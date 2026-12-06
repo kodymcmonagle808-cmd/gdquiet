@@ -709,6 +709,11 @@ class HeartRateMonitor:
     def _run_loop(self) -> None:
         backoff = POLL_S
         last_measured = 0.0
+        # Pulsoid's measured_at is Pulsoid's clock. Compared with this PC's (off by more
+        # than STALE_S on many PCs) every reading looked old, or old ones looked new; and
+        # readings stored at Pulsoid's time missed the attempts timed on this PC. A reading
+        # counts as new when measured_at changes, and is timed when it arrives here.
+        pulsoid_seen = 0.0     # this PC's time when measured_at last changed (0: not yet)
         while not self._stop.is_set():
             if time.time() - self._pruned_at > 3600:
                 # Also while it's switched off: readings older than 60 days go either way.
@@ -766,15 +771,20 @@ class HeartRateMonitor:
                 self.status, self.message = "no_data", "Pulsoid has no heart rate right now: is your monitor on and sending?"
             else:
                 bpm, measured = reading
-                fresh = time.time() - measured <= STALE_S
-                self.bpm, self.measured_at = bpm, measured
-                self.status = "live" if fresh else "no_data"
-                self.message = "" if fresh else "No new reading from your monitor for a while."
-                if fresh and measured > last_measured:
-                    last_measured = measured
+                now = time.time()
+                changed = measured != last_measured
+                first = last_measured == 0.0
+                last_measured = measured
+                if changed and not first:
+                    pulsoid_seen = now   # a new reading (the first one seen may be old: wait for a change)
+                fresh = pulsoid_seen > 0 and now - pulsoid_seen <= STALE_S
+                self.bpm, self.measured_at = bpm, pulsoid_seen   # 0 until a new reading: not shown as live
+                self.status = "live" if fresh else ("connecting" if first or not pulsoid_seen else "no_data")
+                self.message = "" if fresh else ("" if not pulsoid_seen else "No new reading from your monitor for a while.")
+                if fresh and changed:
                     try:
                         level, _name, pct, playing = self._get_context()
-                        self.store.add_sample(measured, bpm, level, pct, playing)
+                        self.store.add_sample(now, bpm, level, pct, playing)
                     except Exception as exc:
                         self._note("Heart rate: couldn't store a reading: %s", exc)
             self._stop.wait(POLL_S)

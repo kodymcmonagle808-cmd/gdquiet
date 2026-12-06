@@ -81,7 +81,8 @@ class StoreTests(unittest.TestCase):
             store = hr.HeartRateStore(Path(tmp) / "hr.db")
             now = time.time()
             mon = hr.HeartRateMonitor(store, lambda: ("pulsoid", "tok"), lambda: True, lambda: ("id:18", "ToE 2", 55.5, True))
-            with patch.object(hr, "latest_bpm", return_value=(101, now)), patch.object(hr, "POLL_S", 0.05):
+            ticks = iter(range(1, 10_000))   # Pulsoid sends a new reading (a new measured_at) each time
+            with patch.object(hr, "latest_bpm", side_effect=lambda _t: (101, now + next(ticks))),                     patch.object(hr, "POLL_S", 0.05):
                 mon.start()
                 deadline = time.monotonic() + 3
                 while mon.live_bpm is None and time.monotonic() < deadline:

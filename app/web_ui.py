@@ -6,6 +6,7 @@ import base64
 import ctypes
 from ctypes import wintypes
 import io
+import math
 import os
 import platform
 from pathlib import Path
@@ -2268,9 +2269,11 @@ class GDQuietWebApp:
         """No difficulty from game memory: ask GD's level server by the level's ID
         (see level_lookup.py), when "Look up difficulty online" is on and stars and
         difficulty aren't switched off (Settings > Where GD Quiet reads from)."""
-        if difficulty or not level_id:
+        if (difficulty and difficulty != "unrated") or not level_id:
             return
-        if isinstance(profile, dict) and profile.get("difficulty"):
+        # "unrated" is asked again (the lookup's own cache does that a day later): a level
+        # that got rated stayed "unrated" for good, and "Only mute on demons" never muted it.
+        if isinstance(profile, dict) and profile.get("difficulty") not in (None, "", "unrated"):
             return
         with self.cfg_lock:
             if not self.cfg.get("online_level_lookup", True) or not self.cfg.get("memory_read_difficulty", True):
@@ -2301,7 +2304,9 @@ class GDQuietWebApp:
             ):
                 log().info("Ignored the online lookup for %s: it's %r, not %r (misread ID?)", key, online_name, saved_name)
                 return
-            if isinstance(profile, dict) and not profile.get("difficulty"):
+            if isinstance(profile, dict) and profile.get("difficulty") in (None, "", "unrated") and (
+                profile.get("difficulty") != difficulty
+            ):
                 updated = dict(profile)
                 updated["difficulty"] = difficulty
                 if isinstance(stars, int) and stars > 0 and not updated.get("stars"):
@@ -2317,7 +2322,7 @@ class GDQuietWebApp:
                 changed = True
                 if start_pct is not None and key == self._active_level_key:
                     turned_on = self._apply_enabled_level(updated)
-        if key == self._active_level_key and not self._active_level_difficulty:
+        if key == self._active_level_key and self._active_level_difficulty in (None, "", "unrated"):
             self._active_level_difficulty = difficulty
         if changed:
             self._save_cfg()
@@ -4656,7 +4661,8 @@ class GDQuietWebApp:
             "in_level": round(playing / reads, 3) if reads else None,
             "cpu_pct": cpu_pct,
             "scan_ms_avg": round(sum(samples) / len(samples), 2) if samples else None,
-            "scan_ms_p95": round(samples[int(len(samples) * 0.95) - 1 if len(samples) > 1 else 0], 2) if samples else None,
+            # Nearest rank (the old index took the lowest of 2 samples, the 9th of 10).
+            "scan_ms_p95": round(samples[min(len(samples) - 1, math.ceil(len(samples) * 0.95) - 1)], 2) if samples else None,
             "reads_per_s": round(reads / (minutes * 60.0), 2),
             "fps_avg": fps_avg,
             "fps_low": fps_low,
@@ -4961,8 +4967,17 @@ class GDQuietWebApp:
 
     def _check_updates_sync(self, silent: bool = True) -> None:
         if self._updating or self._closing:
+            if not silent:
+                self._checking_updates = False
             return
-        if not self._update_check_lock.acquire(blocking=False):
+        # A check you asked for waits for an automatic one that's running, then runs:
+        # giving up left "Checking for updates..." on screen with no answer.
+        got = self._update_check_lock.acquire(timeout=30.0) if not silent else self._update_check_lock.acquire(blocking=False)
+        if not got:
+            if not silent:
+                self._checking_updates = False
+                self._update_btn_text = "Check for updates"
+                self._footer_message = "Couldn't check for updates right now. Try again in a moment."
             return
         try:
             self._checking_updates = True
