@@ -77,6 +77,21 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "heart_ble_name": "",
     "heart_widget_url_enc": "",     # a heart-rate widget link (OBS browser-source kind), DPAPI
     "heart_widget_host": "",
+    # Tracker (Google Sheets): off until turned on and connected. GD Quiet fills in your
+    # levels (name, best from 0, start-position best, attempts, difficulty) in a sheet.
+    "tracker_enabled": False,
+    "google_refresh_enc": "",       # Google sign-in, encrypted to this Windows account (DPAPI)
+    "tracker_sheet_id": "",
+    "tracker_sheet_title": "",
+    "tracker_tab": "",
+    "tracker_add": "played",        # which levels get a row: played | demons | beaten | none
+    "tracker_fill_best": True,
+    "tracker_fill_startpos": True,
+    "tracker_fill_attempts": True,
+    "tracker_fill_difficulty": True,
+    "tracker_when": "after_level",  # after_level | every_10 | manual
+    "tracker_memory": {},           # per level: the attempt count last written (new ones are added)
+    "tracker_last_sync": 0.0,
     "heart_online_id": "",          # "Save online": the copy's ID...
     "heart_online_key_enc": "",     # ...and the key to update or delete it (DPAPI)
     # Levels tab: list startpos copies under the level they're a copy of (off until turned on).

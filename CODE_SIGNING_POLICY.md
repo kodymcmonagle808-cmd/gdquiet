@@ -71,6 +71,20 @@ program only contacts other networked systems in these cases:
   report" (kind "crash", with your country and a salted hash of your IP address),
   at most 5 each time GD Quiet runs. No settings, levels, log or screen. Turn it
   off to stop sending.
+- **Tracker (Google Sheets, off until you connect it in the Tracker tab):** when
+  you click Connect Google, GD Quiet asks Google for permission to see and edit
+  your Google Sheets spreadsheets (the `spreadsheets` scope). It uses that only to
+  make the sheet you ask for (from the GD Quiet template) or open the one you link,
+  read its rows, and write your levels' names, best %, start-position best,
+  attempts and difficulty into it. GD Quiet talks to Google directly from your PC:
+  nothing from your Google account or your sheets is sent to GD Quiet's developer
+  or anyone else, used for ads, or used to train AI models. Google's sign-in is
+  kept on your PC, encrypted to your Windows account. Disconnecting (in the
+  Tracker tab) deletes it from your PC and asks Google to revoke it; you can also
+  remove GD Quiet's access at myaccount.google.com/permissions. GD Quiet's use of
+  information received from Google APIs adheres to the
+  [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy),
+  including the Limited Use requirements.
 - **Heart rate (beta, off until you accept its terms in the Heart rate tab):**
   while it's switched on, GD Quiet reads your heart rate about once a second,
   either straight from the heart-rate monitor you pick over Bluetooth (on this

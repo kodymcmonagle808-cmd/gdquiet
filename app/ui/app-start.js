@@ -3,6 +3,7 @@
 window.addEventListener("pywebviewready", async () => {
   bindEvents();
   heartBind();
+  trackerBind();
   try {
     if (api()) {
       applyState(await api().get_state(wantPreview(), true));

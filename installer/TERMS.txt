@@ -110,6 +110,15 @@ GD Quiet makes these network requests:
     GD Quiet, Windows and Python versions, sent to GD Quiet's server on
     Cloudflare like a report from "Send report" (at most 5 each time
     GD Quiet runs). No settings, levels, log or screen.
+  - Tracker (Google Sheets, only if you connect it in the Tracker tab): GD
+    Quiet asks Google for permission to see and edit your spreadsheets, and
+    uses it only to make or open the sheet you pick and write your levels
+    (name, best %, start-position best, attempts, difficulty) into it. It
+    talks to Google directly from your PC: nothing from your Google account
+    or sheets goes to GD Quiet's developer. The sign-in is kept on your PC,
+    encrypted; Disconnect removes it. GD Quiet's use of information from
+    Google APIs follows the Google API Services User Data Policy, including
+    its Limited Use requirements.
   - Heart rate (beta, only after you accept its terms in the Heart rate tab):
     while it's switched on, GD Quiet reads your heart rate about once a
     second from the heart-rate monitor you pick over Bluetooth (on this PC,

@@ -144,6 +144,7 @@ from app_helpers import (  # noqa: F401 (also used by tests as web_ui.X)
 )
 from app_heart import HeartMixin, _WidgetPage  # noqa: F401
 from app_telemetry import TelemetryMixin
+from app_tracker import TrackerMixin
 from app_obs import ObsMixin
 from app_updates import UpdatesMixin
 from app_levels import LevelsMixin
@@ -151,7 +152,7 @@ from app_audio import AudioMixin
 from app_memory import MemoryMixin
 
 
-class GDQuietWebApp(HeartMixin, TelemetryMixin, ObsMixin, UpdatesMixin, LevelsMixin, AudioMixin, MemoryMixin):
+class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesMixin, LevelsMixin, AudioMixin, MemoryMixin):
     """Backend controller powering the WebView2 HTML/CSS/JS desktop UI."""
 
     # How often an idle audio worker retries moving apps back from the recording output.
@@ -387,6 +388,7 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, ObsMixin, UpdatesMixin, LevelsMi
         self.perf.start()
         threading.Thread(target=self._stats_loop, daemon=True, name="GDQuiet-LagStats").start()
         threading.Thread(target=self._crash_loop, daemon=True, name="GDQuiet-CrashReports").start()
+        threading.Thread(target=self._tracker_loop, daemon=True, name="GDQuiet-Tracker").start()
 
         self._start_tray_icon()
         atexit.register(self._cleanup_sync)
@@ -664,7 +666,8 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, ObsMixin, UpdatesMixin, LevelsMi
     # Settings the page never reads, left out of its 4-times-a-second refresh: all the
     # level profiles were sent twice (here and as "levels"), 230 KB with 440 levels.
     PAGE_SKIPS_CFG = ("level_profiles", "recording_output_history", "routed_apps_history", "obs_ws_password_enc",
-                      "pulsoid_token_enc", "heart_online_key_enc", "heart_widget_url_enc")
+                      "pulsoid_token_enc", "heart_online_key_enc", "heart_widget_url_enc", "google_refresh_enc",
+                      "tracker_memory")
 
     def get_state(self, want_preview: bool = True, slim: bool = False) -> dict[str, Any]:
         """Everything the page shows. `want_preview`: the Screen capture page (the only
@@ -940,7 +943,8 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, ObsMixin, UpdatesMixin, LevelsMi
     # Kept by GD Quiet itself (levels, histories, IDs, devices): the page changes
     # them through their own actions, never as a plain setting.
     PAGE_NEVER_SETS = ("level_profiles", "recording_output_history", "routed_apps_history", "stats_install_id",
-                       "heart_ble_address", "heart_ble_name", "heart_widget_host")
+                       "heart_ble_address", "heart_ble_name", "heart_widget_host", "google_refresh_enc",
+                       "tracker_sheet_id", "tracker_sheet_title", "tracker_tab", "tracker_memory", "tracker_last_sync")
 
     def set_setting(self, key: str, value: Any) -> dict[str, Any]:
         self._clear_input_error()
@@ -1910,6 +1914,8 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, ObsMixin, UpdatesMixin, LevelsMi
             self._heart_attempt(event)
             if event["type"] == "run_end":
                 self._on_run_end(event)
+            elif event["type"] == "complete" and event.get("full") is False:
+                self._note_startpos_complete(key, event.get("start"))   # Tracker's StartPOS best
             elif event["type"] == "complete" and event.get("full") is not False:
                 self._announce(f"{self._level_display_name() or 'Level'} complete!", sound=True)
                 self._auto_clip("complete", 100.0, event.get("started_at"))
@@ -2795,6 +2801,42 @@ class WebApi:
 
     def get_heart(self, level_key: str = "") -> dict[str, Any]:
         return self._app.get_heart(level_key)
+
+    def get_tracker(self) -> dict[str, Any]:
+        return self._app.get_tracker()
+
+    def tracker_connect_google(self) -> dict[str, Any]:
+        return self._app.tracker_connect_google()
+
+    def tracker_cancel_sign_in(self) -> dict[str, Any]:
+        return self._app.tracker_cancel_sign_in()
+
+    def tracker_disconnect_google(self) -> dict[str, Any]:
+        return self._app.tracker_disconnect_google()
+
+    def tracker_create_sheet(self, title: str = "") -> dict[str, Any]:
+        return self._app.tracker_create_sheet(title)
+
+    def tracker_use_sheet(self, link: str, tab: str = "") -> dict[str, Any]:
+        return self._app.tracker_use_sheet(link, tab)
+
+    def tracker_pick_tab(self, tab: str) -> dict[str, Any]:
+        return self._app.tracker_pick_tab(tab)
+
+    def tracker_forget_sheet(self) -> dict[str, Any]:
+        return self._app.tracker_forget_sheet()
+
+    def tracker_open_sheet(self) -> dict[str, Any]:
+        return self._app.tracker_open_sheet()
+
+    def tracker_sync_now(self) -> dict[str, Any]:
+        return self._app.tracker_sync_now()
+
+    def tracker_preview(self) -> dict[str, Any]:
+        return self._app.tracker_preview()
+
+    def get_heart_history(self, level_key: str = "", span: str = "24h") -> dict[str, Any]:
+        return self._app.get_heart_history(level_key, span)
 
     def heart_accept(self, accepted: bool) -> dict[str, Any]:
         return self._app.heart_accept(accepted)

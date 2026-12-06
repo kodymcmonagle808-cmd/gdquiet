@@ -27,6 +27,11 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY || secrets.SUPABASE_ANON_KEY }}
         run: python -c "import json, os, re; from pathlib import Path; p = Path('app/supabase_config.py'); s = p.read_text(encoding='utf-8'); s = re.sub(r'^SUPABASE_URL = .*$', 'SUPABASE_URL = ' + json.dumps(os.environ.get('SUPABASE_URL', '').strip()), s, flags=re.M); s = re.sub(r'^SUPABASE_KEY = .*$', 'SUPABASE_KEY = ' + json.dumps(os.environ.get('SUPABASE_KEY', '').strip()), s, flags=re.M); p.write_text(s, encoding='utf-8'); print('Supabase configured:', bool(os.environ.get('SUPABASE_URL')) and bool(os.environ.get('SUPABASE_KEY')))"
+      - name: Bake Google settings for Tracker (Google Sheets)
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+        run: python -c "import json, os, re; from pathlib import Path; p = Path('app/google_config.py'); s = p.read_text(encoding='utf-8'); s = re.sub(r'^GOOGLE_CLIENT_ID = .*$', 'GOOGLE_CLIENT_ID = ' + json.dumps(os.environ.get('GOOGLE_CLIENT_ID', '').strip()), s, flags=re.M); s = re.sub(r'^GOOGLE_CLIENT_SECRET = .*$', 'GOOGLE_CLIENT_SECRET = ' + json.dumps(os.environ.get('GOOGLE_CLIENT_SECRET', '').strip()), s, flags=re.M); p.write_text(s, encoding='utf-8'); print('Google configured:', bool(os.environ.get('GOOGLE_CLIENT_ID')))"
       - run: python -m unittest discover -s tests -v
       # ---- The app: GDQuiet-App.zip, what the launcher downloads every release ----
       - name: Build the app (GDQuietApp.exe)

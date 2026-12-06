@@ -27,7 +27,10 @@ async function heartLoop() {
   clearTimeout(heartTimer);
   if (!$("view-heart").classList.contains("on")) return;
   try {
-    if (api() && api().get_heart && !pageHidden()) renderHeart(await api().get_heart(heartLevel));
+    if (api() && api().get_heart && !pageHidden()) {
+      renderHeart(await api().get_heart(heartLevel));
+      if (heartLast && heartLast.accepted) heartHistoryTick();
+    }
   } catch (_) {}
   heartTimer = setTimeout(heartLoop, pageHidden() ? 2000 : 1000);
 }
@@ -326,4 +329,222 @@ function heartBind() {
     heartCall((a) => a.heart_delete_local());
   });
   $("hr-withdraw").addEventListener("click", () => heartCall((a) => a.heart_accept(false)));
+  heartHistoryBind();
+}
+
+// ---- Heart rate: History and the picked level's charts (charts in app-charts.js) ----
+let heartSpan = "24h";
+let heartHistAt = 0;          // when the history was last asked for
+let heartHistAsked = "";      // and for what (level + range), to ask again on a change
+const hrTables = new Set();   // charts switched to their table
+const HR_SPAN_S = { "1h": 3600, "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400 };
+
+function hrMinutes(m) {
+  if (m === null || m === undefined) return "-";
+  if (m < 60) return `${Math.round(m)} min`;
+  const h = Math.floor(m / 60), r = Math.round(m % 60);
+  return r ? `${h} h ${r} min` : `${h} h`;
+}
+
+function hrTiles(id, tiles) {
+  const box = $(id);
+  box.textContent = "";
+  tiles.forEach(([k, v, unit, sub]) => {
+    const t = hrEl("div", undefined, "hr-tile");
+    t.appendChild(hrEl("div", k, "k"));
+    const val = hrEl("div", v === null || v === undefined ? "-" : String(v), "v");
+    if (unit && v !== null && v !== undefined && v !== "-") val.appendChild(hrEl("small", unit));
+    t.appendChild(val);
+    if (sub) t.appendChild(hrEl("div", sub, "s"));
+    box.appendChild(t);
+  });
+}
+
+// Draws a chart card, or its table when "Table" is on. Skips it when nothing changed.
+function hrCard(id, data, draw, table) {
+  const box = $(id);
+  const sig = JSON.stringify([data, hrTables.has(id), box.clientWidth]);
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  if (hrTables.has(id)) table(box);
+  else draw(box);
+}
+
+function hrDayLabel(day) {   // "2026-12-06" -> "Dec 6"
+  const [y, m, d] = day.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function hrLast30Days(daily) {
+  const by = new Map(daily.map((d) => [d.day, d]));
+  const out = [];
+  const now = new Date();
+  for (let i = 29; i >= 0; i--) {
+    const t = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+    const key = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
+    out.push(by.get(key) || { day: key, avg: null, max: null, level_minutes: 0, menu_minutes: 0, attempts: 0 });
+  }
+  return out;
+}
+
+function renderHeartHistory(hh) {
+  if (!hh || !hh.accepted) return;
+  document.querySelectorAll("#hr-spans button").forEach((b) => b.classList.toggle("on", b.dataset.span === hh.span));
+  const o = hh.overview || {};
+  const top = o.top || null;
+  hrTiles("hrh-tiles", [
+    ["Time tracked", hrMinutes(o.minutes), "", `${hrMinutes(o.level_minutes)} in levels`],
+    ["Attempts", o.attempts ?? "-", "", `in ${o.levels ?? 0} ${o.levels === 1 ? "level" : "levels"}`],
+    ["Levels beaten", o.levels_beaten ?? "-", "", `${o.completions ?? 0} ${o.completions === 1 ? "completion" : "completions"}`],
+    ["Highest BPM", top ? top.bpm : null, "BPM", top ? (top.level || "in menus") : ""],
+    ["Average in levels", o.playing_avg !== null && o.playing_avg !== undefined ? hrNum(o.playing_avg) : null, "BPM", ""],
+    ["Average in menus", o.menus_avg !== null && o.menus_avg !== undefined ? hrNum(o.menus_avg) : null, "BPM", ""],
+  ]);
+
+  // Heart rate over time: the line is red in levels and blue in menus.
+  const span = HR_SPAN_S[hh.span] || 86400;
+  const tl = hh.timeline || [];
+  const fmtAgo = (x) => new Date(Date.now() + x * 1000).toLocaleString(undefined,
+    span > 86400 ? { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" } : { hour: "2-digit", minute: "2-digit" });
+  chLegend($("hrh-timeline-legend"), [[CH_LEVEL, "In a level"], [CH_MENU, "Menus"]]);
+  hrCard("hrh-timeline", tl, (box) => {
+    const lvl = tl.map((p) => [p[0], p[1]]);
+    const menu = tl.map((p) => [p[0], p[2]]);
+    const ticks = { "1h": [[-3600, "1 hour ago", "start"], [-1800, "30 min"], [0, "now", "end"]],
+      "24h": [[-86400, "24 hours ago", "start"], [-43200, "12 hours"], [0, "now", "end"]],
+      "7d": [[-7 * 86400, "7 days ago", "start"], [-3.5 * 86400, "3.5 days"], [0, "now", "end"]],
+      "30d": [[-30 * 86400, "30 days ago", "start"], [-15 * 86400, "15 days"], [0, "now", "end"]] }[hh.span];
+    chLine(box, { label: "Heart rate over time", empty: "No heart rate in this time range yet.", xmin: -span, xmax: 0,
+      xTicks: ticks, gap: Math.max(30, span / 360 * 3), valueFmt: (v) => `${hrNum(v)} BPM`, xLabel: fmtAgo,
+      series: [{ name: "In a level", color: CH_LEVEL, points: lvl }, { name: "Menus", color: CH_MENU, points: menu }],
+      extra: (x) => { const p = tl.find((q) => q[0] === x); return p ? [`Peak: ${p[3]} BPM`] : []; } });
+  }, (box) => chTable(box, ["Time", "In a level (BPM)", "Menus (BPM)", "Peak BPM"],
+    tl.map((p) => [fmtAgo(p[0]), p[1] === null ? "-" : hrNum(p[1]), p[2] === null ? "-" : hrNum(p[2]), p[3]]), "No heart rate in this time range yet."));
+
+  const days = hrLast30Days(hh.daily || []);
+  const dayTicks = [[0, hrDayLabel(days[0].day), "start"], [15, hrDayLabel(days[15].day)], [29, hrDayLabel(days[29].day), "end"]];
+  chLegend($("hrh-daily-legend"), [[CH_LEVEL, "Average (line)"], [CH_LEVEL, "Peak (open dots)", true]]);
+  hrCard("hrh-daily", days, (box) => chLine(box, { label: "Average and peak BPM each day", empty: "No days with levels played yet.",
+    xmin: -0.5, xmax: 29.5, xTicks: dayTicks.map(([x, l, a]) => [x, l, a]), valueFmt: (v) => `${hrNum(v)} BPM`,
+    xLabel: (i) => hrDayLabel(days[i].day),
+    series: [{ name: "Average", color: CH_LEVEL, points: days.map((d, i) => [i, d.avg]) },
+      { name: "Peak", color: CH_LEVEL, points: days.map((d, i) => [i, d.max]), dots: true, hollow: true, line: false }],
+    extra: (i) => [`${days[i].attempts} ${days[i].attempts === 1 ? "attempt" : "attempts"}`] }),
+  (box) => chTable(box, ["Day", "Average BPM", "Peak BPM", "Attempts"],
+    days.filter((d) => d.avg !== null).map((d) => [hrDayLabel(d.day), hrNum(d.avg), d.max, d.attempts]), "No days with levels played yet."));
+
+  chLegend($("hrh-minutes-legend"), [[CH_LEVEL, "In a level"], [CH_MENU, "Menus"]]);
+  hrCard("hrh-minutes", days, (box) => chBars(box, { label: "Minutes played each day", empty: "Nothing recorded in the last 30 days.",
+    yFmt: (v) => `${v}`, xTicks: dayTicks.map(([x, l, a]) => [x + 0.5, l, a]),
+    series: [{ color: CH_LEVEL }, { color: CH_MENU }],
+    rows: days.map((d) => ({ values: [d.level_minutes, d.menu_minutes], tip: [hrDayLabel(d.day),
+      [CH_LEVEL, `In a level: ${hrMinutes(d.level_minutes)}`], [CH_MENU, `Menus: ${hrMinutes(d.menu_minutes)}`]] })) }),
+  (box) => chTable(box, ["Day", "In a level", "Menus"],
+    days.filter((d) => d.level_minutes || d.menu_minutes).map((d) => [hrDayLabel(d.day), hrMinutes(d.level_minutes), hrMinutes(d.menu_minutes)]),
+    "Nothing recorded in the last 30 days."));
+
+  const hist = hh.histogram || [];
+  chLegend($("hrh-hist-legend"), [[CH_LEVEL, "In a level"], [CH_MENU, "Menus"]]);
+  hrCard("hrh-hist", hist, (box) => {
+    const every = Math.max(1, Math.ceil(hist.length / 6));
+    chBars(box, { label: "Minutes at each heart rate", empty: "No heart rate recorded yet.", yFmt: (v) => `${v}`,
+      xTicks: hist.map((b, i) => [i + 0.5, String(b.from)]).filter((_t, i) => i % every === 0),
+      series: [{ color: CH_LEVEL }, { color: CH_MENU }],
+      rows: hist.map((b) => ({ values: [b.level_minutes, b.menu_minutes], tip: [`${b.from}-${b.to - 1} BPM`,
+        [CH_LEVEL, `In a level: ${hrMinutes(b.level_minutes)}`], [CH_MENU, `Menus: ${hrMinutes(b.menu_minutes)}`]] })) });
+  }, (box) => chTable(box, ["BPM", "In a level", "Menus"],
+    hist.map((b) => [`${b.from}-${b.to - 1}`, hrMinutes(b.level_minutes), hrMinutes(b.menu_minutes)]), "No heart rate recorded yet."));
+
+  const levels = hh.levels || [];
+  const chosen = hh.level ? hh.level.key : "";
+  chLegend($("hrh-compare-legend"), [[CH_LEVEL, "Average"], ["#eceff4", "Peak (tick)"]]);
+  hrCard("hrh-compare", [levels, chosen], (box) => chHBars(box, { empty: "Play a level with your heart rate on to compare levels.",
+    color: CH_LEVEL, markColor: "#eceff4",
+    rows: levels.filter((l) => l.avg_bpm !== null).map((l) => ({ label: l.name, value: l.avg_bpm, mark: l.max_bpm,
+      valueText: hrNum(l.avg_bpm), on: l.key === chosen,
+      tip: [l.name, `Average ${hrNum(l.avg_bpm)} BPM, peak ${hrNum(l.max_bpm)}`, `At deaths ${hrNum(l.death_bpm)} BPM`, `${l.attempts} attempts`],
+      onClick: () => { heartLevel = l.key; heartHistAt = 0; heartLoop(); } })) }),
+  (box) => chTable(box, ["Level", "Attempts", "Average BPM", "Peak BPM", "At deaths"],
+    levels.map((l) => [l.name, l.attempts, hrNum(l.avg_bpm), hrNum(l.max_bpm), hrNum(l.death_bpm)]), "No levels yet."));
+
+  renderHeartLevel(hh, levels);
+}
+
+function renderHeartLevel(hh, levels) {
+  const lv = hh.level;
+  $("hrl-section").hidden = !lv;
+  if (!lv) return;
+  const info = (heartLast && (heartLast.levels || []).find((l) => l.key === lv.key)) || levels.find((l) => l.key === lv.key);
+  $("hrl-title").textContent = info ? info.name : "Level";
+  const t = lv.totals || {};
+  hrTiles("hrl-tiles", [
+    ["Attempts", t.attempts ?? "-", "", `${hrMinutes(t.minutes)} played`],
+    ["Completions", t.completions ?? "-", "", ""],
+    ["Best from 0", t.best_pct !== null && t.best_pct !== undefined ? hrNum(t.best_pct, t.best_pct % 1 ? 1 : 0) : null, "%", ""],
+    ["Average BPM", t.avg_bpm !== null && t.avg_bpm !== undefined ? hrNum(t.avg_bpm) : null, "BPM", "in attempts"],
+    ["Peak BPM", t.max_bpm, "BPM", ""],
+    ["At deaths", t.death_bpm !== null && t.death_bpm !== undefined ? hrNum(t.death_bpm) : null, "BPM",
+      t.complete_bpm !== null && t.complete_bpm !== undefined ? `${hrNum(t.complete_bpm)} when you beat it` : ""],
+  ]);
+  const att = lv.attempts || [];
+  const when = (a) => new Date(a.ended * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  const result = (a) => (a.completed ? "Completed" : `Died at ${hrNum(a.peak_pct, a.peak_pct % 1 ? 1 : 0)}%`)
+    + (a.start_pct !== null && a.start_pct > 3 ? ` (from ${hrNum(a.start_pct)}%)` : "");
+  const n = att.length;
+  const ticksN = n > 1 ? [[0, "1", "start"], [n - 1, String(n), "end"]] : [[0, "1"]];
+
+  chLegend($("hrl-trend-legend"), [[CH_LEVEL, "Average (line)"], [CH_LEVEL, "Peak (open dots)", true]]);
+  hrCard("hrl-trend", att, (box) => chLine(box, { label: "Average and peak BPM in each attempt", empty: "No attempts with heart rate yet.",
+    xmin: n > 1 ? 0 : -1, xmax: n > 1 ? n - 1 : 1, xTicks: ticksN, valueFmt: (v) => `${hrNum(v)} BPM`,
+    xLabel: (i) => `Attempt ${i + 1} · ${when(att[i])}`,
+    series: [{ name: "Average", color: CH_LEVEL, points: att.map((a, i) => [i, a.avg_bpm]) },
+      { name: "Peak", color: CH_LEVEL, points: att.map((a, i) => [i, a.max_bpm]), dots: true, hollow: true, line: false }],
+    extra: (i) => [result(att[i])] }),
+  (box) => chTable(box, ["#", "When", "Result", "Average BPM", "Peak BPM", "At the end"],
+    att.map((a, i) => [i + 1, when(a), result(a), hrNum(a.avg_bpm), a.max_bpm, a.end_bpm]).reverse(), "No attempts with heart rate yet."));
+
+  chLegend($("hrl-reach-legend"), [[CH_LEVEL, "Died"], [CH_GOOD, "✓ Completed"]]);
+  hrCard("hrl-reach", att, (box) => chBars(box, { label: "How far each attempt got", empty: "No attempts yet.", ymax: 100,
+    yFmt: (v) => `${v}%`, xTicks: n > 1 ? [[0.5, "1", "start"], [n - 0.5, String(n), "end"]] : [],
+    series: [{ color: CH_LEVEL }],
+    rows: att.map((a, i) => ({ values: [a.completed ? 100 : (a.peak_pct || 0)], colors: [a.completed ? CH_GOOD : CH_LEVEL],
+      tip: [`Attempt ${i + 1} · ${when(a)}`, a.completed ? "✓ Completed" : result(a), `Average ${hrNum(a.avg_bpm)} BPM, peak ${hrNum(a.max_bpm)}`] })) }),
+  (box) => chTable(box, ["#", "When", "Result"], att.map((a, i) => [i + 1, when(a), a.completed ? "✓ Completed" : result(a)]).reverse(), "No attempts yet."));
+
+  const deaths = att.map((a, i) => ({ a, i })).filter(({ a }) => !a.completed && a.end_bpm !== null && a.peak_pct !== null);
+  hrCard("hrl-deaths", deaths.map(({ a }) => [a.peak_pct, a.end_bpm]), (box) => chScatter(box, {
+    label: "BPM at each death by where you died", empty: "No deaths with heart rate yet.", xmin: 0, xmax: 100,
+    xTicks: [[0, "0%", "start"], [25, "25%"], [50, "50%"], [75, "75%"], [100, "100%", "end"]],
+    points: deaths.map(({ a, i }) => ({ x: a.peak_pct, y: a.end_bpm, color: CH_LEVEL,
+      tip: [`Attempt ${i + 1} · ${when(a)}`, `Died at ${hrNum(a.peak_pct, a.peak_pct % 1 ? 1 : 0)}%`, `${a.end_bpm} BPM`] })) }),
+  (box) => chTable(box, ["#", "Died at", "BPM"], deaths.map(({ a, i }) => [i + 1, `${hrNum(a.peak_pct, a.peak_pct % 1 ? 1 : 0)}%`, a.end_bpm]).reverse(),
+    "No deaths with heart rate yet."));
+}
+
+async function heartHistoryTick() {
+  const asked = `${heartLevel}|${heartSpan}`;
+  if (asked === heartHistAsked && Date.now() - heartHistAt < 15000) return;
+  heartHistAt = Date.now();
+  heartHistAsked = asked;
+  try {
+    if (api() && api().get_heart_history) renderHeartHistory(await api().get_heart_history(heartLevel, heartSpan));
+  } catch (_) {}
+}
+
+function heartHistoryBind() {
+  document.querySelectorAll("#hr-spans button").forEach((b) => b.addEventListener("click", () => {
+    heartSpan = b.dataset.span;
+    heartHistAt = 0;
+    heartHistoryTick();
+  }));
+  document.querySelectorAll(".ch-tbl").forEach((b) => b.addEventListener("click", () => {
+    const id = b.dataset.chart;
+    if (hrTables.has(id)) hrTables.delete(id); else hrTables.add(id);
+    b.setAttribute("aria-pressed", String(hrTables.has(id)));
+    b.textContent = hrTables.has(id) ? "Chart" : "Table";
+    heartHistAt = 0;
+    heartHistAsked = "";
+    heartHistoryTick();
+  }));
+  window.addEventListener("resize", () => { heartHistAsked = ""; });
 }

@@ -633,6 +633,99 @@ class HeartRateStore:
                           "end_bpm": eb} for e, s, p, c, a, m, eb in attempts],
         }
 
+    # ---- history (the History part of the tab) ----
+
+    def timeline(self, seconds: float, now: float | None = None, points: int = 360) -> list[list[Any]]:
+        """[[seconds ago (negative), average BPM in levels, average BPM in menus, peak BPM], ...]
+        over `seconds`, in at most `points` steps (an average is None if there was none of it)."""
+        now = time.time() if now is None else now
+        step = max(1.0, seconds / points)
+        with self._lock:
+            rows = self._conn().execute(
+                "SELECT CAST((t - ?) / ? AS INTEGER) AS b, AVG(CASE WHEN playing = 1 THEN bpm END),"
+                " AVG(CASE WHEN playing = 0 THEN bpm END), MAX(bpm) FROM samples WHERE t >= ? GROUP BY b ORDER BY b",
+                (now - seconds, step, now - seconds),
+            ).fetchall()
+        r = lambda v: round(v, 1) if v is not None else None  # noqa: E731
+        return [[round(b * step - seconds + step / 2, 1), r(lvl), r(menu), mx] for b, lvl, menu, mx in rows]
+
+    def overview(self) -> dict[str, Any]:
+        """Totals over everything kept (60 days). Readings are stored about once a second."""
+        with self._lock:
+            db = self._conn()
+            s = db.execute(
+                "SELECT COUNT(*), SUM(playing), AVG(CASE WHEN playing = 1 THEN bpm END),"
+                " AVG(CASE WHEN playing = 0 THEN bpm END), MIN(t) FROM samples"
+            ).fetchone()
+            a = db.execute(
+                "SELECT COUNT(*), SUM(completed), COUNT(DISTINCT level), COUNT(DISTINCT CASE WHEN completed = 1 THEN level END)"
+                " FROM attempts"
+            ).fetchone()
+            top = db.execute("SELECT bpm, t, level FROM samples ORDER BY bpm DESC, t DESC LIMIT 1").fetchone()
+            name = None
+            if top and top[2]:
+                row = db.execute("SELECT name FROM attempts WHERE level = ? AND name != level ORDER BY ended DESC LIMIT 1",
+                                 (top[2],)).fetchone()
+                name = row[0] if row else None
+        n, playing, play_avg, menu_avg, first = s or (0, 0, None, None, None)
+        r = lambda v: round(v, 1) if isinstance(v, (int, float)) else None  # noqa: E731
+        return {
+            "minutes": round((n or 0) / 60, 1), "level_minutes": round((playing or 0) / 60, 1),
+            "playing_avg": r(play_avg), "menus_avg": r(menu_avg), "since": int(first) if first else None,
+            "attempts": a[0] if a else 0, "completions": int(a[1] or 0) if a else 0,
+            "levels": a[2] if a else 0, "levels_beaten": a[3] if a else 0,
+            "top": {"bpm": top[0], "at": int(top[1]), "level": name or (top[2] or None)} if top else None,
+        }
+
+    def daily(self, days: int = 30, now: float | None = None) -> list[dict[str, Any]]:
+        """Per day (this PC's time zone), the last `days` days: BPM in levels, minutes played."""
+        now = time.time() if now is None else now
+        with self._lock:
+            rows = self._conn().execute(
+                "SELECT date(t, 'unixepoch', 'localtime') AS d, AVG(CASE WHEN playing = 1 THEN bpm END),"
+                " MAX(CASE WHEN playing = 1 THEN bpm END), SUM(playing), COUNT(*) FROM samples WHERE t >= ?"
+                " GROUP BY d ORDER BY d", (now - days * 86400,),
+            ).fetchall()
+            att = dict(self._conn().execute(
+                "SELECT date(ended, 'unixepoch', 'localtime') AS d, COUNT(*) FROM attempts WHERE ended >= ? GROUP BY d",
+                (now - days * 86400,),
+            ).fetchall())
+        return [{"day": d, "avg": round(a, 1) if a is not None else None, "max": m,
+                 "level_minutes": round((p or 0) / 60, 1), "menu_minutes": round(((n or 0) - (p or 0)) / 60, 1),
+                 "attempts": att.get(d, 0)} for d, a, m, p, n in rows]
+
+    def histogram(self, width: int = 5) -> list[dict[str, Any]]:
+        """Minutes at each heart rate (`width`-BPM steps), in levels and in menus."""
+        with self._lock:
+            rows = self._conn().execute(
+                "SELECT CAST(bpm / ? AS INTEGER) AS b, SUM(playing), COUNT(*) FROM samples GROUP BY b ORDER BY b", (width,),
+            ).fetchall()
+        return [{"from": b * width, "to": b * width + width, "level_minutes": round((p or 0) / 60, 2),
+                 "menu_minutes": round(((n or 0) - (p or 0)) / 60, 2)} for b, p, n in rows]
+
+    def attempt_series(self, level: str, limit: int = 400) -> dict[str, Any]:
+        """Every attempt at a level, oldest first, and its totals."""
+        with self._lock:
+            db = self._conn()
+            rows = db.execute(
+                "SELECT ended, start_pct, peak_pct, completed, avg_bpm, max_bpm, end_bpm, full FROM"
+                " (SELECT * FROM attempts WHERE level = ? ORDER BY ended DESC LIMIT ?) ORDER BY ended", (level, limit),
+            ).fetchall()
+            t = db.execute(
+                "SELECT COUNT(*), SUM(completed), MAX(CASE WHEN full = 1 THEN peak_pct END), AVG(avg_bpm), MAX(max_bpm),"
+                " AVG(CASE WHEN completed = 0 THEN end_bpm END), AVG(CASE WHEN completed = 1 THEN end_bpm END),"
+                " SUM(ended - started) FROM attempts WHERE level = ?", (level,),
+            ).fetchone()
+        r = lambda v: round(v, 1) if isinstance(v, (int, float)) else None  # noqa: E731
+        return {
+            "attempts": [{"ended": int(e), "start_pct": s, "peak_pct": p, "completed": bool(c), "avg_bpm": a,
+                          "max_bpm": m, "end_bpm": eb, "full": None if f is None else bool(f)}
+                         for e, s, p, c, a, m, eb, f in rows],
+            "totals": {"attempts": t[0] or 0, "completions": int(t[1] or 0), "best_pct": t[2], "avg_bpm": r(t[3]),
+                       "max_bpm": t[4], "death_bpm": r(t[5]), "complete_bpm": r(t[6]),
+                       "minutes": round((t[7] or 0) / 60, 1)} if t else {},
+        }
+
     def summary_for_upload(self) -> dict[str, Any]:
         """What "Save online" sends: per-level summaries and BPM by %, no raw readings."""
         out = []

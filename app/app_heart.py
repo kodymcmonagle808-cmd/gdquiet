@@ -221,6 +221,40 @@ class HeartMixin(AppPart):
             state["store_error"] = str(exc)
         return state
 
+    HISTORY_SPANS = {"1h": 3600, "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400}
+    HISTORY_CACHE_S = 20.0   # the page asks every few seconds; these read up to 60 days of readings
+
+    def get_heart_history(self, level_key: str = "", span: str = "24h") -> dict[str, Any]:
+        """The History part of the Heart rate tab: totals, BPM over time, by day, by BPM,
+        levels compared, and the picked level's attempts."""
+        with self.cfg_lock:
+            if not self.cfg.get("heart_rate_accepted", False):
+                return {"accepted": False}
+        span = span if span in self.HISTORY_SPANS else "24h"
+        now = time.monotonic()
+        cache = getattr(self, "_heart_history_cache", None)
+        if cache and cache[0] == (level_key, span) and now - cache[1] < self.HISTORY_CACHE_S:
+            return cache[2]
+        store = self.heart_store
+        try:
+            levels = store.levels()
+            known = {lv["key"] for lv in levels}
+            chosen = level_key if level_key in known else (levels[0]["key"] if levels else "")
+            out: dict[str, Any] = {
+                "accepted": True, "span": span,
+                "overview": store.overview(),
+                "timeline": store.timeline(self.HISTORY_SPANS[span]),
+                "daily": store.daily(30),
+                "histogram": store.histogram(5),
+                "levels": [{k: lv[k] for k in ("key", "name", "attempts", "avg_bpm", "max_bpm", "death_bpm")}
+                           for lv in levels[:12]],
+                "level": {"key": chosen, **store.attempt_series(chosen)} if chosen else None,
+            }
+        except Exception as exc:
+            out = {"accepted": True, "span": span, "store_error": str(exc)}
+        self._heart_history_cache = ((level_key, span), now, out)
+        return out
+
     def heart_accept(self, accepted: bool) -> dict[str, Any]:
         with self.cfg_lock:
             self.cfg["heart_rate_accepted"] = bool(accepted)
@@ -303,6 +337,7 @@ class HeartMixin(AppPart):
         """Delete every heart-rate reading and attempt kept on this PC."""
         try:
             self.heart_store.delete_all()
+            self._heart_history_cache = None
             self._footer_message = "Deleted all heart-rate data on this PC."
         except Exception as exc:
             self._footer_message = f"Couldn't delete the heart-rate data: {exc}"

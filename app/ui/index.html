@@ -62,6 +62,10 @@
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13.5S2 10 2 5.8A3 3 0 0 1 8 4.4a3 3 0 0 1 6 1.4C14 10 8 13.5 8 13.5z"/><path d="M3.5 8h2l1-1.5 1.5 3 1-1.5h3.5"/></svg>
         <span>Heart rate <span class="beta-tag">Beta</span></span>
       </button>
+      <button type="button" data-page="tracker">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="12" height="12" rx="1.5"/><path d="M2 6h12M2 10h12M6.5 2v12"/></svg>
+        <span>Tracker</span>
+      </button>
       <button type="button" data-page="processing">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 12.5l3.5-4 3 2.5 5.5-7"/><path d="M1.5 14.5h13"/></svg>
         <span>Processing</span>
@@ -779,6 +783,129 @@
               </div>
             </div>
           </div>
+
+          <!-- History: everything kept on this PC (60 days). -->
+          <div class="panel-group hr-history">
+            <div class="panel-title hr-hist-title">History
+              <div class="hr-spans" id="hr-spans" role="group" aria-label="Time range">
+                <button type="button" data-span="1h">1 hour</button><button type="button" data-span="24h" class="on">24 hours</button><button type="button" data-span="7d">7 days</button><button type="button" data-span="30d">30 days</button>
+              </div>
+            </div>
+            <div class="panel pad">
+              <div class="hr-tiles hr-tiles6" id="hrh-tiles"></div>
+              <div class="hr-cards">
+              <div class="hr-card wide">
+                <div class="hr-card-head"><div><span class="t">Heart rate over time</span><span class="d">Average for each moment, with your peak. Shaded: in a level.</span></div><button type="button" class="ch-tbl" data-chart="hrh-timeline" aria-pressed="false">Table</button></div>
+                <div class="hr-cbox" id="hrh-timeline"></div>
+                <div class="ch-legend" id="hrh-timeline-legend"></div>
+              </div>
+              <div class="hr-card">
+                <div class="hr-card-head"><div><span class="t">Each day</span><span class="d">Average and peak BPM while in levels, last 30 days.</span></div><button type="button" class="ch-tbl" data-chart="hrh-daily" aria-pressed="false">Table</button></div>
+                <div class="hr-cbox" id="hrh-daily"></div>
+                <div class="ch-legend" id="hrh-daily-legend"></div>
+              </div>
+              <div class="hr-card">
+                <div class="hr-card-head"><div><span class="t">Time played each day</span><span class="d">Minutes with your heart rate on, last 30 days.</span></div><button type="button" class="ch-tbl" data-chart="hrh-minutes" aria-pressed="false">Table</button></div>
+                <div class="hr-cbox" id="hrh-minutes"></div>
+                <div class="ch-legend" id="hrh-minutes-legend"></div>
+              </div>
+              <div class="hr-card">
+                <div class="hr-card-head"><div><span class="t">Time at each heart rate</span><span class="d">Minutes at each BPM (5 BPM steps).</span></div><button type="button" class="ch-tbl" data-chart="hrh-hist" aria-pressed="false">Table</button></div>
+                <div class="hr-cbox" id="hrh-hist"></div>
+                <div class="ch-legend" id="hrh-hist-legend"></div>
+              </div>
+              <div class="hr-card">
+                <div class="hr-card-head"><div><span class="t">Levels compared</span><span class="d">Average BPM in attempts; the tick is your peak. Click one to see it below.</span></div><button type="button" class="ch-tbl" data-chart="hrh-compare" aria-pressed="false">Table</button></div>
+                <div class="hr-cbox" id="hrh-compare"></div>
+                <div class="ch-legend" id="hrh-compare-legend"></div>
+              </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel-group hr-history" id="hrl-section" hidden>
+            <div class="panel-title" id="hrl-title">Level</div>
+            <div class="panel pad">
+              <div class="hr-tiles hr-tiles6" id="hrl-tiles"></div>
+              <div class="hr-cards">
+              <div class="hr-card wide">
+                <div class="hr-card-head"><div><span class="t">Every attempt</span><span class="d">Average and peak BPM in each attempt, oldest first.</span></div><button type="button" class="ch-tbl" data-chart="hrl-trend" aria-pressed="false">Table</button></div>
+                <div class="hr-cbox" id="hrl-trend"></div>
+                <div class="ch-legend" id="hrl-trend-legend"></div>
+              </div>
+              <div class="hr-card">
+                <div class="hr-card-head"><div><span class="t">How far each attempt got</span><span class="d">The % each attempt reached.</span></div><button type="button" class="ch-tbl" data-chart="hrl-reach" aria-pressed="false">Table</button></div>
+                <div class="hr-cbox" id="hrl-reach"></div>
+                <div class="ch-legend" id="hrl-reach-legend"></div>
+              </div>
+              <div class="hr-card">
+                <div class="hr-card-head"><div><span class="t">Heart rate when you died</span><span class="d">Your BPM at each death, by where you died.</span></div><button type="button" class="ch-tbl" data-chart="hrl-deaths" aria-pressed="false">Table</button></div>
+                <div class="hr-cbox" id="hrl-deaths"></div>
+              </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="view" id="view-tracker">
+        <div class="page-head">
+          <div class="head-meta"><h1>Tracker</h1><span class="cap-note">Your levels in a Google Sheet</span></div>
+          <span class="saved"><span class="saved-txt">Saved</span></span>
+        </div>
+        <div class="cols-cap">
+          <div class="stack">
+            <div class="panel-group">
+              <div class="panel-title">Google Sheets</div>
+              <div class="panel pad-rows">
+                <div class="togrow"><div><span>Keep my sheet updated</span><span class="sub-desc">GD Quiet fills in your levels: name, best from 0, start-position best, attempts and difficulty. Off until you turn it on.</span></div>
+                  <button type="button" class="toggle" data-bool-key="tracker_enabled" aria-label="Keep my sheet updated"></button></div>
+                <div class="tk-step" id="tk-google"></div>
+                <div class="tk-step" id="tk-sheet"></div>
+                <div class="tk-step" id="tk-sync"></div>
+                <div class="tk-status" id="tk-status" role="status"></div>
+              </div>
+            </div>
+            <div class="panel-group">
+              <div class="panel-title">Last changes</div>
+              <div class="panel pad"><div class="tk-changes" id="tk-changes"></div></div>
+            </div>
+          </div>
+          <div class="stack">
+            <div class="panel-group">
+              <div class="panel-title">What it fills in</div>
+              <div class="panel pad-rows">
+                <div class="togrow"><div><span>Best from 0</span><span class="sub-desc">Your best % from the start. Only ever goes up: a higher number you typed stays.</span></div>
+                  <button type="button" class="toggle" data-bool-key="tracker_fill_best" aria-label="Best from 0"></button></div>
+                <div class="togrow"><div><span>StartPOS best</span><span class="sub-desc">The lowest % you've reached 100 from with a start position, like "34-100". Practice runs from a checkpoint count too.</span></div>
+                  <button type="button" class="toggle" data-bool-key="tracker_fill_startpos" aria-label="StartPOS best"></button></div>
+                <div class="togrow"><div><span>Attempts</span><span class="sub-desc">Geometry Dash's own count when game memory reads it; otherwise GD Quiet adds its new attempts to the number in your sheet.</span></div>
+                  <button type="button" class="toggle" data-bool-key="tracker_fill_attempts" aria-label="Attempts"></button></div>
+                <div class="togrow"><div><span>Difficulty</span><span class="sub-desc">Only filled in when it's empty, so your own pick stays.</span></div>
+                  <button type="button" class="toggle" data-bool-key="tracker_fill_difficulty" aria-label="Difficulty"></button></div>
+              </div>
+            </div>
+            <div class="panel-group">
+              <div class="panel-title">Adding levels</div>
+              <div class="panel pad-rows">
+                <div class="setrow"><span class="l">Which levels get a row<span class="sub-desc">Levels already in your sheet are always kept up to date.</span></span>
+                  <div class="val"><div class="select-sm"><select class="inp" id="tk-add" aria-label="Which levels get a row">
+                    <option value="played">Every level I've played</option><option value="demons">Demons only</option><option value="beaten">Only levels I've beaten</option><option value="none">None (only update rows I added)</option>
+                  </select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg></div></div><span></span></div>
+                <div class="setrow"><span class="l">When to update<span class="sub-desc">Only when something changed.</span></span>
+                  <div class="val"><div class="select-sm"><select class="inp" id="tk-when" aria-label="When to update">
+                    <option value="after_level">After I leave a level</option><option value="every_10">Every 10 minutes</option><option value="manual">Only when I press Sync now</option>
+                  </select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg></div></div><span></span></div>
+              </div>
+            </div>
+            <div class="panel-group">
+              <div class="panel-title">What it never changes</div>
+              <div class="panel pad tk-note">
+                <p>GD Quiet only writes the Level, Best from 0, StartPOS best, Attempts and Difficulty columns, and adds new rows under your last level. It never deletes rows, never lowers a number, and leaves Status, Rated, links, notes and every other column alone.</p>
+                <p>GD Quiet can edit spreadsheets in your Google account only to do this, only while connected. Nothing about your sheets goes to GD Quiet's developer. Disconnect any time here, or in your Google account's security settings.</p>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -1330,7 +1457,9 @@
 <script src="app-state.js"></script>
 <script src="app-events.js"></script>
 <script src="app-loops.js"></script>
+<script src="app-charts.js"></script>
 <script src="app-heart.js"></script>
+<script src="app-tracker.js"></script>
 <script src="app-start.js"></script>
 </body>
 </html>

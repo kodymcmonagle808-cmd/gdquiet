@@ -25,6 +25,7 @@ function showPage(page) {
   });
   if (page === "processing") perfLoop();
   if (page === "heart") heartLoop();
+  if (page === "tracker") trackerLoop();
   if (page === "mixer") mixerLoop();
   if (page === "obs") requestAnimationFrame(ovScale);
   if (latestState) renderOverlay(latestState); // load or unload the preview right away
