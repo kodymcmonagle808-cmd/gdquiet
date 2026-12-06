@@ -17,11 +17,10 @@ from typing import Any, Callable
 
 import online_api
 
-APP_VERSION = "6.8.0"
+APP_VERSION = "6.9.0"
 PATCH_NOTES = """
-- New: "Send crash reports" in Settings (off unless you turn it on). If GD Quiet crashes, it tells the developer what broke so it can be fixed faster. No settings, levels or anything about you.
-- GD Quiet now runs on a newer version of Python, so it starts faster and gets security fixes
-- Behind the scenes: GD Quiet's code is split into smaller parts, to make future bugs less likely
+- New: Tracker tab. Keeps your levels up to date in a Google Sheet (best from 0, start-position best, attempts, difficulty). Make a sheet from the template or connect one you already have. Off until you turn it on.
+- Heart rate (beta): a new History section with lots more charts (heart rate over time, each day, time at each BPM, levels compared) and charts for each level (every attempt, how far each got, BPM when you died)
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
