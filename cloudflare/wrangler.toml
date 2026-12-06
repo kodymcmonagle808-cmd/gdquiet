@@ -20,3 +20,5 @@ bucket_name = "gdquiet-files"
 #   REPORT_SALT   random text for hashing reporters' addresses (rate limiting only)
 #   PUBLISH_KEY   lets the release workflow push the release list and files
 #   GITHUB_TOKEN  optional: a read-only token raises GitHub's limit for the release list
+#   ADMIN_KEY     opens /admin (the developer dashboard)
+#   INSTATUS_KEY  optional: an Instatus API key (dashboard.instatus.com/developer), lets /admin post incidents

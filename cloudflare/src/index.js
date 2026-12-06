@@ -18,6 +18,9 @@ import { HEART_PAGE_HTML } from "./heart_page.js";
 //                              or the developer has flagged it on /admin (a bug the server can't see)
 //   GET  /v1/status            the parts flagged right now, with their messages
 //   GET/POST /v1/admin/status  read / set those flags (Bearer ADMIN_KEY)
+//   GET  /v1/admin/instatus    the Instatus page's components and open incidents      } Bearer ADMIN_KEY; passed on to
+//   POST /v1/admin/instatus/incident             post an incident                    } Instatus's API with the
+//   POST /v1/admin/instatus/incident/<id>/update post an update (or resolve it)      } INSTATUS_KEY secret
 //
 //   POST /v1/admin/releases    the release workflow pushes GitHub's release list  } Bearer
 //   PUT  /v1/admin/file/<sha>  the release workflow uploads a release file         } PUBLISH_KEY
@@ -67,6 +70,10 @@ async function route(request, env, ctx) {
   if (path === "/v1/status" && method === "GET") return publicStatus(env);
   if (path === "/v1/admin/status" && method === "GET") return adminStatus(request, env);
   if (path === "/v1/admin/status" && method === "POST") return setStatus(request, env);
+  if (path === "/v1/admin/instatus" && method === "GET") return instatusOverview(request, env);
+  if (path === "/v1/admin/instatus/incident" && method === "POST") return instatusIncident(request, env, "");
+  c = path.match(/^\/v1\/admin\/instatus\/incident\/([A-Za-z0-9_-]{5,60})\/update$/);
+  if (c && method === "POST") return instatusIncident(request, env, c[1]);
   if (path === "/v1/releases" && method === "GET") return releasesResponse(url, env, ctx, false);
   if (path === "/v1/releases/latest" && method === "GET") return releasesResponse(url, env, ctx, true);
 
@@ -673,6 +680,92 @@ async function setStatus(request, env) {
       .bind(id, status, message, now).run();
   }
   return adminStatus(request, env);
+}
+
+// ---------------------------------------------------------------- Instatus
+
+const INSTATUS_API = "https://api.instatus.com";
+const INCIDENT_STATUSES = ["INVESTIGATING", "IDENTIFIED", "MONITORING", "RESOLVED"];
+const IMPACTS = ["OPERATIONAL", "UNDERMAINTENANCE", "DEGRADEDPERFORMANCE", "PARTIALOUTAGE", "MAJOROUTAGE"];
+let instatusPageId = "";
+
+async function instatusCall(env, method, path, body) {
+  const resp = await fetch(INSTATUS_API + path, {
+    method,
+    headers: { "Authorization": `Bearer ${env.INSTATUS_KEY}`, "Content-Type": "application/json", "User-Agent": "GDQuiet-API" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await resp.text();
+  if (!resp.ok) throw new Error(`Instatus said ${resp.status}: ${text.slice(0, 200)}`);
+  return text ? JSON.parse(text) : null;
+}
+
+async function instatusPage(env) {
+  if (env.INSTATUS_PAGE_ID) return env.INSTATUS_PAGE_ID;
+  if (!instatusPageId) {
+    const pages = await instatusCall(env, "GET", "/v2/pages");
+    if (!Array.isArray(pages) || !pages.length) throw new Error("No status page found for this Instatus key.");
+    instatusPageId = String(pages[0].id);
+  }
+  return instatusPageId;
+}
+
+// Instatus's example times look like "2020-09-12 05:38:47.998" (UTC).
+const instatusTime = () => new Date().toISOString().replace("T", " ").replace("Z", "");
+
+async function instatusOverview(request, env) {
+  if (!(await isAdmin(request, env))) return json({ error: "unauthorized" }, 401);
+  if (!env.INSTATUS_KEY) return json({ configured: false });
+  try {
+    const page = await instatusPage(env);
+    const [components, incidents] = await Promise.all([
+      instatusCall(env, "GET", `/v2/${page}/components?per_page=100`),
+      instatusCall(env, "GET", `/v1/${page}/incidents?per_page=20`),
+    ]);
+    return json({
+      configured: true,
+      components: (components || []).map((x) => ({ id: x.id, name: x.name, status: x.status })),
+      incidents: (incidents || []).map((i) => ({
+        id: i.id, name: i.name, status: i.status, started: i.started, resolved: i.resolved || null,
+        components: (i.components || []).map((x) => x.id || x),
+        updates: (i.updates || []).map((u) => ({ status: u.status, message: u.message, started: u.started || u.createdAt })),
+      })),
+    }, 200, { "Cache-Control": "no-store" });
+  } catch (exc) {
+    return json({ configured: true, error: String(exc.message || exc) }, 502);
+  }
+}
+
+async function instatusIncident(request, env, incidentId) {
+  if (!(await isAdmin(request, env))) return json({ error: "unauthorized" }, 401);
+  if (!env.INSTATUS_KEY) return json({ error: "Instatus isn't set up (no INSTATUS_KEY)." }, 400);
+  let body;
+  try {
+    body = await request.json();
+  } catch (_) {
+    return json({ error: "bad json" }, 400);
+  }
+  const clean = (v, n) => String(v || "").replace(/[\u0000-\u0008\u000b-\u001f]+/g, " ").trim().slice(0, n);
+  const name = clean(body.name, 120);
+  const message = clean(body.message, 2000);
+  const status = String(body.status || "");
+  const statuses = (Array.isArray(body.statuses) ? body.statuses : [])
+    .filter((x) => x && typeof x.id === "string" && IMPACTS.includes(x.status))
+    .map((x) => ({ id: x.id.slice(0, 60), status: x.status }));
+  if (!message || !INCIDENT_STATUSES.includes(status) || (!incidentId && !name)) {
+    return json({ error: "A title (for a new incident), a message and a status are needed." }, 400);
+  }
+  const payload = { message, status, notify: Boolean(body.notify), started: instatusTime(),
+                    components: statuses.map((x) => x.id), statuses };
+  try {
+    const page = await instatusPage(env);
+    const result = incidentId
+      ? await instatusCall(env, "POST", `/v1/${page}/incidents/${incidentId}/incident-updates`, payload)
+      : await instatusCall(env, "POST", `/v1/${page}/incidents`, { name, ...payload });
+    return json({ ok: true, id: result && (result.id || (result.incident && result.incident.id)) || incidentId });
+  } catch (exc) {
+    return json({ error: String(exc.message || exc) }, 502);
+  }
 }
 
 async function health(env) {

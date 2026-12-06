@@ -54,6 +54,18 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
   .pill.working { background:rgba(79,194,116,.16); color:#7fd69b; }
   .pill.problems { background:rgba(227,173,72,.18); color:#e8c27a; }
   .pill.down { background:rgba(236,111,105,.18); color:#f09a95; }
+  textarea { width:100%; min-height:70px; background:#121316; border:1px solid var(--line); border-radius:var(--r); color:var(--ink); padding:8px 10px; font:inherit; resize:vertical; }
+  .is-form { display:grid; gap:10px; }
+  .is-form label { color:var(--muted); font-size:12px; display:block; margin-bottom:4px; }
+  .is-comps { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:6px 16px; }
+  .is-comp { display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:13px; }
+  .is-comp select, .is-form select { height:30px; background:#121316; border:1px solid var(--line); border-radius:var(--r); color:var(--ink); font:inherit; padding:0 6px; }
+  .is-inc { border-top:1px solid var(--line); padding-top:12px; margin-top:12px; }
+  .is-inc h3 { margin:0 0 4px; color:var(--ink); font-size:14px; }
+  .ok-msg { color:#7fd69b; margin-top:8px; min-height:20px; }
+  .check { display:flex; align-items:center; gap:8px; color:var(--body); }
+  .check input { width:auto; height:auto; }
+  .ok-msg:empty, .err:empty { display:none; }
   @media (max-width: 900px) { .tiles { grid-template-columns:repeat(2, 1fr); } .grid2 { grid-template-columns:1fr; } }
 </style>
 </head>
@@ -77,6 +89,9 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
     <div class="panel" style="margin-bottom:16px"><h2>Status <span style="color:var(--muted);font-weight:400">(flag a part with a bug: its Instatus monitor URL then reports it down until you set it back to Working)</span></h2>
       <table class="flags" id="t-flags"></table>
       <div class="err" id="flags-err" role="alert"></div></div>
+
+    <div class="panel" style="margin-bottom:16px"><h2>Instatus incidents <span style="color:var(--muted);font-weight:400">(posted to your public status page)</span></h2>
+      <div id="is-box"></div></div>
 
     <div class="tiles" id="tiles"></div>
 
@@ -127,7 +142,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
   function flags(d) {
     const t = $("t-flags"); t.textContent = "";
     const head = el("tr");
-    ["Part", "Now", "Set to", "Message players see", "", "Instatus monitor URL"].forEach((h) => head.appendChild(el("th", h)));
+    ["Part", "Now", "Set to", "Note (for you)", "", "Instatus monitor URL"].forEach((h) => head.appendChild(el("th", h)));
     t.appendChild(head);
     d.components.forEach((c) => {
       const tr = el("tr");
@@ -150,6 +165,91 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       tr.appendChild(el("td", location.origin + "/health/" + c.id, "url"));
       t.appendChild(tr);
     });
+  }
+
+  const INC = { INVESTIGATING: "Investigating", IDENTIFIED: "Identified", MONITORING: "Monitoring", RESOLVED: "Resolved" };
+  const IMPACT = { "": "Not affected", DEGRADEDPERFORMANCE: "Degraded performance", PARTIALOUTAGE: "Partial outage",
+                   MAJOROUTAGE: "Major outage", UNDERMAINTENANCE: "Under maintenance", OPERATIONAL: "Operational" };
+
+  function selectOf(map, value, keys) {
+    const sel = el("select");
+    (keys || Object.keys(map)).forEach((k) => { const o = el("option", map[k]); o.value = k; if (k === value) o.selected = true; sel.appendChild(o); });
+    return sel;
+  }
+
+  function field(label, input) { const d = el("div"); d.appendChild(el("label", label)); d.appendChild(input); return d; }
+
+  // Per component, how it's affected. Returns a function giving Instatus's "statuses" list.
+  function impacts(box, comps, keys, start) {
+    const grid = el("div", undefined, "is-comps"), sels = [];
+    comps.forEach((c) => {
+      const row = el("div", undefined, "is-comp"); row.appendChild(el("span", c.name));
+      const sel = selectOf(IMPACT, start ? start(c) : "", keys); row.appendChild(sel); grid.appendChild(row); sels.push([c, sel]);
+    });
+    box.appendChild(field("Affected parts", grid));
+    return () => sels.filter(([, sel]) => sel.value).map(([c, sel]) => ({ id: c.id, status: sel.value }));
+  }
+
+  function postButton(text, box, send) {
+    const row = el("div", undefined, "row"), b = el("button", text), out = el("div", "", "ok-msg"), err = el("div", "", "err");
+    b.type = "button";
+    b.addEventListener("click", async () => {
+      b.disabled = true; out.textContent = ""; err.textContent = "";
+      try { const r = await send(); if (r.error) throw new Error(r.error); out.textContent = "Posted to Instatus."; setTimeout(loadInstatus, 1200); }
+      catch (e) { err.textContent = String(e.message || e); b.disabled = false; }
+    });
+    row.appendChild(b); box.appendChild(row); box.appendChild(out); box.appendChild(err);
+  }
+
+  async function loadInstatus() {
+    const box = $("is-box"); box.textContent = "";
+    let d;
+    try { d = await api("/v1/admin/instatus"); } catch (e) { box.appendChild(el("div", String(e.message || e), "err")); return; }
+    if (!d.configured) { box.appendChild(el("p", "Not set up yet: the server needs your Instatus API key (INSTATUS_KEY).", "sub")); return; }
+    if (d.error) { box.appendChild(el("div", d.error, "err")); return; }
+    const comps = d.components || [];
+    const byId = Object.fromEntries(comps.map((c) => [c.id, c]));
+
+    // New incident.
+    const form = el("div", undefined, "is-form");
+    const title = el("input"); title.maxLength = 120; title.placeholder = "e.g. Screen reading misses the % on some screens";
+    const msg = el("textarea"); msg.maxLength = 2000; msg.placeholder = "What players should know: what's wrong, who it affects, what to do for now.";
+    const st = selectOf(INC, "INVESTIGATING", ["INVESTIGATING", "IDENTIFIED", "MONITORING"]);
+    form.appendChild(field("Title", title)); form.appendChild(field("Message", msg)); form.appendChild(field("Status", st));
+    const getImpacts = impacts(form, comps, ["", "DEGRADEDPERFORMANCE", "PARTIALOUTAGE", "MAJOROUTAGE", "UNDERMAINTENANCE"]);
+    const notify = el("label", undefined, "check"); const nb = el("input"); nb.type = "checkbox"; notify.appendChild(nb); notify.appendChild(el("span", "Email/notify subscribers"));
+    form.appendChild(notify);
+    postButton("Post new incident", form, () => apiPost("/v1/admin/instatus/incident",
+      { name: title.value, message: msg.value, status: st.value, notify: nb.checked, statuses: getImpacts() }));
+    box.appendChild(form);
+
+    // Open incidents: post an update or resolve.
+    const incidents = d.incidents || [];
+    const open = incidents.filter((i) => i.status !== "RESOLVED");
+    open.forEach((i) => {
+      const wrap = el("div", undefined, "is-inc is-form");
+      wrap.appendChild(el("h3", i.name + "  ·  " + (INC[i.status] || i.status)));
+      const last = (i.updates || [])[0];
+      if (last) wrap.appendChild(el("div", "Last update: " + last.message, "note"));
+      const um = el("textarea"); um.maxLength = 2000; um.placeholder = "Update for players (e.g. Fixed in 6.7.1: update GD Quiet.)";
+      const us = selectOf(INC, "IDENTIFIED");
+      wrap.appendChild(field("Update", um)); wrap.appendChild(field("Status", us));
+      const parts = (i.components || []).map((id) => byId[id]).filter(Boolean);
+      const getUpd = impacts(wrap, parts, ["", "OPERATIONAL", "DEGRADEDPERFORMANCE", "PARTIALOUTAGE", "MAJOROUTAGE", "UNDERMAINTENANCE"], (c) => c.status || "");
+      postButton("Post update", wrap, () => {
+        // Resolving puts every affected part back to Operational.
+        const statuses = us.value === "RESOLVED" ? parts.map((c) => ({ id: c.id, status: "OPERATIONAL" })) : getUpd();
+        return apiPost("/v1/admin/instatus/incident/" + encodeURIComponent(i.id) + "/update",
+          { message: um.value || (us.value === "RESOLVED" ? "This has been fixed." : ""), status: us.value, notify: false, statuses });
+      });
+      box.appendChild(wrap);
+    });
+    const done = incidents.filter((i) => i.status === "RESOLVED").slice(0, 5);
+    if (done.length) {
+      const wrap = el("div", undefined, "is-inc"); wrap.appendChild(el("h3", "Recently resolved"));
+      done.forEach((i) => wrap.appendChild(el("div", i.name + (i.resolved ? "  ·  " + new Date(i.resolved).toLocaleDateString() : ""), "note")));
+      box.appendChild(wrap);
+    }
   }
 
   function el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
@@ -228,6 +328,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
   async function load() {
     const [d, st] = await Promise.all([api("/v1/admin/summary"), api("/v1/admin/status")]);
     flags(st);
+    loadInstatus();
     $("as-of").textContent = "Opt-in lag stats and reports · as of " + when(d.now);
     tiles(d.totals || {});
     lineChart("chart-cpu", d.daily.filter((r) => r.cpu !== null).map((r) => ({ x: r.day, y: r.cpu, n: r.installs })), "% of a core", 1);
