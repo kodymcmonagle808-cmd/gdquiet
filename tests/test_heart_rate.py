@@ -222,6 +222,39 @@ class WidgetTests(unittest.TestCase):
             store.close()
 
 
+
+class WidgetSpeedTests(unittest.TestCase):
+    def test_read_fast_but_saved_once_a_second(self) -> None:
+        self.assertLessEqual(hr.WidgetHeartRate.READ_S, 0.25)
+        self.assertLessEqual(hr.READER_POLL_S, 0.25)
+        values = iter(range(60, 200))
+
+        class Page:
+            def evaluate(self, js):
+                return next(values, 199)
+
+            def close(self):
+                pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = hr.HeartRateStore(Path(tmp) / "hr.db")
+            mon = hr.HeartRateMonitor(store, lambda: ("widget", "https://x.example/w"), lambda: True,
+                                      lambda: ("", "", None, False), open_page=lambda url: Page())
+            with patch.object(hr.WidgetHeartRate, "READ_S", 0.05), patch.object(hr, "READER_POLL_S", 0.05):
+                mon.start()
+                time.sleep(2.2)
+                mon.stop()
+                time.sleep(0.2)
+            rows = store.recent(60)
+            self.assertGreaterEqual(len(rows), 2)
+            self.assertLessEqual(len(rows), 3)            # ~40 readings came in: saved once a second
+            store.close()
+
+    def test_run_web_app_turns_off_hidden_page_throttling(self) -> None:
+        src = (APP_DIR / "web_ui.py").read_text(encoding="utf-8")
+        self.assertIn("--disable-background-timer-throttling", src)
+        self.assertIn("__gdqHrEl", hr.WIDGET_READ_JS)     # remembers where the number is
+
 class AppTests(unittest.TestCase):
     def test_terms_first_then_local_only_until_save_online(self) -> None:
         web_ui, app, done = make_app()

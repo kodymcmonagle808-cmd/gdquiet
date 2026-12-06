@@ -5643,6 +5643,15 @@ def run_web_app() -> None:
     if window is not None:
         app.attach_window(window)
 
+    # A hidden page (the heart-rate widget link) has its timers slowed to once a second
+    # by WebView2, so a widget's number reached GD Quiet up to a second late (and the
+    # page was only read that often). Off for GD Quiet's pages: its own window already
+    # slows its loops while hidden (see pageHidden in app.js).
+    flags = "--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows"
+    existing = os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "")
+    if "--disable-background-timer-throttling" not in existing:
+        os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = f"{existing} {flags}".strip()
+
     storage = str(app_data_dir() / "webview")
     try:
         webview.start(

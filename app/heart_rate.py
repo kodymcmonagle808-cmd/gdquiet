@@ -45,6 +45,8 @@ SCOPE = "data:heart_rate:read"
 CLIENT_ID = os.environ.get("GDQUIET_PULSOID_CLIENT_ID", "84b8ca7b-f064-4525-bb0a-3a4307fc7a6b")
 
 POLL_S = 1.0                 # Pulsoid's docs: once per 500 ms is reasonable; once a second is plenty
+READER_POLL_S = 0.25         # how often a Bluetooth monitor's or widget's latest reading is picked up
+STORE_EVERY_S = 1.0          # readings are saved at most once a second (shown on screen as they come)
 STALE_S = 8.0                # a reading older than this: the monitor isn't sending
 KEEP_DAYS = 60               # readings kept on this PC
 TIMEOUT_S = 6.0
@@ -301,9 +303,13 @@ class BluetoothHeartRate:
 # frames too. A number much smaller than the page's biggest text (a "max 140" in
 # the corner while the main number shows "--") doesn't count. Numbers drawn on a
 # canvas can't be read.
+#
+# It runs 4 times a second, so the element found is remembered: most reads only look
+# at that one element, and the whole page is searched again every 8th read (2 s) or
+# as soon as that element stops showing a heart rate.
 WIDGET_READ_JS = r"""
 (function () {
-  var best = null, bestSize = -1, biggest = 0;
+  var best = null, bestSize = -1, biggest = 0, bestEl = null;
   function shown(el) {
     for (var e = el; e && e.nodeType === 1; e = e.parentElement) {
       var s = getComputedStyle(e);
@@ -333,11 +339,22 @@ WIDGET_READ_JS = r"""
       var v = parseInt(m[1], 10);
       if (v < 30 || v > 250 || !shown(el)) continue;
       var size = parseFloat(getComputedStyle(el).fontSize) || 0;
-      if (size > bestSize) { best = v; bestSize = size; }
+      if (size > bestSize) { best = v; bestSize = size; bestEl = el; }
+    }
+  }
+  var n = (window.__gdqHrReads = (window.__gdqHrReads || 0) + 1);
+  var known = window.__gdqHrEl;
+  if (known && n % 8 !== 0 && known.isConnected) {
+    var km = /^(\d{2,3})(\s*bpm)?$/i.exec(own(known));
+    if (km) {
+      var kv = parseInt(km[1], 10);
+      if (kv >= 30 && kv <= 250 && shown(known)) return kv;
     }
   }
   visit(document, 0);
-  return best !== null && bestSize >= biggest * 0.6 ? best : null;
+  var found = best !== null && bestSize >= biggest * 0.6 ? best : null;
+  window.__gdqHrEl = found === null ? null : bestEl;
+  return found;
 })()
 """
 
@@ -372,7 +389,7 @@ class WidgetHeartRate:
     a hidden pywebview window with no access to GD Quiet).
     """
 
-    READ_S = 1.0
+    READ_S = 0.25            # the page is read 4 times a second (was once: up to 2 s behind)
     RELOAD_AFTER_S = 90.0     # nothing shown for this long: reload the page
     NO_DATA_AFTER_S = 15.0
 
@@ -714,6 +731,7 @@ class HeartRateMonitor:
         # readings stored at Pulsoid's time missed the attempts timed on this PC. A reading
         # counts as new when measured_at changes, and is timed when it arrives here.
         pulsoid_seen = 0.0     # this PC's time when measured_at last changed (0: not yet)
+        last_stored = 0.0      # when a Bluetooth or widget reading was last saved
         while not self._stop.is_set():
             if time.time() - self._pruned_at > 3600:
                 # Also while it's switched off: readings older than 60 days go either way.
@@ -741,14 +759,14 @@ class HeartRateMonitor:
                 self.message = "" if fresh else (ble.message or "No reading from your heart-rate monitor for a while.")
                 if reading is not None:
                     self.bpm, self.measured_at = reading
-                if fresh and reading is not None and reading[1] > last_measured:
-                    last_measured = reading[1]
+                if fresh and reading is not None and reading[1] > last_measured                         and reading[1] - last_stored >= STORE_EVERY_S:
+                    last_measured = last_stored = reading[1]
                     try:
                         level, _name, pct, playing = self._get_context()
                         self.store.add_sample(reading[1], reading[0], level, pct, playing)
                     except Exception as exc:
                         self._note("Heart rate: couldn't store a reading: %s", exc)
-                self._stop.wait(POLL_S)
+                self._stop.wait(READER_POLL_S)
                 continue
             token = value
             try:
