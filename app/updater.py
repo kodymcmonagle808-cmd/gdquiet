@@ -17,10 +17,9 @@ from typing import Any, Callable
 
 import online_api
 
-APP_VERSION = "6.7.0"
+APP_VERSION = "6.7.1"
 PATCH_NOTES = """
-- GD Quiet's update server moved to gdquiet-api.plugtopower.com. Updates, reports and "Save online" now use the new address
-- The launcher is updated to use the new address
+- OBS auto-clips now keep your original footage for Pointercrate and AREDL: clips cut from the Replay Buffer are saved as a copy and OBS's untouched replay is kept (ending in "(raw)"), and a recording GD Quiet started is kept whenever you got a new best or beat the level
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
