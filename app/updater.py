@@ -17,9 +17,11 @@ from typing import Any, Callable
 
 import online_api
 
-APP_VERSION = "6.7.3"
+APP_VERSION = "6.8.0"
 PATCH_NOTES = """
-- Heart rate (beta): your OBS widget link's heart rate now shows within about half a second (it could be up to 2 seconds behind)
+- New: "Send crash reports" in Settings (off unless you turn it on). If GD Quiet crashes, it tells the developer what broke so it can be fixed faster. No settings, levels or anything about you.
+- GD Quiet now runs on a newer version of Python, so it starts faster and gets security fixes
+- Behind the scenes: GD Quiet's code is split into smaller parts, to make future bugs less likely
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
