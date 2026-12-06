@@ -61,3 +61,5 @@ curl -s -X POST -H "Authorization: Bearer $K" -H "Content-Type: application/json
 - Version numbers: the middle number never reaches 10. When it would, bump the
   first number instead and reset the middle one to 0 (for example, after 6.9.x
   comes 7.0.0, not 6.10.0).
+- Shortcuts: "P-C" means commit and push the changes. "PCR" means commit,
+  push, and make a new release the same way as previous releases.
