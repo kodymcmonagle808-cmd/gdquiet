@@ -54,7 +54,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 # Raise this whenever this file changes: GD Quiet replaces an older launcher with the new one.
-LAUNCHER_VERSION = 7
+LAUNCHER_VERSION = 8
 
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=30"
@@ -84,6 +84,12 @@ MAX_APP_BYTES = 300 * 1024 * 1024
 APP_WINDOW_TITLE = "GD Quiet"   # the app's main window
 APP_OPEN_WAIT_S = 20.0
 FAILED_NOTICE_S = 2.5
+# Moving the app folder can fail for a moment right after GD Quiet closes or the
+# update is unpacked (Windows Defender scanning the new exe, a process finishing):
+# it's tried again for this long before giving up.
+SWAP_RETRY_S = 20.0
+LOG_FILE = "launcher.log"
+LOG_MAX_BYTES = 64 * 1024
 # Share of the bar for each step: download up to DOWNLOADED, installing up to
 # INSTALLED, then OPEN_START..100% while GD Quiet starts.
 DOWNLOADED = 0.80
@@ -353,6 +359,37 @@ def extract_zip(zip_path: Path, dest: Path, version: str) -> Path:
     return dest
 
 
+def log_line(text: str) -> None:
+    """One line in launcher.log (in %LOCALAPPDATA%, GDQuiet folder; kept small), so a
+    failed update says why. Copy diagnostics in GD Quiet includes it."""
+    try:
+        path = data_dir() / LOG_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        old = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+        if len(old) > LOG_MAX_BYTES:
+            old = old[-LOG_MAX_BYTES // 2:]
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        path.write_text(old + f"{stamp} launcher {LAUNCHER_VERSION}: {text}\n", encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _rename_retrying(src: Path, dst: Path, timeout_s: float | None = None) -> None:
+    """Rename, trying again for a while if Windows says something's using it."""
+    deadline = time.monotonic() + (SWAP_RETRY_S if timeout_s is None else timeout_s)
+    delay = 0.25
+    while True:
+        try:
+            src.rename(dst)
+            return
+        except OSError as exc:
+            if time.monotonic() + delay > deadline:
+                raise
+            log_line(f"{src.name} is busy ({exc.__class__.__name__}), trying again")
+            time.sleep(delay)
+            delay = min(2.0, delay * 2)
+
+
 def swap_in(new_folder: Path, live: Path) -> None:
     """Replace the live app folder with `new_folder`; the old one is restored on failure."""
     old = live.with_name(live.name + ".old")
@@ -360,14 +397,14 @@ def swap_in(new_folder: Path, live: Path) -> None:
     had_live = live.exists()
     if had_live:
         try:
-            live.rename(old)
+            _rename_retrying(live, old)
         except OSError as exc:
-            raise LaunchError("GD Quiet is still running, so it couldn't be updated.") from exc
+            raise LaunchError(f"GD Quiet's folder was still in use, so it couldn't be updated ({exc}).") from exc
     try:
-        new_folder.rename(live)
+        _rename_retrying(new_folder, live)
     except OSError as exc:
         if had_live:
-            old.rename(live)
+            _rename_retrying(old, live, timeout_s=60.0)
         raise LaunchError(f"Couldn't put the update in place: {exc}") from exc
     shutil.rmtree(old, ignore_errors=True)
 
@@ -643,11 +680,14 @@ class Updater:
                 self.status = f"Updating to {update['version']}"
                 self.detail = ""
                 self.downloading = True
+                log_line(f"updating {installed or 'nothing'} -> {update['version']}")
                 try:
                     install_update(update, self.base, self._progress, self._unpacking)
+                    log_line(f"updated to {update['version']}")
                 except Exception as exc:
                     self.problem = str(exc)
                     self.failed = True
+                    log_line(f"update to {update['version']} failed: {exc}")
             version = read_version(live)
             if self.launch is not None and version is not None:
                 if self.failed and self.shown:

@@ -12,6 +12,7 @@ import time
 import urllib.error
 import urllib.request
 from copy import deepcopy
+from pathlib import Path
 from typing import Any
 
 import psutil
@@ -122,6 +123,12 @@ class TelemetryMixin(AppPart):
                 sections["Game memory"] = ["  " + line for line in self.get_memory_report().splitlines()]
             except Exception as exc:
                 sections["Game memory"] = [f"  (unavailable: {exc})"]
+        try:   # what the launcher did last (updates that failed say why here)
+            local = os.environ.get("LOCALAPPDATA") or ""
+            text = (Path(local) / "GDQuiet" / "launcher.log").read_text(encoding="utf-8", errors="replace")
+            sections["Launcher"] = ["  " + scrub_paths(line) for line in text.splitlines()[-25:]]
+        except OSError:
+            pass
         return build_report(APP_VERSION, cfg_copy, extra, sections)
 
     # ---- Opt-in lag stats ----

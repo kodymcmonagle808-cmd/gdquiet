@@ -17,9 +17,10 @@ from typing import Any, Callable
 
 import online_api
 
-APP_VERSION = "6.10.0"
+APP_VERSION = "6.10.1"
 PATCH_NOTES = """
-- New: choose which tabs show on the left (Settings > Sidebar). Hidden tabs keep working; Overview and Settings always show.
+- Fixed: installing an update could fail and reopen the old version if Windows (for example antivirus) kept GD Quiet's folder busy for a moment. It now waits and tries again.
+- Copy diagnostics now includes what the launcher did last, so a failed update says why
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
