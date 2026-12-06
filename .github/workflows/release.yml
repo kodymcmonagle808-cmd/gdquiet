@@ -251,7 +251,7 @@ jobs:
           # The permanent installer release is old: past the newest 100 it would drop out
           # of the list, and the helper would delete its file. Always add it by its tag.
           if gh api "repos/$REPO/releases/tags/installer" > installer-release.json 2>/dev/null; then
-            jq -s '(.[0] + [.[1]]) | unique_by(.id)' out/releases.json installer-release.json > releases-all.json && mv releases-all.json out/releases.json
+            jq -s '.[0] as $list | .[1] as $inst | if ($list | map(.id) | index($inst.id)) then $list else $list + [$inst] end' out/releases.json installer-release.json > releases-all.json && mv releases-all.json out/releases.json
           fi
           curl -sS --fail-with-body --retry 3 -X POST \
             -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" \

@@ -61,7 +61,8 @@ class WorkflowTests(unittest.TestCase):
         for name in ("cloudflare-sync.yml", "release.yml"):
             text = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
             self.assertIn('releases/tags/installer', text, name)
-            self.assertIn("unique_by(.id)", text, name)
+            self.assertNotIn("unique_by", text, name)        # it sorted the list oldest first
+            self.assertIn("index($inst.id)", text, name)
 
 
 class ReportTests(unittest.TestCase):

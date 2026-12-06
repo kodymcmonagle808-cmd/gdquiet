@@ -145,6 +145,13 @@ function trimRelease(r) {
 }
 
 /** The release list, kept in D1 (one row). */
+/** Newest first, whatever order the list came in: the app and launcher read the first
+ *  ones as the newest (a list pushed oldest first offered no updates at all). */
+function newestFirst(releases) {
+  const when = (r) => Date.parse((r && (r.created_at || r.published_at)) || "") || 0;   // GitHub's own order
+  return releases.slice().sort((a, b) => when(b) - when(a));
+}
+
 async function saveReleaseCache(env, releases, pushed) {
   let list = releases.map(trimRelease);
   let body = JSON.stringify(list);
@@ -183,14 +190,14 @@ async function releaseList(env, ctx) {
   const now = Math.floor(Date.now() / 1000);
   const fresh = cached && cached.pushed ? PUSHED_FRESH_S : RELEASES_FRESH_S;
   if (cached && Array.isArray(cached.releases) && now - (cached.at || 0) < fresh) {
-    return cached.releases;
+    return newestFirst(cached.releases);
   }
   try {
     const releases = (await fetchGithubReleases(env)).filter((r) => r && !r.draft);
     ctx.waitUntil(saveReleaseCache(env, releases, false));
-    return releases.map(trimRelease);
+    return newestFirst(releases.map(trimRelease));
   } catch (err) {
-    if (cached && Array.isArray(cached.releases)) return cached.releases;   // GitHub down or rate-limited
+    if (cached && Array.isArray(cached.releases)) return newestFirst(cached.releases);   // GitHub down or rate-limited
     throw err;
   }
 }
