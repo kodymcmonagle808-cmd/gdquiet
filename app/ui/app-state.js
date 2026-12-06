@@ -524,15 +524,15 @@ function renderSidebarTabs(cfg) {
     const page = b.dataset.page;
     const label = page === "apps" ? "Apps to mute" : (b.querySelector("span") || b).firstChild.textContent.trim();
     const row = document.createElement("div");
-    row.className = "togrow";
+    row.className = "side-row" + (hidden.has(page) ? " off" : "");
     const text = document.createElement("div");
     const name = document.createElement("span");
     name.textContent = label;
     text.appendChild(name);
     if (page === "levels") {
       const note = document.createElement("span");
-      note.className = "sub-desc";
-      note.textContent = "Only shows while level detection is on.";
+      note.className = "side-note";
+      note.textContent = "Needs level detection on";
       text.appendChild(note);
     }
     const tog = document.createElement("button");
@@ -543,6 +543,7 @@ function renderSidebarTabs(cfg) {
       const next = new Set(sideHidden((latestState && latestState.cfg) || {}));
       if (next.has(page)) next.delete(page); else next.add(page);
       tog.classList.toggle("on", !next.has(page));
+      row.classList.toggle("off", next.has(page));
       await mutate((a) => a.set_setting("hidden_tabs", [...next]));
       flashSaved();
     });
