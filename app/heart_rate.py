@@ -580,7 +580,10 @@ class HeartRateStore:
         The best % only counts runs from the start (a start position's 100% isn't a best)."""
         with self._lock:
             rows = self._conn().execute(
-                "SELECT level, MAX(name), COUNT(*), AVG(avg_bpm), MAX(max_bpm),"
+                # The name of the latest attempt that had one (MAX(name) picked "id:123",
+                # stored while the name wasn't known yet, over "Bloodbath").
+                "SELECT level, COALESCE((SELECT a2.name FROM attempts a2 WHERE a2.level = attempts.level"
+                " AND a2.name != a2.level ORDER BY a2.ended DESC LIMIT 1), MAX(name)), COUNT(*), AVG(avg_bpm), MAX(max_bpm),"
                 " AVG(CASE WHEN completed = 0 THEN end_bpm END), MAX(ended), MAX(CASE WHEN full = 1 THEN peak_pct END)"
                 " FROM attempts GROUP BY level ORDER BY MAX(ended) DESC"
             ).fetchall()
@@ -595,9 +598,11 @@ class HeartRateStore:
         with self._lock:
             db = self._conn()
             by_pct = db.execute(
-                "SELECT CAST(pct / ? AS INTEGER) AS b, AVG(bpm), MAX(bpm), COUNT(*) FROM samples"
-                " WHERE level = ? AND playing = 1 AND pct IS NOT NULL AND pct >= 0 AND pct <= 100"
-                " GROUP BY b ORDER BY b", (bucket, level),
+                # 100% goes in the last group (it was a group of its own that nothing
+                # drew: the moment you beat the level was left out).
+                "SELECT MIN(CAST(pct / ? AS INTEGER), CAST(99.9999 / ? AS INTEGER)) AS b, AVG(bpm), MAX(bpm), COUNT(*)"
+                " FROM samples WHERE level = ? AND playing = 1 AND pct IS NOT NULL AND pct >= 0 AND pct <= 100"
+                " GROUP BY b ORDER BY b", (bucket, bucket, level),
             ).fetchall()
             attempts = db.execute(
                 "SELECT ended, start_pct, peak_pct, completed, avg_bpm, max_bpm, end_bpm FROM attempts"

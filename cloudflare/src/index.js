@@ -111,6 +111,14 @@ async function fetchGithubReleases(env) {
   if (!resp.ok) throw new Error(`GitHub ${resp.status}`);
   const data = await resp.json();
   if (!Array.isArray(data)) throw new Error("GitHub sent something unexpected");
+  // The permanent installer release is old: past the first 100 releases it would be
+  // missing, and its file pruned from R2. Asked for by its tag.
+  if (!data.some((r) => r && r.tag_name === "installer")) {
+    try {
+      const one = await fetch(`https://api.github.com/repos/${REPO}/releases/tags/installer`, { headers });
+      if (one.ok) data.push(await one.json());
+    } catch (_) { /* the list without it */ }
+  }
   return data;
 }
 
@@ -377,6 +385,9 @@ const STATS_PER_HOUR_PER_IP = 40;   // a few PCs behind one address is fine
 const STATS_KEEP_DAYS = 90;
 
 function num(v, lo, hi) {
+  // Missing stays missing: Number(null) is 0, which stored FPS 0 for everyone
+  // without game memory reading (and MIN(fps_low) showed 0).
+  if (v === null || v === undefined || v === "" || typeof v === "boolean") return null;
   const n = Number(v);
   return Number.isFinite(n) && n >= lo && n <= hi ? n : null;
 }
@@ -422,6 +433,7 @@ async function lagStats(request, env) {
 
 const HEART_MAX_BYTES = 64 * 1024;
 const HEART_SAVES_PER_HOUR = 30;
+const HEART_UPDATE_GAP_S = 60;      // one update of the same copy a minute
 
 function randomHex(bytes) {
   return [...crypto.getRandomValues(new Uint8Array(bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -429,7 +441,7 @@ function randomHex(bytes) {
 
 /** Only the fields the page shows, as numbers and short text. */
 function cleanHeart(summary) {
-  const n = (v, lo, hi) => { const x = Number(v); return Number.isFinite(x) && x >= lo && x <= hi ? Math.round(x * 10) / 10 : null; };
+  const n = (v, lo, hi) => { if (v === null || v === undefined || v === "" || typeof v === "boolean") return null; const x = Number(v); return Number.isFinite(x) && x >= lo && x <= hi ? Math.round(x * 10) / 10 : null; };
   const levels = Array.isArray(summary && summary.levels) ? summary.levels.slice(0, 100) : [];
   return {
     saved_at: Math.floor(Date.now() / 1000),
@@ -456,8 +468,10 @@ async function heartSave(request, env) {
   const body = JSON.stringify(cleanHeart(d.summary));
   // Updating an existing copy needs its key.
   if (typeof d.id === "string" && /^[0-9a-f]{20}$/.test(d.id) && typeof d.key === "string") {
-    const row = await env.DB.prepare("SELECT key_hash FROM heart_saves WHERE id = ?").bind(d.id).first();
+    const row = await env.DB.prepare("SELECT key_hash, updated_at FROM heart_saves WHERE id = ?").bind(d.id).first();
     if (row && row.key_hash === (await sha256Hex(d.key))) {
+      // Updating doesn't add a row, so the hourly limit above never counted it.
+      if (row.updated_at > now - HEART_UPDATE_GAP_S) return json({ error: "too many saves, try again later" }, 429);
       await env.DB.prepare("UPDATE heart_saves SET body = ?, updated_at = ?, sender = ? WHERE id = ?")
         .bind(body, now, sender, d.id).run();
       return json({ ok: true, id: d.id });
@@ -621,7 +635,7 @@ async function uploadFile(sha, request, env) {
 // The parts of GD Quiet on the status page. `checks`: which of health()'s automatic
 // checks also count for that part (the rest only change when flagged on /admin).
 export const COMPONENTS = [
-  ["download-link", "Download link", ["files"]],
+  ["download-link", "Download link", ["installer"]],
   ["main-page", "Main page", []],
   ["windows-app", "Windows app", []],
   ["discord-sync", "Discord sign-in & level sync", []],
@@ -661,8 +675,11 @@ async function componentHealth(id, env) {
   const status = flag && flag.status !== "working" ? flag.status : checksOk ? "working" : "down";
   const message = flag && flag.status !== "working" ? flag.message : checksOk ? "" : "An automatic check failed.";
   const ok = status === "working";
+  // Only "down" answers 503. Instatus only knows up/down: "problems" (a part that works
+  // but has a bug) answering 503 made it open its own "... is down" incident on top of
+  // the one posted for the bug. The posted incident says what's wrong.
   return json({ ok, component: id, name: part[1], status, message, checks, updated_at: flag ? flag.updated_at : null },
-              ok ? 200 : 503, { "Cache-Control": "no-store" });
+              status === "down" ? 503 : 200, { "Cache-Control": "no-store" });
 }
 
 async function publicStatus(env) {
@@ -742,10 +759,15 @@ async function instatusOverview(request, env) {
   if (!env.INSTATUS_KEY) return json({ configured: false });
   try {
     const page = await instatusPage(env);
-    const [components, incidents] = await Promise.all([
+    // Open incidents however old (the newest 20 alone dropped older open ones, which
+    // then couldn't be updated or resolved here), plus the latest few resolved.
+    const [components, open, recent] = await Promise.all([
       instatusCall(env, "GET", `/v2/${page}/components?per_page=100`),
-      instatusCall(env, "GET", `/v1/${page}/incidents?per_page=20`),
+      instatusCall(env, "GET", `/v1/${page}/incidents?per_page=100&status=INVESTIGATING,IDENTIFIED,MONITORING`),
+      instatusCall(env, "GET", `/v1/${page}/incidents?per_page=10`),
     ]);
+    const seen = new Set();
+    const incidents = [...(open || []), ...(recent || [])].filter((i) => i && !seen.has(i.id) && seen.add(i.id));
     return json({
       configured: true,
       components: (components || []).map((x) => ({ id: x.id, name: x.name, status: x.status })),
@@ -811,11 +833,17 @@ async function health(env) {
     const asset = best && (best.assets || []).find((a) => a && a.name === "GDQuiet-App.zip");
     const digest = String(asset && asset.digest || "").toLowerCase();
     checks.files = digest.startsWith("sha256:") && (await env.FILES.head(`assets/${digest.slice(7)}`)) ? "ok" : "failing";
+    // The download link (plugtopower.com/gdquiet) serves the permanent installer.
+    const inst = releases.find((r) => r && r.tag_name === "installer");
+    const setup = inst && (inst.assets || []).find((a) => a && a.name === "GDQuiet-Setup.exe");
+    const sd = String(setup && setup.digest || "").toLowerCase();
+    checks.installer = sd.startsWith("sha256:") && (await env.FILES.head(`assets/${sd.slice(7)}`)) ? "ok" : "failing";
   } catch (_) {
     checks.releases = checks.releases || "failing";
     checks.files = "failing";
   }
-  const ok = Object.values(checks).every((v) => v === "ok");
+  // The installer has its own monitor (/health/download-link): not part of "ok" here.
+  const ok = Object.entries(checks).every(([k, v]) => k === "installer" || v === "ok");
   return json({ ok, latest, checks }, ok ? 200 : 503, { "Cache-Control": "no-store" });
 }
 

@@ -294,6 +294,22 @@ def fit_report(text: str, max_bytes: int) -> str:
     return head.decode("utf-8", "ignore") + note.format(cut_kb) + tail.decode("utf-8", "ignore")
 
 
+def fit_report_for_json(text: str, max_bytes: int) -> str:
+    """fit_report, measured the way the report is sent: inside JSON, where every
+    newline and quote takes 2 bytes and other characters up to 6. Sized as plain
+    text, a report with a big levels list still came to over the server's 200 KB."""
+    import json as _json
+
+    budget = max_bytes
+    for _ in range(6):
+        fitted = fit_report(text, budget)
+        size = len(_json.dumps(fitted).encode("utf-8"))
+        if size <= max_bytes:
+            return fitted
+        budget = max(1024, budget - (size - max_bytes) - 1024)
+    return fit_report(text, max(1024, budget // 2))
+
+
 def hotkey_problem(spec: Any, purpose: str) -> str:
     """Why a hotkey can't be used ("" if it's fine). `purpose` is "deafen" or "watch"."""
     if not isinstance(spec, dict) or "vk" not in spec:
@@ -2722,7 +2738,7 @@ class GDQuietWebApp:
         # The log can name the Discord account ("Signed in as ..."): not needed to fix
         # anything. The whole rest of the line goes ("J. Smith" kept "Smith." before).
         text = re.sub(r"Signed in as [^\r\n]*", "Signed in as (name removed).", text)
-        text = fit_report(text, self.REPORT_MAX_BYTES)
+        text = fit_report_for_json(text, self.REPORT_MAX_BYTES)
         try:
             result = online_api.post_json(
                 online_api.REPORT_URL,
@@ -4368,7 +4384,9 @@ class GDQuietWebApp:
 
     def _heart_attempt(self, event: dict[str, Any]) -> None:
         """An attempt ended (died, restarted or completed): store its heart rate."""
-        if event.get("type") not in ("run_end", "complete") or not self._heart_on() or self.heart.live_bpm is None:
+        # (Not gated on a live reading at this moment: a Bluetooth blip or a widget reloading
+        # right at the death dropped the whole attempt. add_attempt needs readings in it.)
+        if event.get("type") not in ("run_end", "complete") or not self._heart_on():
             return
         if event.get("type") == "run_end" and event.get("completed"):
             return   # saved when it was completed: this is just leaving the endscreen (not a death)
@@ -4414,7 +4432,9 @@ class GDQuietWebApp:
             state["session"] = self.heart_store.session(self.heart.started_at)
             levels = self.heart_store.levels()
             state["levels"] = levels
-            chosen = level_key or (levels[0]["key"] if levels else "")
+            known = {lv["key"] for lv in levels}
+            # A level picked before its data was deleted isn't shown (an empty panel stayed).
+            chosen = level_key if level_key in known else (levels[0]["key"] if levels else "")
             state["level"] = {"key": chosen, **self.heart_store.level_detail(chosen)} if chosen else None
         except Exception as exc:
             state["store_error"] = str(exc)
@@ -4616,9 +4636,10 @@ class GDQuietWebApp:
             pass
         fps_avg = fps_low = None
         try:
-            in_level = [fps for _t, fps, playing in self.perf.snapshot().get("history", []) if playing]
-            if in_level:
-                fps_avg, fps_low = round(sum(in_level) / len(in_level), 1), round(min(in_level), 1)
+            # Since the last summary, in levels, with Geometry Dash the active window (Windows
+            # slows a game in the background: alt-tabbing showed as lag). The Processing tab's
+            # history only reached back 3 of the 5 minutes, and counted background time.
+            fps_avg, fps_low = self.perf.take_lag_window()
         except Exception:
             pass
         with self.cfg_lock:

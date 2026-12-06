@@ -315,6 +315,15 @@ def compute_region_rect(
 
     Returns None when the region dict is not a recognised kind.
     """
+    try:
+        return _region_rect(region, target_process)
+    except (KeyError, TypeError, ValueError, OverflowError):
+        # A damaged region (hand-edited, or synced from another PC): read the usual
+        # spot instead. It raised here, and the watcher restarted every second.
+        return None
+
+
+def _region_rect(region: dict[str, Any], target_process: str) -> tuple[dict[str, int] | None, str] | None:
     kind = region.get("kind")
     if kind == "window_rel":
         proc = str(region.get("process") or target_process or "geometrydash.exe")

@@ -28,7 +28,9 @@ curl -s -X POST -H "Authorization: Bearer $K" -H "Content-Type: application/json
 # Update or resolve (status RESOLVED + the parts back to OPERATIONAL):
 curl -s -X POST -H "Authorization: Bearer $K" -H "Content-Type: application/json" $B/v1/admin/instatus/incident/<incident id>/update \
   -d '{"message":"...","status":"RESOLVED","notify":false,"statuses":[{"id":"<component id>","status":"OPERATIONAL"}]}'
-# Also flag the part, so its /health/<part> monitor shows it (working | problems | down):
+# Also flag the part (working | problems | down). Only "down" makes its /health/<part>
+# monitor report it down (Instatus then opens its own "is down" incident): use it only
+# when the part doesn't work at all. A bug in a part that works is "problems".
 curl -s -X POST -H "Authorization: Bearer $K" -H "Content-Type: application/json" $B/v1/admin/status \
   -d '{"component":"screen-reading","status":"problems","message":"..."}'
 ```

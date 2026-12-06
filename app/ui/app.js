@@ -3472,12 +3472,14 @@
     const heart = $("hr-heart");
     heart.classList.toggle("live", live && h.enabled);
     if (live) heart.style.setProperty("--beat", `${(60 / Math.max(30, h.bpm)).toFixed(2)}s`);
-    const ble = h.source !== "pulsoid";
-    const ready = ble ? !!(h.device && h.device.address) : h.connected;
-    const words = { off: ready ? "Switched off" : (ble ? "Pick your monitor" : "Not connected"),
-                    connecting: ble ? (h.message || "Connecting to your monitor...") : "Connecting to Pulsoid...",
-                    live: ble ? "Live over Bluetooth" : "Live from Pulsoid", lost: h.message || "Monitor disconnected",
-                    no_data: h.message || "No heart rate from Pulsoid", error: h.message || "Can't reach Pulsoid", auth: h.message || "Connect again" };
+    // Each source in its own words (a widget link said "Live over Bluetooth").
+    const src = h.source === "pulsoid" ? "pulsoid" : h.source === "widget" ? "widget" : "bluetooth";
+    const ready = src === "bluetooth" ? !!(h.device && h.device.address) : src === "widget" ? !!(h.widget && h.widget.set) : h.connected;
+    const words = { off: ready ? "Switched off" : ({ bluetooth: "Pick your monitor", widget: "Paste your widget link", pulsoid: "Not connected" })[src],
+                    connecting: src === "pulsoid" ? "Connecting to Pulsoid..." : (h.message || (src === "widget" ? "Opening your widget link..." : "Connecting to your monitor...")),
+                    live: ({ bluetooth: "Live over Bluetooth", widget: "Live from your widget link", pulsoid: "Live from Pulsoid" })[src],
+                    lost: h.message || (src === "widget" ? "Your widget isn't showing a heart rate" : "Monitor disconnected"),
+                    no_data: h.message || "No heart rate right now", error: h.message || "Can't reach Pulsoid", auth: h.message || "Connect again" };
     const st = $("hr-status");
     st.textContent = h.enabled || h.status !== "off" ? words[h.status] || "" : words.off;
     st.classList.toggle("bad", ["error", "auth", "no_data", "lost"].includes(h.status));

@@ -184,7 +184,7 @@ async function refresh(){
       if(lastAlert!==null&&alert.id!==lastAlert&&alert.text)showToast(String(alert.text));
       lastAlert=alert.id;
     }
-    // Heart rate (Heart rate tab, beta): only when it's on and Pulsoid is sending.
+    // Heart rate (Heart rate tab, beta): only when it's on and a reading is fresh.
     const bpm=Number.isFinite(data.bpm)&&data.bpm>0?Math.round(data.bpm):null;
     byId('bpm').hidden=bpm===null;
     if(bpm!==null){byId('bpm-text').textContent=String(bpm);byId('bpm').style.setProperty('--beat',`${(60/Math.max(30,bpm)).toFixed(2)}s`);}
@@ -201,6 +201,7 @@ async function refresh(){
     byId('state-text').textContent=data.muted?(typeof data.state_word==='string'&&data.state_word?data.state_word:'Muted'):(!watching?'Paused':'Clear');
     byId('error').style.display='none';
   }catch(error){
+    byId('bpm').hidden=true;   // no frozen heart rate on stream while GD Quiet is gone
     byId('error').textContent='GD Quiet is not responding. Check that the OBS overlay is enabled in the app.';
     byId('error').style.display='block';
     byId('state').className='state paused';

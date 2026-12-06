@@ -35,6 +35,11 @@ jobs:
           if [ -z "$API_KEY" ]; then echo "No GDQUIET_API_KEY secret: skipping"; exit 0; fi
           # Drafts aren't public: never put them in the public list.
           gh api "repos/$REPO/releases?per_page=100" --jq '[.[] | select(.draft | not)]' > releases.json
+          # The permanent installer release is old: past the newest 100 it would drop out
+          # of the list, and the helper would delete its file. Always add it by its tag.
+          if gh api "repos/$REPO/releases/tags/installer" > installer-release.json 2>/dev/null; then
+            jq -s '(.[0] + [.[1]]) | unique_by(.id)' releases.json installer-release.json > releases-all.json && mv releases-all.json releases.json
+          fi
           curl -sS --fail-with-body --retry 3 -X POST \
             -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" \
             --data-binary @releases.json "$API/v1/admin/releases"

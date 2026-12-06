@@ -220,6 +220,7 @@ class PerformanceStats:
         self.levels: dict[str, dict[str, Any]] = levels or {}
         self.session = {"seconds": 0.0, "fps_time": 0.0, "lag_seconds": 0.0, "low": None}
         self.current_fps: float | None = None
+        self._win_seconds, self._win_fps_time, self._win_low = 0.0, 0.0, None   # for take_window
         self._lagging = False
         self.changed = False
 
@@ -238,6 +239,10 @@ class PerformanceStats:
         self.history.append((now, fps, in_level))
         while self.history and now - self.history[0][0] > self.HISTORY_S:
             self.history.popleft()
+        if in_level and counted and 0 < dt <= 2.0:
+            self._win_seconds += dt
+            self._win_fps_time += fps * dt
+            self._win_low = fps if self._win_low is None else min(self._win_low, fps)
         if not (in_level and level_key and counted and 0 < dt <= 2.0):
             self._lagging = False
             return
@@ -260,6 +265,14 @@ class PerformanceStats:
         level["last_played"] = time.time()
         self._lagging = lagging
         self.changed = True
+
+    def take_window(self) -> tuple[float | None, float | None]:
+        """(average, lowest) FPS of the counted in-level readings since the last call."""
+        seconds, fps_time, low = self._win_seconds, self._win_fps_time, self._win_low
+        self._win_seconds, self._win_fps_time, self._win_low = 0.0, 0.0, None
+        if seconds <= 0:
+            return None, None
+        return round(fps_time / seconds, 1), round(low, 1) if low is not None else None
 
     @staticmethod
     def summary(bucket: dict[str, Any]) -> dict[str, Any]:
@@ -493,3 +506,8 @@ class PerformanceMonitor:
         with self._lock:
             self.stats.reset()
         self.save()
+
+    def take_lag_window(self) -> tuple[float | None, float | None]:
+        """(average FPS, lowest FPS) in levels, with the game active, since the last call."""
+        with self._lock:
+            return self.stats.take_window()

@@ -86,7 +86,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       <div class="row" style="margin:0"><button class="ghost" id="refresh">Refresh</button><button class="ghost" id="logout">Lock</button></div>
     </div>
 
-    <div class="panel" style="margin-bottom:16px"><h2>Status <span style="color:var(--muted);font-weight:400">(flag a part with a bug: its Instatus monitor URL then reports it down until you set it back to Working)</span></h2>
+    <div class="panel" style="margin-bottom:16px"><h2>Status <span style="color:var(--muted);font-weight:400">(Down: its Instatus monitor URL reports it down until you set it back to Working. Problems: noted here and in /v1/status, the monitor stays up; post an incident to explain it)</span></h2>
       <table class="flags" id="t-flags"></table>
       <div class="err" id="flags-err" role="alert"></div></div>
 
