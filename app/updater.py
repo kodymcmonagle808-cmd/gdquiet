@@ -17,9 +17,16 @@ from typing import Any, Callable
 
 import online_api
 
-APP_VERSION = "6.7.1"
+APP_VERSION = "6.7.2"
 PATCH_NOTES = """
-- OBS auto-clips now keep your original footage for Pointercrate and AREDL: clips cut from the Replay Buffer are saved as a copy and OBS's untouched replay is kept (ending in "(raw)"), and a recording GD Quiet started is kept whenever you got a new best or beat the level
+- OBS auto-clips: GD Quiet's own recording is now kept for your first best on a level too (raw footage for list submissions)
+- Heart rate (beta): a completed level no longer counts twice (once as a death), "Best" only counts runs from the start, readings at 100% count, and levels show their name
+- Heart rate with Pulsoid now works when your PC's clock is a little off, and widget links show the right status
+- "Only mute on demons": a level that got rated after you added it is now picked up
+- The OBS overlay no longer shows a frozen heart rate when GD Quiet closes
+- "Send report" works for players with lots of saved levels
+- Fixed "Check for updates" sometimes staying on "Checking..."
+- Plus more fixes (settings, screen reading recovery, lag stats)
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
