@@ -239,7 +239,7 @@ class ClipCuttingTests(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp())
         self.cuts: list[tuple] = []
         self.trims: list[tuple] = []
-        real_cut, real_trim = obs_clips.cut_video, obs_clips.trim_to_last
+        real_cut, real_trim = obs_clips.cut_video, obs_clips.cut_attempt
 
         def fake_cut(src, dst, start, end=None, cancel=None):
             self.cuts.append((Path(src).name, Path(dst).name, round(start, 1), None if end is None else round(end, 1)))
@@ -247,12 +247,14 @@ class ClipCuttingTests(unittest.TestCase):
 
         def fake_trim(path, keep, drop_end=0.0):
             self.trims.append((Path(path).name, round(keep, 1)))
-            return "cut"
+            clip = Path(path).with_name(Path(path).stem + " (attempt)" + Path(path).suffix)
+            clip.write_bytes(b"attempt")
+            return "cut", str(clip)
 
         obs_clips.cut_video = fake_cut
-        obs_clips.trim_to_last = fake_trim
+        obs_clips.cut_attempt = fake_trim
         self.addCleanup(setattr, obs_clips, "cut_video", real_cut)
-        self.addCleanup(setattr, obs_clips, "trim_to_last", real_trim)
+        self.addCleanup(setattr, obs_clips, "cut_attempt", real_trim)
         self.options = {"trim": True, "long_record": True}
         self.clipper = obs_clips.ObsClipper(lambda: (self.obs.port, ""), get_options=lambda: self.options)
 
@@ -269,7 +271,14 @@ class ClipCuttingTests(unittest.TestCase):
         self.assertEqual(len(self.trims), 1)
         self.assertEqual(self.trims[0][0], "Replay 1.mkv")
         self.assertAlmostEqual(self.trims[0][1], 42.0, delta=1.0)   # 40 s attempt + 2 s before it
-        self.assertTrue(any(p.name.startswith("Bloodbath 87% new best") for p in self.dir.iterdir()))
+        names = sorted(p.name for p in self.dir.iterdir())
+        clip = [n for n in names if n.startswith("Bloodbath 87% new best") and not n.endswith("(raw).mkv")]
+        raw = [n for n in names if n.startswith("Bloodbath 87% new best") and n.endswith("(raw).mkv")]
+        self.assertEqual(len(clip), 1)
+        self.assertEqual((self.dir / clip[0]).read_bytes(), b"attempt")
+        self.assertEqual(len(raw), 1)                      # OBS's replay, untouched: raw footage for lists
+        self.assertEqual((self.dir / raw[0]).read_bytes(), b"x")
+        self.assertIn("raw footage", self.clipper.status["message"])
 
     def test_without_cutting_the_whole_replay_is_kept(self) -> None:
         self.options["trim"] = False
@@ -300,7 +309,8 @@ class ClipCuttingTests(unittest.TestCase):
         self.assertAlmostEqual(end, 7200.0, delta=0.5)
         self.assertTrue((self.dir / "Tidal Wave").is_dir())
         self.assertFalse(self.obs.record_on)
-        self.assertFalse(rec.exists())                     # GD Quiet's own recording: deleted after the cut
+        self.assertTrue(rec.exists())                      # it has a completion in it: kept as raw footage
+        self.assertEqual(rec.read_bytes(), b"recording")  # and never changed
 
     def test_your_own_recording_is_kept_and_restarted(self) -> None:
         self.obs.record_on, self.obs.record_seconds = True, 1000.0
@@ -480,10 +490,12 @@ class RealVideoCutTests(unittest.TestCase):
         self.assertAlmostEqual(obs_clips.media_duration(cut) or 0.0, 6.0, delta=0.6)
         replay = d / f"replay{ext}"
         self.make(replay, options)
-        self.assertEqual(obs_clips.trim_to_last(replay, 7.0), "cut")
-        self.assertAlmostEqual(obs_clips.media_duration(replay) or 0.0, 8.0, delta=1.2)
-        self.assertEqual(obs_clips.trim_to_last(replay, 60.0), "short")   # shorter than the attempt: left alone
-        self.assertEqual(list(d.glob("*.cutting*")), [])
+        before = replay.read_bytes()
+        result, clip = obs_clips.cut_attempt(replay, 7.0)
+        self.assertEqual(result, "cut")
+        self.assertAlmostEqual(obs_clips.media_duration(clip) or 0.0, 8.0, delta=1.2)
+        self.assertEqual(replay.read_bytes(), before)                     # the replay itself is never changed
+        self.assertEqual(obs_clips.cut_attempt(replay, 60.0), ("short", ""))   # shorter than the attempt: no copy
 
     def test_mkv(self) -> None:
         self.check(".mkv")
@@ -494,9 +506,11 @@ class RealVideoCutTests(unittest.TestCase):
         replay = Path(tempfile.mkdtemp()) / "late.mkv"
         self.make(replay)                                  # 20 s
         # Saved 4 s late: keep the 5 s before the last 4 s (from 11 s to 16 s).
-        self.assertEqual(obs_clips.trim_to_last(replay, 5.0, drop_end_s=4.0), "cut")
-        self.assertAlmostEqual(self.first_second(replay), 10.0, delta=0.6)   # keyframe at or before 11 s
-        self.assertAlmostEqual(obs_clips.media_duration(replay) or 0.0, 6.0, delta=0.6)
+        result, clip = obs_clips.cut_attempt(replay, 5.0, drop_end_s=4.0)
+        self.assertEqual(result, "cut")
+        self.assertAlmostEqual(self.first_second(Path(clip)), 10.0, delta=0.6)   # keyframe at or before 11 s
+        self.assertAlmostEqual(obs_clips.media_duration(clip) or 0.0, 6.0, delta=0.6)
+        self.assertAlmostEqual(obs_clips.media_duration(replay) or 0.0, 20.0, delta=0.6)   # untouched
 
     def test_mp4(self) -> None:
         self.check(".mp4")

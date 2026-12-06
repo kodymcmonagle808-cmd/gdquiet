@@ -4690,6 +4690,8 @@ class GDQuietWebApp:
             on = bool(self.cfg.get("obs_clip_enabled", False)) and bool(self.cfg.get(f"obs_clip_on_{kind}", True))
             rename = bool(self.cfg.get("obs_clip_rename", True))
             folders = bool(self.cfg.get("obs_clip_folders", False))
+        # Whether or not a clip is wanted, a recording GD Quiet started is now kept.
+        self.obs_clipper.note_run_worth_keeping()
         if not on or self._closing:
             return
         level = split_level_id(self._active_level_name)[0] if self._active_level_name else "Geometry Dash"

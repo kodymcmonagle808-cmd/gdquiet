@@ -47,9 +47,9 @@ class ClipperBugTests(unittest.TestCase):
         self.obs.record_on, self.obs.record_paused, self.obs.record_seconds = True, True, 300.0
         self.obs.replay_path = str(self.dir / "Replay.mkv")
         (self.dir / "Replay.mkv").write_bytes(b"x")
-        real_trim = obs_clips.trim_to_last
-        obs_clips.trim_to_last = lambda path, keep, drop_end=0.0: "cut"
-        self.addCleanup(setattr, obs_clips, "trim_to_last", real_trim)
+        real_trim = obs_clips.cut_attempt
+        obs_clips.cut_attempt = lambda path, keep, drop_end=0.0: ("cut", str(Path(path).with_name("attempt.mkv")))
+        self.addCleanup(setattr, obs_clips, "cut_attempt", real_trim)
         self.clipper.save_clip("x", delay_s=0, run_started_at=time.monotonic() - 20)
         self.assertTrue(wait_for(lambda: "SaveReplayBuffer" in self.obs.requests and not self.clipper._busy))
         self.assertEqual(self.clipper._pending, [])

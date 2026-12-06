@@ -75,15 +75,15 @@ class ClipBugTests(unittest.TestCase):
         self.options = {"trim": True, "long_record": False}
         self.clipper = obs_clips.ObsClipper(lambda: (self.obs.port, ""), get_options=lambda: self.options)
         self.trims: list[tuple] = []
-        real_trim = obs_clips.trim_to_last
+        real_trim = obs_clips.cut_attempt
         self.trim_result = "cut"
 
         def fake_trim(path, keep, drop_end=0.0):
             self.trims.append((round(keep, 1), round(drop_end, 1)))
-            return self.trim_result
+            return self.trim_result, ""
 
-        obs_clips.trim_to_last = fake_trim
-        self.addCleanup(setattr, obs_clips, "trim_to_last", real_trim)
+        obs_clips.cut_attempt = fake_trim
+        self.addCleanup(setattr, obs_clips, "cut_attempt", real_trim)
         self.obs.replay_path = str(self.dir / "Replay.mkv")
         (self.dir / "Replay.mkv").write_bytes(b"x")
 

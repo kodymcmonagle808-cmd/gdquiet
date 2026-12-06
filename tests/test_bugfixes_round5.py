@@ -61,6 +61,17 @@ class YourRecordingTests(unittest.TestCase):
         self.assertTrue(self.obs.record_on)
         self.assertNotIn("StopRecord", self.obs.requests)
 
+    def test_gd_quiets_recording_of_a_completion_is_kept_even_without_a_clip(self) -> None:
+        self.clipper._own_started_at = time.monotonic() - 600.0
+        self.obs.record_seconds = 599.0
+        self.clipper.note_run_worth_keeping()   # a completion, with completion clips switched off
+        self.clipper.level_left()
+        self.assertTrue(wait_for(lambda: not self.obs.record_on and not self.clipper._busy))
+        time.sleep(0.2)
+        self.assertEqual(self.clipper._to_delete, [])
+        self.assertTrue(self.rec.exists())       # raw footage for list submissions
+        self.assertFalse(self.clipper._keep_recording)
+
     def test_gd_quiets_own_recording_is_still_stopped(self) -> None:
         self.clipper._own_started_at = time.monotonic() - 600.0
         self.obs.record_seconds = 599.0        # about as long as it's been: still GD Quiet's

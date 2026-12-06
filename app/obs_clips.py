@@ -198,35 +198,44 @@ def _retry(action: Callable[[], Any], tries: int = 40) -> Any:
     return None
 
 
-def trim_to_last(path: str | Path, keep_s: float, drop_end_s: float = 0.0) -> str:
-    """Cut a saved replay, in place, to the `keep_s` seconds before its last
-    `drop_end_s` seconds (a clip saved late has that much extra at the end).
+def cut_attempt(path: str | Path, keep_s: float, drop_end_s: float = 0.0) -> tuple[str, str]:
+    """Cut the `keep_s` seconds before a saved replay's last `drop_end_s` seconds
+    (a clip saved late has that much extra at the end) into a NEW file next to it.
 
-    Returns "cut", "same" (already about that long: nothing to cut) or "short"
-    (the replay doesn't reach back `keep_s` seconds: it's kept from its start).
+    The replay itself is never changed: Pointercrate and AREDL only accept the
+    untouched file from OBS as raw footage ("without any modifications. This
+    includes ... trimming"), so it has to survive.
+
+    Returns (result, clip path): "cut" with the new file, or "same" (already
+    about that long: nothing to cut) / "short" (the replay doesn't reach back
+    `keep_s` seconds) with "" (no new file).
     """
     path = Path(path)
     duration = media_duration(path)
     if not duration:
-        return "same"
+        return "same", ""
     drop = drop_end_s if drop_end_s > 0.5 else 0.0
     end = duration - drop if drop else None
     start = duration - drop - keep_s
     short = start < -1.0
     start = max(0.0, start)
     if start <= 1.0 and end is None:
-        return "short" if short else "same"
-    tmp = path.with_name(f"{path.stem}.cutting{path.suffix}")
+        return ("short" if short else "same"), ""
+    target = path.with_name(f"{path.stem} (attempt){path.suffix}")
+    n = 2
+    while target.exists():
+        target = path.with_name(f"{path.stem} (attempt {n}){path.suffix}")
+        n += 1
     try:
-        cut_video(path, tmp, start, end)
-        _retry(lambda: os.replace(tmp, path))
-    finally:
-        if tmp.exists():
+        cut_video(path, target, start, end)
+    except BaseException:
+        if target.exists():
             try:
-                tmp.unlink()
+                target.unlink()
             except OSError:
                 pass
-    return "short" if short else "cut"
+        raise
+    return ("short" if short else "cut"), str(target)
 
 
 class ObsError(RuntimeError):
@@ -420,14 +429,15 @@ class ObsClipper:
     started to just after the new best or completion.
 
     - Normally clips come from OBS's Replay Buffer (the last few minutes OBS
-      keeps in memory), cut down to the attempt.
+      keeps in memory), cut down to the attempt into a copy: the replay itself
+      is never changed (raw footage for Pointercrate and AREDL).
     - With "Clip attempts from your recording" on (beta), every clip, short
       or long, comes from OBS's normal recording instead (a 6-hour level won't
       fit in the Replay Buffer): GD Quiet starts recording when you enter a
       level (unless you already are) and stops when you leave; then it cuts
-      each winning attempt out of the recording, and deletes the recording if
-      GD Quiet started it. The Replay Buffer is only used if OBS isn't
-      recording.
+      each winning attempt out of the recording. A recording GD Quiet started is
+      kept if a new best or completion is in it (raw footage) and deleted
+      otherwise. The Replay Buffer is only used if OBS isn't recording.
     """
 
     MAX_QUEUED = 3
@@ -454,6 +464,9 @@ class ObsClipper:
         self._own_recording = False    # GD Quiet started the recording (so it deletes it after)
         self._own_started_at = 0.0     # when it did (time.monotonic()): to tell if it's still that one
         self._to_delete: list[str] = []  # GD Quiet's own recordings it couldn't delete yet (retried)
+        # A new best or completion happened during GD Quiet's own recording: it's
+        # kept (raw footage for list submissions), even if no clip was asked for.
+        self._keep_recording = False
         self._cancel = threading.Event()  # set as GD Quiet closes: a cut still running stops
         self._obs_closed_noted = False   # "OBS isn't open" noted for the current stretch
         self.status: dict[str, Any] = {"ok": None, "message": "", "at": 0.0}
@@ -570,6 +583,11 @@ class ObsClipper:
             "kind": "clip", "due": time.monotonic() + max(0.0, delay_s), "reason": reason,
             "rename_to": rename_to, "folder": folder, "started_at": run_started_at,
         }, limit=True)
+
+    def note_run_worth_keeping(self) -> None:
+        """A new best or a completion just happened: GD Quiet's own recording of it is
+        never deleted (lists need the untouched recording as raw footage)."""
+        self._keep_recording = True
 
     def note_skipped(self, reason: str) -> None:
         """A clip couldn't be queued (MAX_QUEUED still saving): say so instead of dropping it silently."""
@@ -753,6 +771,7 @@ class ObsClipper:
     def _leave_level(self, job: dict[str, Any]) -> None:
         pending, self._pending = self._pending, []
         own, self._own_recording = self._own_recording, False
+        keep, self._keep_recording = self._keep_recording, False
         path = ""   # set once OBS has stopped the recording
         try:
             if not pending and not own:
@@ -789,6 +808,7 @@ class ObsClipper:
                     # until it was closed, and the file (GBs) never deleted.
                     self._pending = pending + self._pending
                     self._own_recording = self._own_recording or own
+                    self._keep_recording = self._keep_recording or keep
                     self._set(False, f"Couldn't stop the recording to cut the clip(s) yet. {exc} "
                                      "GD Quiet tries again when you leave the next level."
                               if pending else f"Couldn't stop GD Quiet's recording yet. {exc}")
@@ -800,11 +820,15 @@ class ObsClipper:
                 if pending:
                     self._set(False, "Couldn't cut the clip(s): OBS didn't say where it saved the recording.")
                 return
-            all_cut = True
             for clip in pending:
-                all_cut = self._cut_from_recording(path, clip) and all_cut
-            if own and all_cut:
-                self._to_delete.append(path)
+                self._cut_from_recording(path, clip)
+            if own:
+                if pending or keep:
+                    # A new best or completion is in it: the untouched recording is the
+                    # raw footage Pointercrate and AREDL ask for, so it's never deleted.
+                    self._note(f"kept GD Quiet's recording (raw footage for list submissions): {Path(path).name}")
+                else:
+                    self._to_delete.append(path)   # nothing in it worth submitting
         finally:
             self._delete_leftovers()
             done = job.get("done")
@@ -902,24 +926,30 @@ class ObsClipper:
                 self._set(True, f"Saved a clip: {reason} (OBS didn't say where, so it's not cut or renamed).")
                 return
             note = ""
+            clip = ""   # the attempt cut into its own file; `saved` (OBS's replay) is never changed
             if trim and started_at:
                 late = max(0.0, saved_at - due)
                 try:
-                    result = _retry(lambda: trim_to_last(saved, need, late))
+                    result, clip = _retry(lambda: cut_attempt(saved, need, late))
                     if result == "short":
                         note = (" (the Replay Buffer is shorter than this attempt, so the clip starts partway "
                                 "through: raise Maximum Replay Time in OBS, or try Clip attempts from your recording)")
                 except Exception as exc:
                     note = f" (couldn't cut it to the attempt: {exc})"
+            raw_note = " The untouched replay is kept for list submissions (raw footage)." if clip else ""
             if not rename_to:
-                self._set(True, f"Saved a clip: {Path(saved).name}{note}")
+                self._set(True, f"Saved a clip: {Path(clip or saved).name}{note}.{raw_note}")
                 return
             stamp = time.strftime("%Y-%m-%d %H-%M")
             try:
-                final = rename_clip(saved, f"{rename_to} {stamp}", folder)
-                self._set(True, f"Saved a clip: {final.name}{note}")
+                if clip:
+                    final = rename_clip(clip, f"{rename_to} {stamp}", folder)
+                    rename_clip(saved, f"{rename_to} {stamp} (raw)", folder)
+                else:
+                    final = rename_clip(saved, f"{rename_to} {stamp}", folder)
+                self._set(True, f"Saved a clip: {final.name}{note}.{raw_note}")
             except OSError as exc:
-                self._set(True, f"Saved a clip: {reason}, but couldn't rename it ({exc}).{note}")
+                self._set(True, f"Saved a clip: {reason}, but couldn't rename it ({exc}).{note}{raw_note}")
         except ObsError as exc:
             self._note_failure(str(exc))
             self._set(False, f"Couldn't save the {reason} clip. {exc}")
