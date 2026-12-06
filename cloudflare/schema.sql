@@ -60,3 +60,13 @@ CREATE TABLE IF NOT EXISTS heart_saves (
   body        TEXT NOT NULL,
   sender      TEXT NOT NULL       -- salted IP hash, only to limit saves
 );
+
+-- Status switches the developer sets on /admin when something is broken (a bug
+-- the server can't see itself). /health/<component> answers 503 while one is
+-- set, so the status page (Instatus) shows it; /v1/status lists them.
+CREATE TABLE IF NOT EXISTS status_flags (
+  component   TEXT PRIMARY KEY,
+  status      TEXT NOT NULL,      -- working | problems | down
+  message     TEXT NOT NULL,
+  updated_at  INTEGER NOT NULL
+);

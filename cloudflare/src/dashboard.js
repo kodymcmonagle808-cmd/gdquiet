@@ -45,6 +45,15 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
   pre { white-space:pre-wrap; word-break:break-word; background:#121316; border:1px solid var(--line); border-radius:var(--r); padding:12px;
         max-height:480px; overflow:auto; font:12px/1.5 Consolas, monospace; color:var(--body); }
   .bar { display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; }
+  .flags td { vertical-align:middle; }
+  .flags select { height:30px; background:#121316; border:1px solid var(--line); border-radius:var(--r); color:var(--ink); font:inherit; padding:0 6px; }
+  .flags input { height:30px; }
+  .flags button { height:30px; padding:0 12px; }
+  .flags .url { color:var(--faint); font:12px Consolas, monospace; user-select:all; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:var(--r); font-size:12px; font-weight:600; }
+  .pill.working { background:rgba(79,194,116,.16); color:#7fd69b; }
+  .pill.problems { background:rgba(227,173,72,.18); color:#e8c27a; }
+  .pill.down { background:rgba(236,111,105,.18); color:#f09a95; }
   @media (max-width: 900px) { .tiles { grid-template-columns:repeat(2, 1fr); } .grid2 { grid-template-columns:1fr; } }
 </style>
 </head>
@@ -64,6 +73,10 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
         <p class="sub" id="as-of">Opt-in lag stats and reports</p></div>
       <div class="row" style="margin:0"><button class="ghost" id="refresh">Refresh</button><button class="ghost" id="logout">Lock</button></div>
     </div>
+
+    <div class="panel" style="margin-bottom:16px"><h2>Status <span style="color:var(--muted);font-weight:400">(flag a part with a bug: its Instatus monitor URL then reports it down until you set it back to Working)</span></h2>
+      <table class="flags" id="t-flags"></table>
+      <div class="err" id="flags-err" role="alert"></div></div>
 
     <div class="tiles" id="tiles"></div>
 
@@ -99,6 +112,44 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
     if (r.status === 401) throw new Error("That key isn't right.");
     if (!r.ok) throw new Error("The server said " + r.status + ".");
     return r.json();
+  }
+
+  async function apiPost(path, body) {
+    const r = await fetch(path, { method: "POST", headers: { Authorization: "Bearer " + sessionStorage.getItem(KEY), "Content-Type": "application/json" },
+                                  body: JSON.stringify(body) });
+    if (r.status === 401) throw new Error("That key isn't right.");
+    if (!r.ok) throw new Error("The server said " + r.status + ".");
+    return r.json();
+  }
+
+  const LABELS = { working: "Working", problems: "Problems", down: "Down" };
+
+  function flags(d) {
+    const t = $("t-flags"); t.textContent = "";
+    const head = el("tr");
+    ["Part", "Now", "Set to", "Message players see", "", "Instatus monitor URL"].forEach((h) => head.appendChild(el("th", h)));
+    t.appendChild(head);
+    d.components.forEach((c) => {
+      const tr = el("tr");
+      tr.appendChild(el("td", c.name));
+      const now = el("td"); now.appendChild(el("span", LABELS[c.status] || c.status, "pill " + c.status));
+      if (c.updated_at) now.appendChild(el("div", when(c.updated_at), "note"));
+      tr.appendChild(now);
+      const sel = el("select");
+      Object.keys(LABELS).forEach((k) => { const o = el("option", LABELS[k]); o.value = k; if (k === c.status) o.selected = true; sel.appendChild(o); });
+      const tdSel = el("td"); tdSel.appendChild(sel); tr.appendChild(tdSel);
+      const msg = el("input"); msg.maxLength = 300; msg.value = c.message || ""; msg.placeholder = "e.g. Screen reading misses the % on 4:3 screens. Fix coming.";
+      const tdMsg = el("td"); tdMsg.style.width = "38%"; tdMsg.appendChild(msg); tr.appendChild(tdMsg);
+      const save = el("button", "Save"); save.className = "ghost";
+      save.addEventListener("click", async () => {
+        save.disabled = true; $("flags-err").textContent = "";
+        try { flags(await apiPost("/v1/admin/status", { component: c.id, status: sel.value, message: msg.value })); }
+        catch (e) { $("flags-err").textContent = String(e.message || e); save.disabled = false; }
+      });
+      const tdBtn = el("td"); tdBtn.appendChild(save); tr.appendChild(tdBtn);
+      tr.appendChild(el("td", location.origin + "/health/" + c.id, "url"));
+      t.appendChild(tr);
+    });
   }
 
   function el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
@@ -175,7 +226,8 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
   }
 
   async function load() {
-    const d = await api("/v1/admin/summary");
+    const [d, st] = await Promise.all([api("/v1/admin/summary"), api("/v1/admin/status")]);
+    flags(st);
     $("as-of").textContent = "Opt-in lag stats and reports · as of " + when(d.now);
     tiles(d.totals || {});
     lineChart("chart-cpu", d.daily.filter((r) => r.cpu !== null).map((r) => ({ x: r.day, y: r.cpu, n: r.installs })), "% of a core", 1);

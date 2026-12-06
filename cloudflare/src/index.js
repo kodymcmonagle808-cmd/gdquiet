@@ -14,6 +14,10 @@ import { HEART_PAGE_HTML } from "./heart_page.js";
 //   POST /v1/heart             Heart rate (beta) "Save online": a summary into D1; DELETE /v1/heart/<id> removes it
 //   GET  /heart/<id>           that summary, read-only, for anyone with the link
 //   GET  /health               for status pages (Instatus): 200 when D1, R2 and the release list work, else 503
+//   GET  /health/<component>   one part of GD Quiet for its own Instatus monitor: 503 when its checks fail
+//                              or the developer has flagged it on /admin (a bug the server can't see)
+//   GET  /v1/status            the parts flagged right now, with their messages
+//   GET/POST /v1/admin/status  read / set those flags (Bearer ADMIN_KEY)
 //
 //   POST /v1/admin/releases    the release workflow pushes GitHub's release list  } Bearer
 //   PUT  /v1/admin/file/<sha>  the release workflow uploads a release file         } PUBLISH_KEY
@@ -58,6 +62,11 @@ async function route(request, env, ctx) {
 
   if (path === "/" && method === "GET") return json({ ok: true, service: "gdquiet-api" });
   if (path === "/health" && (method === "GET" || method === "HEAD")) return health(env);
+  let c = path.match(/^\/health\/([a-z-]{2,40})$/);
+  if (c && (method === "GET" || method === "HEAD")) return componentHealth(c[1], env);
+  if (path === "/v1/status" && method === "GET") return publicStatus(env);
+  if (path === "/v1/admin/status" && method === "GET") return adminStatus(request, env);
+  if (path === "/v1/admin/status" && method === "POST") return setStatus(request, env);
   if (path === "/v1/releases" && method === "GET") return releasesResponse(url, env, ctx, false);
   if (path === "/v1/releases/latest" && method === "GET") return releasesResponse(url, env, ctx, true);
 
@@ -576,6 +585,96 @@ async function uploadFile(sha, request, env) {
 // ---------------------------------------------------------------- health
 
 /** Everything the app relies on, checked for real (no caching), for a status page. */
+// ---------------------------------------------------------------- status flags
+
+// The parts of GD Quiet on the status page. `checks`: which of health()'s automatic
+// checks also count for that part (the rest only change when flagged on /admin).
+export const COMPONENTS = [
+  ["download-link", "Download link", ["files"]],
+  ["main-page", "Main page", []],
+  ["windows-app", "Windows app", []],
+  ["discord-sync", "Discord sign-in & level sync", []],
+  ["app-updating", "App updating", ["releases", "files"]],
+  ["memory-reading", "Game memory reading", []],
+  ["screen-reading", "Screen reading", []],
+  ["obs", "OBS overlay & auto-clips", []],
+  ["discord-deafen", "Discord auto-deafen", []],
+  ["updating-server", "Updating server", ["database", "releases", "files"]],
+  ["heart-rate", "Heart rate (beta)", []],
+  ["heart-online", "Heart rate Save online", ["database"]],
+  ["reports", "Report a problem", ["database"]],
+  ["lag-stats", "Lag stats", ["database"]],
+  ["level-lookup", "Online difficulty lookup", []],
+];
+const STATUSES = ["working", "problems", "down"];
+
+async function readFlags(env) {
+  try {
+    const { results } = await env.DB.prepare("SELECT component, status, message, updated_at FROM status_flags").all();
+    return Object.fromEntries((results || []).map((r) => [r.component, r]));
+  } catch (_) {
+    return {};
+  }
+}
+
+async function componentHealth(id, env) {
+  const part = COMPONENTS.find((p) => p[0] === id);
+  if (!part) return json({ error: "not found" }, 404);
+  const flag = (await readFlags(env))[id];
+  let checks = {};
+  if (part[2].length) {
+    const all = await (await health(env)).json();
+    checks = Object.fromEntries(part[2].map((k) => [k, all.checks[k] || "failing"]));
+  }
+  const checksOk = Object.values(checks).every((v) => v === "ok");
+  const status = flag && flag.status !== "working" ? flag.status : checksOk ? "working" : "down";
+  const message = flag && flag.status !== "working" ? flag.message : checksOk ? "" : "An automatic check failed.";
+  const ok = status === "working";
+  return json({ ok, component: id, name: part[1], status, message, checks, updated_at: flag ? flag.updated_at : null },
+              ok ? 200 : 503, { "Cache-Control": "no-store" });
+}
+
+async function publicStatus(env) {
+  const flags = await readFlags(env);
+  const flagged = COMPONENTS.filter(([id]) => flags[id] && flags[id].status !== "working")
+    .map(([id, name]) => ({ component: id, name, status: flags[id].status, message: flags[id].message, updated_at: flags[id].updated_at }));
+  return json({ flagged }, 200, { "Cache-Control": "public, max-age=30" });
+}
+
+async function adminStatus(request, env) {
+  if (!(await isAdmin(request, env))) return json({ error: "unauthorized" }, 401);
+  const flags = await readFlags(env);
+  return json({
+    components: COMPONENTS.map(([id, name, checks]) => ({
+      id, name, auto: checks, status: flags[id] ? flags[id].status : "working",
+      message: flags[id] ? flags[id].message : "", updated_at: flags[id] ? flags[id].updated_at : null,
+    })),
+  }, 200, { "Cache-Control": "no-store" });
+}
+
+async function setStatus(request, env) {
+  if (!(await isAdmin(request, env))) return json({ error: "unauthorized" }, 401);
+  let body;
+  try {
+    body = await request.json();
+  } catch (_) {
+    return json({ error: "bad json" }, 400);
+  }
+  const id = String(body && body.component || "");
+  const status = String(body && body.status || "");
+  const message = String(body && body.message || "").replace(/[\u0000-\u001f]+/g, " ").trim().slice(0, 300);
+  if (!COMPONENTS.some((p) => p[0] === id) || !STATUSES.includes(status)) return json({ error: "bad component or status" }, 400);
+  const now = Math.floor(Date.now() / 1000);
+  if (status === "working") {
+    await env.DB.prepare("DELETE FROM status_flags WHERE component = ?").bind(id).run();
+  } else {
+    await env.DB.prepare("INSERT INTO status_flags (component, status, message, updated_at) VALUES (?, ?, ?, ?) " +
+      "ON CONFLICT(component) DO UPDATE SET status = excluded.status, message = excluded.message, updated_at = excluded.updated_at")
+      .bind(id, status, message, now).run();
+  }
+  return adminStatus(request, env);
+}
+
 async function health(env) {
   const checks = {};
   try {
