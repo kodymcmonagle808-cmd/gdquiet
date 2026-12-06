@@ -153,10 +153,11 @@ class DeviceLogin:
         self.user_code = str(payload.get("user_code") or "")
         self.status, self.message = "waiting", "Approve GD Quiet on Pulsoid's page in your browser."
         device_code = str(payload["device_code"])
-        interval = max(2.0, float(payload.get("interval") or 3))
+        interval = max(2.0, float(payload.get("interval") or 3))   # raised by "slow_down" answers
         ends = time.monotonic() + float(payload.get("expires_in") or 600)
 
         def poll() -> None:
+            nonlocal interval
             while not self._cancel.is_set() and time.monotonic() < ends:
                 self._cancel.wait(interval)
                 try:
@@ -172,9 +173,14 @@ class DeviceLogin:
                     on_done(self.token)
                     return
                 error = str((tok or {}).get("error") or "") if isinstance(tok, dict) else ""
+                if error == "slow_down":
+                    interval += 5.0   # RFC 8628: ask less often, and keep waiting
+                    continue
                 if error and error != "authorization_pending":
-                    self.status, self.message = "failed", ("Not approved on Pulsoid." if error == "invalid_grant"
-                                                           else "The Pulsoid link expired. Try again.")
+                    self.status, self.message = "failed", (
+                        "Not approved on Pulsoid." if error in ("access_denied", "invalid_grant")
+                        else "The Pulsoid link expired. Try again." if error == "expired_token"
+                        else f"Pulsoid said: {error}. Try again.")
                     return
             if self.status == "waiting":
                 self.status, self.message = "failed", "The Pulsoid link expired. Try again."
@@ -354,6 +360,10 @@ def check_widget_url(url: str) -> str:
     return urllib.parse.urlunsplit(parts)
 
 
+class NotReady(RuntimeError):
+    """`open_page` can't open pages yet (GD Quiet's window is still starting): try again soon."""
+
+
 class WidgetHeartRate:
     """Reads the heart rate off a widget page, the way OBS shows it: the page is
     opened in a hidden window and the number it shows is read once a second.
@@ -403,6 +413,12 @@ class WidgetHeartRate:
                 return
             try:
                 page = self._open_page(self.address)
+            except NotReady:
+                # Not an error: GD Quiet's own window isn't up yet. No backoff, so the
+                # widget opens as soon as it is (it waited up to 30 s, saying it failed).
+                self.status, self.message = "connecting", "Opening your widget link..."
+                self._stop.wait(1.0)
+                continue
             except Exception as exc:
                 self.status, self.message = "lost", f"Couldn't open your widget link ({exc})."
                 self._stop.wait(wait)
@@ -526,6 +542,7 @@ class HeartRateStore:
         with self._lock:
             db = self._conn()
             db.execute("DELETE FROM samples WHERE t < ?", (cutoff,))
+            db.execute("DELETE FROM attempts WHERE ended < ?", (cutoff,))   # the terms say 60 days for all of it
             db.commit()
 
     def delete_all(self) -> None:
@@ -559,11 +576,12 @@ class HeartRateStore:
         return {"avg": r(avg), "max": mx, "min": mn, "readings": n or 0, "playing_avg": r(play), "menus_avg": r(rest)}
 
     def levels(self) -> list[dict[str, Any]]:
-        """Per level: attempts with readings, average / peak BPM in attempts, BPM at deaths."""
+        """Per level: attempts with readings, average / peak BPM in attempts, BPM at deaths.
+        The best % only counts runs from the start (a start position's 100% isn't a best)."""
         with self._lock:
             rows = self._conn().execute(
                 "SELECT level, MAX(name), COUNT(*), AVG(avg_bpm), MAX(max_bpm),"
-                " AVG(CASE WHEN completed = 0 THEN end_bpm END), MAX(ended), MAX(peak_pct)"
+                " AVG(CASE WHEN completed = 0 THEN end_bpm END), MAX(ended), MAX(CASE WHEN full = 1 THEN peak_pct END)"
                 " FROM attempts GROUP BY level ORDER BY MAX(ended) DESC"
             ).fetchall()
         return [
@@ -655,6 +673,8 @@ class HeartRateMonitor:
 
     def _reader(self, source: str, address: str) -> Any:
         """The live connection for a Bluetooth monitor or a widget link."""
+        if self._stop.is_set():
+            return None   # stopping: never open a new one (a widget window would keep GD Quiet from exiting)
         if self._ble is None or self._ble.address != address or self._ble_kind != source:
             self._close_ble()
             self._ble = BluetoothHeartRate(address) if source == "bluetooth" else WidgetHeartRate(address, self._open_page)
@@ -674,9 +694,24 @@ class HeartRateMonitor:
                 pass
 
     def _loop(self) -> None:
+        try:
+            self._run_loop()
+        finally:
+            # stop() can close the reader while this loop is mid-way through opening
+            # another: close whatever is left once the loop is done.
+            self._close_ble()
+
+    def _run_loop(self) -> None:
         backoff = POLL_S
         last_measured = 0.0
         while not self._stop.is_set():
+            if time.time() - self._pruned_at > 3600:
+                # Also while it's switched off: readings older than 60 days go either way.
+                self._pruned_at = time.time()
+                try:
+                    self.store.prune()
+                except Exception:
+                    pass
             source, value = self._get_source() if self._is_on() else ("", "")
             if source not in ("bluetooth", "widget"):
                 self._close_ble()
@@ -686,14 +721,10 @@ class HeartRateMonitor:
                 continue
             if self.status == "off":
                 self.status = "connecting"
-            if time.time() - self._pruned_at > 3600:
-                self._pruned_at = time.time()
-                try:
-                    self.store.prune()
-                except Exception:
-                    pass
             if source in ("bluetooth", "widget"):
                 ble = self._reader(source, value)
+                if ble is None:
+                    break
                 reading = ble.latest()
                 fresh = reading is not None and time.time() - reading[1] <= STALE_S
                 self.status = "live" if fresh else ("no_data" if ble.status == "live" else ble.status)

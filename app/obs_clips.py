@@ -651,6 +651,7 @@ class ObsClipper:
     OWN_SLACK_S = 5.0
 
     def _started_own(self) -> None:
+        self._keep_recording = False   # a new recording: only what happens in it counts
         self._own_recording = True
         self._own_started_at = time.monotonic()
         self._sync_marker()

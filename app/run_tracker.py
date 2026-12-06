@@ -95,7 +95,7 @@ class RunTracker:
         if self.peak >= COMPLETE and not self.completed:
             self.completed = True
             events.append({"type": "complete", "level": self.level, "full": self.full_run,
-                           "started_at": self.started_at})
+                           "start": self.start, "peak": self.peak, "started_at": self.started_at})
         return events
 
 

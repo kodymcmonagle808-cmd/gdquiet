@@ -199,8 +199,32 @@ function withMirrors(releases, origin) {
 }
 
 function versionKey(tag) {
-  const [main, pre] = String(tag).replace(/^[vV]/, "").split("-", 2);
+  // Split at the first "-" only ("6.8.0-rc-2" keeps "rc-2"; split("-", 2) dropped the rest).
+  const text = String(tag).replace(/^[vV]/, "");
+  const dash = text.indexOf("-");
+  const main = dash < 0 ? text : text.slice(0, dash);
+  const pre = dash < 0 ? "" : text.slice(dash + 1);
   return { parts: main.split(".").map((n) => parseInt(n, 10) || 0), pre: pre || null };
+}
+
+// Pre-release labels compared part by part, numbers as numbers (semver):
+// beta.2 < beta.10, which comparing the text got backwards.
+function comparePre(a, b) {
+  const x = a.split("."), y = b.split(".");
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    if (x[i] === undefined) return -1;
+    if (y[i] === undefined) return 1;
+    const nx = /^\d+$/.test(x[i]), ny = /^\d+$/.test(y[i]);
+    if (nx && ny) {
+      const d = parseInt(x[i], 10) - parseInt(y[i], 10);
+      if (d) return d;
+    } else if (nx !== ny) {
+      return nx ? -1 : 1;   // numbers sort before words
+    } else if (x[i] !== y[i]) {
+      return x[i] < y[i] ? -1 : 1;
+    }
+  }
+  return 0;
 }
 
 function compareTags(a, b) {
@@ -212,7 +236,7 @@ function compareTags(a, b) {
   if (x.pre === y.pre) return 0;
   if (x.pre === null) return 1;   // 6.6.3 is newer than 6.6.3-beta1
   if (y.pre === null) return -1;
-  return x.pre < y.pre ? -1 : 1;
+  return comparePre(x.pre, y.pre);
 }
 
 function latestStable(releases) {

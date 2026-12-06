@@ -28,7 +28,7 @@ from auth import DiscordAuth
 from diagnostics import build_report, install_crash_logging, log, mark_clean_exit, setup_logging
 from difficulty_icons import DifficultyIcons
 from heart_rate import CLIENT_ID as PULSOID_CLIENT_ID, KEYS_PAGE as PULSOID_KEYS_PAGE
-from heart_rate import DeviceLogin, HeartRateMonitor, HeartRateStore, PulsoidError, check_widget_url, scan_heart_monitors, validate_token
+from heart_rate import DeviceLogin, HeartRateMonitor, HeartRateStore, NotReady, PulsoidError, check_widget_url, scan_heart_monitors, validate_token
 from level_lookup import LevelLookup
 from perf_monitor import PerformanceMonitor
 from run_tracker import DeathStats, RunTracker
@@ -36,7 +36,7 @@ import autostart
 import online_api
 from level_sync import LevelSync
 from config import (
-    DEFAULT_CONFIG, app_data_dir, clean_app_list, clean_app_volumes, clean_overlay_style, clean_stages, config_path,
+    DEFAULT_CONFIG, app_data_dir, checked_setting, clean_app_list, clean_app_volumes, clean_overlay_style, clean_stages, config_path,
     load_config, save_config,
 )
 from discord_hotkey import DiscordDeafenController, GlobalHotkeyWatcher, send_hotkey
@@ -1274,11 +1274,27 @@ class GDQuietWebApp:
         self._save_cfg()
         return self.get_state()
 
+    # Kept by GD Quiet itself (levels, histories, IDs, devices): the page changes
+    # them through their own actions, never as a plain setting.
+    PAGE_NEVER_SETS = ("level_profiles", "recording_output_history", "routed_apps_history", "stats_install_id",
+                       "heart_ble_address", "heart_ble_name", "heart_widget_host")
+
     def set_setting(self, key: str, value: Any) -> dict[str, Any]:
         self._clear_input_error()
         if key not in DEFAULT_CONFIG:
             log().warning("Ignored unknown setting %r", key)
             return self.get_state()
+        if key in self.PAGE_NEVER_SETS:
+            log().warning("Ignored setting %r: only GD Quiet itself changes it", key)
+            return self.get_state()
+        if key not in _NUMERIC_BOUNDS:
+            ok, fixed = checked_setting(key, value)
+            if not ok:
+                # The wrong kind of value (text for an on/off switch: "false" counted as on;
+                # a list for the GD version crashed this; text for the levels broke the page).
+                log().warning("Ignored setting %r: wrong kind of value (%s)", key, type(value).__name__)
+                return self.get_state()
+            value = fixed
         if key in _NUMERIC_BOUNDS:
             try:
                 parsed = float(value)
@@ -3263,6 +3279,10 @@ class GDQuietWebApp:
             return
         self.deaths.add(key, self._active_level_name, peak)
         beats = peak > self._run_best_before + 0.005
+        if beats:
+            # Even a first best on a level: GD Quiet's own recording of it is kept, since
+            # Pointercrate and AREDL take progress records and need the untouched file.
+            self.obs_clipper.note_run_worth_keeping()
         if beats and self._run_best_before > 0:
             self._announce(f"New best on {self._level_display_name() or 'this level'}: {peak:g}%", sound=True)
             self._auto_clip("best", peak, event.get("started_at"))
@@ -4291,7 +4311,7 @@ class GDQuietWebApp:
         """Open a heart-rate widget link in a hidden window (no js_api: the page can't
         reach GD Quiet). Called on the widget reader's thread."""
         if not self._gui_up.is_set():
-            raise RuntimeError("GD Quiet is still starting")
+            raise NotReady("GD Quiet is still starting")
         window = webview.create_window(self.WIDGET_WINDOW_TITLE, url=url, hidden=True, width=480, height=320, focus=False)
         if window is None:
             raise RuntimeError("no window")
@@ -4350,6 +4370,8 @@ class GDQuietWebApp:
         """An attempt ended (died, restarted or completed): store its heart rate."""
         if event.get("type") not in ("run_end", "complete") or not self._heart_on() or self.heart.live_bpm is None:
             return
+        if event.get("type") == "run_end" and event.get("completed"):
+            return   # saved when it was completed: this is just leaving the endscreen (not a death)
         key = str(event.get("level") or "")
         started_m = event.get("started_at")
         if not key or not isinstance(started_m, (int, float)):

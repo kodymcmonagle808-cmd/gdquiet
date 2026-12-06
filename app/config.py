@@ -243,6 +243,12 @@ def _fixed_value(value: Any, default: Any) -> tuple[bool, Any]:
     return True, value
 
 
+def checked_setting(key: str, value: Any) -> tuple[bool, Any]:
+    """(ok, value) for setting `key`: the same type checks as loading the config file
+    (an on/off switch takes True/False, a list stays a list...)."""
+    return _fixed_value(value, DEFAULT_CONFIG[key])
+
+
 # Number fields of a saved level. A value that isn't a real number is dropped
 # (as if it was never set), so the level itself is kept.
 _LEVEL_INTS = ("attempts", "last_played", "stats_epoch", "gd_attempts", "stars")
