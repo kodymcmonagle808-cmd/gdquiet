@@ -303,9 +303,13 @@ function bindEvents() {
   $("lvl-chips").addEventListener("click", async (e) => {
     const btn = e.target.closest("[data-level-filter]");
     if (!btn) return;
-    levelFilter = savedLevelFilter = btn.dataset.levelFilter;
+    // Only the chosen filter changes here: savedLevelFilter keeps tracking the saved
+    // setting, or the render below took the old saved value as a change made elsewhere
+    // and put the filter back (and then saved that, so the chips never worked).
+    const chosen = btn.dataset.levelFilter;
+    levelFilter = chosen;
     if (latestState) renderLevels(latestState.levels || []);
-    await mutate((a) => a.set_setting("levels_filter", levelFilter));
+    await mutate((a) => a.set_setting("levels_filter", chosen));
   });
 
   // Overview threshold & controls
