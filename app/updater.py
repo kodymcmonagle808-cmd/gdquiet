@@ -17,9 +17,9 @@ from typing import Any, Callable
 
 import online_api
 
-APP_VERSION = "7.0.2"
+APP_VERSION = "7.0.3"
 PATCH_NOTES = """
-- Settings: the Sidebar section is tidier (its tabs in two columns, hidden ones grayed out), and Settings' sections are spread evenly between both columns
+- Fixed: the filter buttons above your level list (Favorites, Demons, Switched on, Switched off, Mute zone) did nothing; they work again
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
