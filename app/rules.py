@@ -596,7 +596,7 @@ def describe(rule: dict[str, Any]) -> str:
     """One line for the list: "When I die, if ..., then: alert, sound"."""
     when = rule.get("when") or {}
     label, unit = TRIGGERS.get(str(when.get("event")), ("?", ""))
-    text = f"When {label[0].lower() + label[1:]}"
+    text = f"When {label if label.startswith('I ') else label[0].lower() + label[1:]}"
     if unit:
         text += f" {show_value(when.get('value'))}{'%' if unit == '%' else ' ' + unit}"
     conds = rule.get("if") or []

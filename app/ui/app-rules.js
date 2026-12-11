@@ -278,7 +278,7 @@ function rlRenderBlocks() {
     rlRenderBlocks();
   }));
   if (trig.unit) {
-    const num = rlInput(draft.when.value, trig.unit, `${trig.label} (${trig.unit})`, (v) => (draft.when.value = v), "number");
+    const num = rlInput(draft.when.value, trig.unit === "%" ? "50" : "120", `${trig.label} (${trig.unit})`, (v) => (draft.when.value = v), "number");
     num.classList.add("rl-num");
     wrow.appendChild(num);
     wrow.appendChild(hrEl("span", trig.unit, "unit"));
@@ -295,7 +295,7 @@ function rlRenderBlocks() {
   if (!draft.if.length) iff.appendChild(hrEl("div", "Always (no conditions).", "sub-desc"));
   draft.if.forEach((c, i) => {
     const row = hrEl("div", undefined, "rl-row");
-    row.appendChild(rlSelect(d.variables.map((v) => [v.name, `${v.name} (${v.label})`]), c.var, "Variable", (v) => (c.var = v)));
+    row.appendChild(rlSelect(d.variables.map((v) => [v.name, v.name]), c.var, "Variable", (v) => (c.var = v)));
     row.appendChild(rlSelect(d.ops.map((o) => [o.id, o.label]), c.op, "Comparison", (v) => {
       c.op = v;
       rlRenderBlocks();

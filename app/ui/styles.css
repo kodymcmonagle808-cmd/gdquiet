@@ -972,14 +972,18 @@ nav button.user-hidden{display:none!important}
 .side-row .toggle{flex:none}
 
 /* ---------- Rules tab ---------- */
-.rl-list{display:flex;flex-direction:column;gap:6px;margin-top:6px}
+/* .sub-desc is only styled inside setting rows elsewhere: here it's plain small grey text too. */
+#view-rules .sub-desc{font-size:11.5px;color:var(--faint);line-height:1.45}
+.rl-list{display:flex;flex-direction:column;gap:6px;padding:10px 0;border-bottom:1px solid var(--line)}
+.rl-list > .sub-desc{color:var(--muted);font-size:12px}
 .rl-card{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;padding:8px 10px;background:var(--sunken);border:1px solid var(--line);border-radius:3px}
 .rl-card.off .rl-card-text{opacity:.55}
 .rl-card-text{display:flex;flex-direction:column;min-width:0}
 .rl-card-text b{font-weight:600}
-.rl-card-text .sub-desc{overflow-wrap:anywhere}
+.rl-card-text .sub-desc{overflow-wrap:anywhere;margin-top:1px}
 .rl-card-btns{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
-.rl-examples{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
+.rl-examples{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;padding:10px 0 12px}
+.rl-examples > .sub-desc{color:var(--muted);font-size:12px}
 .rl-examples #rl-examples{display:flex;flex-wrap:wrap;gap:6px}
 .rl-modes{display:flex;gap:4px}
 .rl-modes .btn.on{border-color:var(--accent-ink);color:var(--accent-ink)}
@@ -989,22 +993,29 @@ nav button.user-hidden{display:none!important}
 .rl-block.do{border-left-color:var(--green)}
 .rl-block.else{border-left-color:var(--red)}
 .rl-block-title{font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
-.rl-row{display:flex;gap:6px;align-items:center}
-.rl-row .select-sm{flex:1 1 0;min-width:0}
+.rl-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.rl-row .select-sm{flex:1 1 120px;min-width:110px}
 .rl-row .inp{text-align:left}
-.rl-row .rl-text{flex:2 1 0}
+.rl-row .rl-text{flex:1.5 1 110px;min-width:100px}
 .rl-row .rl-num{width:70px;flex:0 0 70px;text-align:right}
+.rl-row > .btn.sm{flex:0 0 auto;min-width:26px}
+.rl-row .unit{color:var(--faint);font-size:12px}
 .rl-label{width:44px;color:var(--muted);font-size:12px}
 .rl-code{width:100%;min-height:220px;resize:vertical;background:var(--sunken);border:1px solid var(--line2);border-radius:2px;color:var(--ink);font:12px/1.5 var(--mono);padding:8px;tab-size:2}
 .rl-code:focus{outline:none;border-color:var(--accent-ink)}
 .rl-error{color:var(--red);font-size:12px;min-height:16px;margin-top:6px}
+#rl-code-wrap .sub-desc{display:block;margin-top:6px}
+#rl-code-wrap code{font-family:var(--mono);font-size:11px;color:var(--accent-ink)}
+.rl-block > .sub-desc{font-size:12px}
 .rl-editor-foot{display:flex;gap:6px;margin-top:6px}
 .rl-vars{display:flex;flex-direction:column;max-height:420px;overflow:auto}
-.rl-var{display:grid;grid-template-columns:150px 1fr auto;gap:8px;align-items:baseline;text-align:left;padding:4px 6px;border-radius:2px;font-size:12px}
+/* Two lines each: the name and its live value, then what it is (nothing cut off). */
+.rl-var{display:grid;grid-template-columns:1fr auto;grid-template-areas:"name value" "label value";column-gap:10px;row-gap:1px;align-items:center;text-align:left;padding:5px 6px;border-radius:2px;font-size:12px;border-bottom:1px solid var(--line)}
+.rl-var:last-child{border-bottom:0}
 .rl-var:hover{background:var(--surface-hover)}
-.rl-var-name{font-family:var(--mono);color:var(--accent-ink);font-size:11.5px}
-.rl-var-label{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.rl-var-value{font-variant-numeric:tabular-nums;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rl-var-name{grid-area:name;font-family:var(--mono);color:var(--accent-ink);font-size:11.5px}
+.rl-var-label{grid-area:label;color:var(--faint);font-size:11px;line-height:1.35}
+.rl-var-value{grid-area:value;font-variant-numeric:tabular-nums;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
 .rl-vars-note{margin:0 0 6px}
 .rl-log{display:flex;flex-direction:column;gap:4px;max-height:220px;overflow:auto;font-size:12px}
 .rl-log-row{display:flex;gap:8px;align-items:baseline}
