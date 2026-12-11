@@ -119,12 +119,13 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
   const $ = (id) => document.getElementById(id);
   const KEY = "gdq-admin-key";
   const fmt = (v, d = 1) => (v === null || v === undefined || Number.isNaN(Number(v)) ? "-" : Number(v).toFixed(d));
-  const day = (t) => new Date(t * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  // Days are UTC days on the server: shown in local time, west of UTC each read a day early.
+  const day = (t) => new Date(t * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
   const when = (t) => new Date(t * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
   async function api(path) {
     const r = await fetch(path, { headers: { Authorization: "Bearer " + sessionStorage.getItem(KEY) } });
-    if (r.status === 401) throw new Error("That key isn't right.");
+    if (r.status === 401) throw Object.assign(new Error("That key isn't right."), { unauthorized: true });
     if (!r.ok) throw new Error("The server said " + r.status + ".");
     return r.json();
   }
@@ -132,7 +133,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
   async function apiPost(path, body) {
     const r = await fetch(path, { method: "POST", headers: { Authorization: "Bearer " + sessionStorage.getItem(KEY), "Content-Type": "application/json" },
                                   body: JSON.stringify(body) });
-    if (r.status === 401) throw new Error("That key isn't right.");
+    if (r.status === 401) throw Object.assign(new Error("That key isn't right."), { unauthorized: true });
     if (!r.ok) throw new Error("The server said " + r.status + ".");
     return r.json();
   }
@@ -345,7 +346,12 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
   async function show() {
     if (!sessionStorage.getItem(KEY)) { $("login").hidden = false; $("dash").hidden = true; return; }
     try { await load(); $("login").hidden = true; $("dash").hidden = false; }
-    catch (e) { sessionStorage.removeItem(KEY); $("login").hidden = false; $("dash").hidden = true; $("login-err").textContent = String(e.message || e); }
+    catch (e) {
+      // Only a wrong key logs you out: a server hiccup used to throw the key away too.
+      if (e && e.unauthorized) { sessionStorage.removeItem(KEY); $("login").hidden = false; $("dash").hidden = true; $("login-err").textContent = String(e.message || e); }
+      else if (!$("dash").hidden) { $("as-of").textContent = "Couldn't refresh: " + String(e.message || e); }
+      else { $("login").hidden = false; $("login-err").textContent = String(e.message || e) + " Try again in a moment."; }
+    }
   }
   $("login-form").addEventListener("submit", (e) => { e.preventDefault(); sessionStorage.setItem(KEY, $("key").value.trim()); $("key").value = ""; $("login-err").textContent = ""; show(); });
   $("refresh").addEventListener("click", () => show());

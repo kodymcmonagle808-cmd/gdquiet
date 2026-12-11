@@ -45,6 +45,18 @@ class TelemetryMixin(AppPart):
         # The log can name the Discord account ("Signed in as ..."): not needed to fix
         # anything. The whole rest of the line goes ("J. Smith" kept "Smith." before).
         text = re.sub(r"Signed in as [^\r\n]*", "Signed in as (name removed).", text)
+        text = re.sub(r"[\w.+-]+@[\w-]+\.[\w.-]+", "(email removed)", text)
+        # Device names can hold a name too ("Headphones (Sam's AirPods)"): a sent
+        # report only needs to tell the outputs apart.
+        private: list[str] = []
+        try:
+            private += [name for _id, name, _d in list_output_devices()]
+        except Exception:
+            pass
+        with self.cfg_lock:
+            private.append(str(self.cfg.get("heart_ble_name") or ""))
+        for i, name in enumerate(sorted({n for n in private if len(n) >= 3}, key=len, reverse=True), start=1):
+            text = text.replace(name, f"(device {i})")
         text = fit_report_for_json(text, self.REPORT_MAX_BYTES)
         try:
             result = online_api.post_json(
@@ -84,6 +96,10 @@ class TelemetryMixin(AppPart):
             "level sync": self.level_sync.to_state(),
             "last label OCR": (self._last_level_label_raw or "")[:200],
             "mute zone now": self._mute_zone_end(cfg_copy) or "(none: muted to the end)",
+            # How many rules, never what's in them (they can hold names).
+            "rules": f"{len(cfg_copy.get('rules') or [])} saved, "
+                     f"{'running' if cfg_copy.get('rules_enabled', True) else 'all off'}, "
+                     f"mute override now: {self._rule_audio_override}, mute at override: {self._rule_threshold_override}",
         }
         sections: dict[str, list[str]] = {}
         audio = [f"  selected apps: {', '.join(sorted(cfg_copy.get('selected_apps') or [])) or '(none)'}"]

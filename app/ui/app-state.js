@@ -178,8 +178,11 @@ function applyState(state) {
   $("ov-level-profile").textContent = state.active_level_profile || "No level detected yet";
   $("ov-level-status").textContent = state.level_detection_status || "";
 
-  // 30s test
-  $("test-toggle-btn").textContent = test.active ? "Stop test" : "Start 30s test";
+  // The reading test: its length is a setting (it always said 30 s), and it tests
+  // game memory too when that's what GD Quiet reads.
+  const testSecs = Math.round(Number(cfg.test_duration_s ?? 30));
+  $("test-toggle-btn").textContent = test.active ? "Stop test" : `Start ${testSecs}s test`;
+  $("test-title").textContent = `${testSecs}-second reading test`;
   $("test-progress-fill").style.width = `${Math.max(0, Math.min(100, (test.ratio || 0) * 100))}%`;
   $("test-status").textContent = test.status_text || "Ready to test";
   $("test-live").textContent =
@@ -334,7 +337,7 @@ function applyState(state) {
   document.querySelectorAll("#cap-opts .opt").forEach((b) => {
     b.classList.toggle("on", b.dataset.preset === activePreset);
   });
-  $("cap-region-desc").textContent = state.region_description || "Auto top 10%";
+  $("cap-region-desc").textContent = state.region_description || "Auto top 12%";
 
   // Settings
   document.querySelectorAll(".view input[data-num-key]").forEach((inp) => {
@@ -463,11 +466,24 @@ function jsKeyEventToSpec(e) {
   if (e.shiftKey) mods.push("shift");
   if (e.altKey) mods.push("alt");
 
+  // The Windows key can't be part of a GD Quiet hotkey: dropped, Win+K was saved
+  // as plain K, which then fired on every K typed anywhere.
+  if (e.metaKey) return null;
+
   const vk = e.keyCode || 0;
   if (!vk) return null;
 
+  // The label names the key pressed, not the character Shift made of it
+  // (Shift+1 read "Shift+!", but the key saved is 1).
+  const CODE_LABELS = { Minus: "-", Equal: "=", BracketLeft: "[", BracketRight: "]", Backslash: "\\",
+    Semicolon: ";", Quote: "'", Comma: ",", Period: ".", Slash: "/", Backquote: "`" };
+  const code = e.code || "";
   let keyLabel = e.key;
-  if (keyLabel === " ") keyLabel = "Space";
+  if (/^Key[A-Z]$/.test(code)) keyLabel = code.slice(3);
+  else if (/^Digit\d$/.test(code)) keyLabel = code.slice(5);
+  else if (/^Numpad\d$/.test(code)) keyLabel = "Num " + code.slice(6);
+  else if (CODE_LABELS[code]) keyLabel = CODE_LABELS[code];
+  else if (keyLabel === " ") keyLabel = "Space";
   else if (keyLabel.length === 1) keyLabel = keyLabel.toUpperCase();
   else if (/^F\d{1,2}$/i.test(keyLabel)) keyLabel = keyLabel.toUpperCase();
 

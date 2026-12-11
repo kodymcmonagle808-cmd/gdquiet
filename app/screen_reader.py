@@ -40,7 +40,9 @@ _LUMA_LUT = [255 if v < 165 else max(0, 255 - int((v - 165) * 2.8)) for v in ran
 _DARK_INK_MASK = [255 if v < 245 else 0 for v in range(256)]
 
 # The lookbehind stops a match starting mid-number ("1852%" must not read as "852%").
-_PERCENT_RE = re.compile(r"(?<![\d.,])(\d{1,4}(?:[.,]\d{1,2})?)\s*%")
+# Up to 5 digits: "100.00%" with its point dropped by OCR reads "10000%", which the
+# decimal-places logic turns back into 100 (4 digits missed the completion).
+_PERCENT_RE = re.compile(r"(?<![\d.,])(\d{1,5}(?:[.,]\d{1,2})?)\s*%")
 # Default box for the Eclipse level-name label: the left 30% of the game window.
 DEFAULT_LEVEL_LABEL_REGION: dict[str, Any] = {"kind": "window_rel", "rx": 0.0, "ry": 0.0, "rw": 0.30, "rh": 1.0}
 
@@ -501,14 +503,26 @@ def normalize_level_name(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", (name or "").casefold())
 
 
+# A number standing on its own in a name ("Theory of Everything 2", "Sonic Wave 2.0"),
+# not digits inside a word (OCR reads "Bloodbath" as "B1oodbath").
+_NAME_NUMBER_RE = re.compile(r"(?<![A-Za-z0-9])\d+(?![A-Za-z0-9])")
+
+
 def level_name_similarity(a: str, b: str) -> float:
-    """0..1 similarity of two level names, ignoring case, spaces and punctuation."""
+    """0..1 similarity of two level names, ignoring case, spaces and punctuation.
+
+    Names whose standalone numbers differ are different levels however alike the
+    rest is: "Theory of Everything" and "Theory of Everything 2" scored 0.97, so a
+    name-only label for one matched (and used the settings of) the other."""
     ka, kb = normalize_level_name(a), normalize_level_name(b)
     if not ka or not kb:
         return 0.0
     if ka == kb:
         return 1.0
-    return SequenceMatcher(None, ka, kb).ratio()
+    ratio = SequenceMatcher(None, ka, kb).ratio()
+    if _NAME_NUMBER_RE.findall(a or "") != _NAME_NUMBER_RE.findall(b or ""):
+        return min(ratio, 0.5)
+    return ratio
 
 
 @dataclass
@@ -585,6 +599,23 @@ def _is_label_stat_line(line: str) -> bool:
     return False
 
 
+def _is_stat_name(name: str) -> bool:
+    """The name part of an "... (digits)" line is an Eclipse stat label, not a level name."""
+    normalized = normalize_level_name(name)
+    if normalized in _LABEL_STATUS_WORDS or normalized in _LABEL_STAT_WORDS:
+        return True
+    if _LABEL_STAT_RE.search(name) and re.search(r"[:.;]\s*\S|\d", name):
+        return True   # "FPS: 240", "Attempt 12" style
+    first = _first_token_letters(name)
+    return first.startswith("at") and any(_fuzzy_prefix(first, kw, 0.6) for kw in _LABEL_ALWAYS_STAT_WORDS)
+
+
+def _is_plausible_id_name(name: str) -> bool:
+    """A name next to a level ID: anything with a letter or digit, not mostly symbols."""
+    normalized = normalize_level_name(name)
+    return bool(normalized) and len(name) <= 60 and len(normalized) >= len(name.replace(" ", "")) * 0.5
+
+
 def _clean_label_line(raw_line: str) -> str:
     line = re.sub(r"\s+", " ", raw_line).strip(" \t|•-")
     return re.sub(r"^level(?:\s+name)?\s*[:\-]\s*", "", line, flags=re.IGNORECASE).strip()
@@ -620,11 +651,25 @@ def split_level_id(text: str) -> tuple[str, str | None]:
         return line, None
     level_id = str(int(digits))  # drop leading zeros so "0123" and "123" match
     name = match.group("name").strip(" \t|•-:")
-    if re.search(r"[()\[\]{}]", name):
-        # A second bracket means OCR split or garbled the ID ("name (946 (3050)"):
-        # don't trust any of its digits.
+    if not _brackets_balanced(name):
+        # An unclosed bracket means OCR split or garbled the ID ("name (946 (3050)"):
+        # don't trust any of its digits. A name with its own closed brackets
+        # ("Bloodbath (SP) (10565740)", the Levels tab's own startpos example) is fine:
+        # rejecting every bracket lost those levels' IDs.
         return line, None
     return name, level_id
+
+
+def _brackets_balanced(text: str) -> bool:
+    pairs = {")": "(", "]": "[", "}": "{"}
+    stack: list[str] = []
+    for ch in text:
+        if ch in "([{":
+            stack.append(ch)
+        elif ch in pairs:
+            if not stack or stack.pop() != pairs[ch]:
+                return False
+    return not stack
 
 
 def level_ids_look_alike(a: str | None, b: str | None) -> bool:
@@ -690,7 +735,10 @@ def level_label_candidates(lines: list[OcrLine], align_tolerance: float = 10.0) 
         name, level_id = split_level_id(line.text)
         if level_id:
             # Judge only the name part: the ID's digits would otherwise make it look like a stat.
-            if name and (_is_label_stat_line(name) or not _is_plausible_name(name)):
+            # A line that ends in a level ID is the "{levelName} ({levelID})" label, so the
+            # name only has to not BE a stat label: names like "Firework 100%", "9:00 PM" or
+            # "2147" tripped the general stat tests (%, clocks, mostly digits) and were dropped.
+            if name and (_is_stat_name(name) or not _is_plausible_id_name(name)):
                 continue
             if not name and len(level_id) < 4:
                 continue  # a lone "(2)" is noise, not a level
@@ -1220,6 +1268,13 @@ class PercentStateDebouncer:
 
         self._low_streak = 0
         pause_unmutes = unmute_on_death if unmute_on_pause is None else unmute_on_pause
+        if percent >= 99.95:
+            # Finished, with "Unmute at 100%" off (on, it returned above): the % stops on
+            # the end screen, and that freeze is not a death. Counted as one, audio came
+            # back ~0.3 s after finishing, so the setting did nothing.
+            self._pending_jump = False
+            self.is_muted = True
+            return True, True
         if self.stalled and (pause_unmutes if self.paused_at(ts) else unmute_on_death):
             # Died (or paused) above the threshold: audio back now. It mutes
             # again as soon as the % moves (resume, or respawn at a checkpoint).

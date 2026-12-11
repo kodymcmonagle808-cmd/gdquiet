@@ -72,8 +72,10 @@ class UpdatesMixin(AppPart):
                 self._footer_message = "Couldn't check for updates right now. Try again in a moment."
             return
         try:
-            self._checking_updates = True
+            # Only a check you asked for counts as "checking": a background one set it
+            # too, and the button then ignored your click until it finished.
             if not silent:
+                self._checking_updates = True
                 self._update_btn_text = "Checking..."
                 self._footer_message = "Checking for updates..."
             with self.cfg_lock:
@@ -101,16 +103,26 @@ class UpdatesMixin(AppPart):
                         self._footer_message = f"You are up to date (v{APP_VERSION})."
         except UpdateError as exc:
             log().warning("Update check failed: %s", exc)
-            self._update_btn_text = "Check for updates"
+            self._update_btn_text = self._idle_update_btn_text()
             if not silent:
                 self._footer_message = f"Update check failed: {exc}"
         except Exception as exc:
-            self._update_btn_text = "Check for updates"
+            self._update_btn_text = self._idle_update_btn_text()
             if not silent:
                 self._footer_message = f"Update check failed: {exc}"
         finally:
-            self._checking_updates = False
+            if not silent:
+                self._checking_updates = False
             self._update_check_lock.release()
+
+    def _idle_update_btn_text(self) -> str:
+        """The button's text when nothing is running: an update found earlier stays
+        offered (a failed background check said "Check for updates", but a click
+        then installed it)."""
+        info = self._pending_update
+        if info is not None and info.update_available:
+            return f"Install v{info.latest_version} update"
+        return "Check for updates"
 
     def check_or_install_update(self) -> dict[str, Any]:
         if self._updating or self._checking_updates:

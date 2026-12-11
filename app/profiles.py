@@ -205,6 +205,12 @@ def profile_mute_until(profile: dict[str, Any]) -> float | None:
     return pct if pct is not None and 0 < pct < 100 else None
 
 
+def profile_mutes_to_end(profile: dict[str, Any]) -> bool:
+    """The level's "unmute at" is 100: muted to the end, whatever the overall setting says."""
+    value = profile.get("mute_until_percent")
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 100
+
+
 def apply_level_profile(config: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     """Copy a level's saved settings into the config. Settings the level doesn't
     have (or an empty threshold) leave the current values alone."""
@@ -222,12 +228,11 @@ def apply_level_profile(config: dict[str, Any], profile: dict[str, Any]) -> dict
             # Levels can arrive from sync: only a list of app names is used.
             if isinstance(value, list):
                 updated[key] = sorted({a.strip().lower() for a in value if isinstance(a, str) and a.strip()})
-        elif key in ("watch_mode", "target_process"):
-            if isinstance(value, str) and value.strip():
-                updated[key] = value
-        elif key == "custom_region":
-            if isinstance(value, dict):
-                updated[key] = deepcopy(value)
+        elif key in ("watch_mode", "target_process", "custom_region"):
+            # Not applied: a level keeps the capture settings from when it was saved (or
+            # from the PC that synced it, with another screen), and they can't be changed
+            # per level, so playing it put an old capture box back. Capture is set once.
+            continue
         else:
             updated[key] = deepcopy(value)
     return updated
@@ -236,7 +241,8 @@ def apply_level_profile(config: dict[str, Any], profile: dict[str, Any]) -> dict
 # "Startpos" copies of a level: "Bloodbath Startpos", "Bloodbath (start pos)",
 # "Bloodbath SP", "[Start Position] Bloodbath"...
 _STARTPOS_RE = re.compile(
-    r"[(\[{]?\s*\b(?:start[\s_\-]*pos(?:ition)?s?|sp)\b\s*[)\]}]?", re.IGNORECASE
+    # The % the copy starts at, right after the word, goes too: "Bloodbath SP 50%".
+    r"[(\[{]?\s*\b(?:start[\s_\-]*pos(?:ition)?s?|sp)\b(?:\s*@?\s*\d{1,3}(?:\.\d+)?\s*%?(?!\w))?\s*[)\]}]?", re.IGNORECASE
 )
 _COPY_WORDS_RE = re.compile(r"\b(?:copy|version|ver)\b", re.IGNORECASE)
 STARTPOS_NAME_CUTOFF = 0.88
@@ -250,6 +256,12 @@ def startpos_base(name: str) -> str | None:
         return None
     base = normalize_level_name(_COPY_WORDS_RE.sub(" ", _STARTPOS_RE.sub(" ", text)))
     return base or None
+
+
+def startpos_base_display(name: str) -> str:
+    """A startpos copy's name without the startpos words, as typed: "Bloodbath SP" -> "Bloodbath"."""
+    text = _COPY_WORDS_RE.sub(" ", _STARTPOS_RE.sub(" ", str(name or "")))
+    return re.sub(r"\s+", " ", text).strip(" -_")
 
 
 def name_initials(name: str) -> str:
@@ -304,4 +316,16 @@ def startpos_parents(profiles: dict[str, Any]) -> dict[str, str]:
             ]
         if found:
             out[child] = max(found, key=played)
+    # One level deep only: a level that's itself grouped under another can't hold copies.
+    # Two levels grouped under each other made both vanish (from the Tracker's sheet too).
+    for child in sorted(out):
+        parent = out.get(child)
+        if parent is None or parent not in out:
+            continue
+        if out[parent] == child:
+            if profiles[child].get("startpos_parent") != parent:
+                continue   # the other one of the pair was picked by hand: it keeps its group
+            del out[child]
+        else:
+            out[child] = out[parent]   # a copy of a copy goes under the main level
     return out

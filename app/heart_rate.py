@@ -825,6 +825,7 @@ class HeartRateMonitor:
         # counts as new when measured_at changes, and is timed when it arrives here.
         pulsoid_seen = 0.0     # this PC's time when measured_at last changed (0: not yet)
         last_stored = 0.0      # when a Bluetooth or widget reading was last saved
+        last_source = ""
         while not self._stop.is_set():
             if time.time() - self._pruned_at > 3600:
                 # Also while it's switched off: readings older than 60 days go either way.
@@ -834,6 +835,12 @@ class HeartRateMonitor:
                 except Exception:
                     pass
             source, value = self._get_source() if self._is_on() else ("", "")
+            if source != last_source:
+                # Each source has its own clock: carried over, Pulsoid's first (old)
+                # reading after Bluetooth counted as new and showed live, and a
+                # Pulsoid time ahead of this PC's held back Bluetooth's readings.
+                last_source = source
+                last_measured = pulsoid_seen = last_stored = 0.0
             if source not in ("bluetooth", "widget"):
                 self._close_ble()
             if not value:

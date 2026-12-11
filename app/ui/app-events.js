@@ -329,10 +329,11 @@ function bindEvents() {
     flashSaved();
   });
   const commitOvPct = async () => {
-    const val = parseFloat($("ov-pct-input").value);
-    if (Number.isNaN(val)) return;
-    await mutate((a) => a.set_threshold(val));
-    flashSaved();
+    const raw = $("ov-pct-input").value;
+    const val = parseFloat(raw);
+    // Not a number: sent anyway so GD Quiet says so (it did nothing before, silently).
+    await mutate((a) => a.set_threshold(Number.isNaN(val) ? raw : val));
+    if (!Number.isNaN(val)) flashSaved();
   };
   $("ov-apply-btn").addEventListener("click", commitOvPct);
   $("ov-pct-input").addEventListener("keydown", (e) => {
@@ -510,13 +511,17 @@ function bindEvents() {
     flashSaved();
     deathLoop();
   });
+  // The disarm timers are cleared on confirm: a timer left from an earlier arm
+  // disarmed the next one early, so its confirm click only armed it again.
   let deathClearArmed = false;
+  let deathClearTimer = null;
   $("death-clear-btn").addEventListener("click", async () => {
     const btn = $("death-clear-btn");
+    clearTimeout(deathClearTimer);
     if (!deathClearArmed) {
       deathClearArmed = true;
       btn.textContent = "Click again to clear";
-      setTimeout(() => {
+      deathClearTimer = setTimeout(() => {
         deathClearArmed = false;
         btn.textContent = "Clear deaths";
       }, 3000);
@@ -531,12 +536,14 @@ function bindEvents() {
     }
   });
   let perfResetArmed = false;
+  let perfResetTimer = null;
   $("perf-reset-btn").addEventListener("click", async () => {
     const btn = $("perf-reset-btn");
+    clearTimeout(perfResetTimer);
     if (!perfResetArmed) {
       perfResetArmed = true;
       btn.textContent = "Click again to reset";
-      setTimeout(() => {
+      perfResetTimer = setTimeout(() => {
         perfResetArmed = false;
         btn.textContent = "Reset stats";
       }, 3000);

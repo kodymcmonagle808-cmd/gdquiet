@@ -238,11 +238,11 @@ function renderMixer(state) {
     `Default: ${m.default_mode === "mute" ? "Mute" : `${m.default}%`}` + (custom ? ` · ${custom} custom` : "");
 }
 
-function mixSave(key, level) {
+function mixSave(key, level, scope = mixScope) {
   const lvl = Math.max(0, Math.min(100, Math.round(level)));
   if (lvl > 0) mixLastOn[key] = lvl;
   return mutate((a) =>
-    key === MIX_DEFAULT ? a.set_default_mute_volume(lvl) : a.set_app_mute_volume(key, lvl, mixScope)
+    key === MIX_DEFAULT ? a.set_default_mute_volume(lvl) : a.set_app_mute_volume(key, lvl, scope)
   ).then(flashSaved);
 }
 
@@ -251,9 +251,12 @@ function mixNudge(key, level) {
   const lvl = Math.max(0, Math.min(100, Math.round(level)));
   mixShow(mixStrip(key), lvl, mixFind(key));
   clearTimeout(mixPending[key]);
+  // Saved to the level picked when the change was made: switching "Set for" in
+  // the 320 ms before saving put it on the newly picked level instead.
+  const scope = mixScope;
   mixPending[key] = setTimeout(async () => {
     try {
-      await mixSave(key, lvl);
+      await mixSave(key, lvl, scope);
     } finally {
       delete mixPending[key];
     }

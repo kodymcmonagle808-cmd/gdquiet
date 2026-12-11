@@ -14,23 +14,10 @@ from typing import TYPE_CHECKING, Any
 from PIL import Image
 
 from common import PERCENT_PRESETS
+from config import NUMERIC_BOUNDS as _NUMERIC_BOUNDS  # noqa: F401  (kept here for web_ui)
 
 _PRESET_MAP: dict[str, tuple[float, float, float, float]] = {
     label: (rx, ry, rw, rh) for label, rx, ry, rw, rh in PERCENT_PRESETS
-}
-
-_NUMERIC_BOUNDS: dict[str, tuple[float, float, bool]] = {
-    "mute_at_percent": (0.0, 100.0, False),
-    "mute_until_percent": (0.0, 100.0, False),
-    "ducking_volume": (0.0, 100.0, False),
-    "missing_timeout_s": (0.05, 5.0, False),
-    "remute_interval_s": (0.1, 5.0, False),
-    "scan_interval_playing_ms": (5.0, 500.0, True),
-    "scan_interval_idle_ms": (10.0, 1000.0, True),
-    "preview_interval_ms": (50.0, 2000.0, True),
-    "test_duration_s": (5.0, 120.0, True),
-    "discord_cooldown_ms": (0.0, 2000.0, True),
-    "obs_ws_port": (1.0, 65535.0, True),
 }
 
 
@@ -169,7 +156,18 @@ def _extract_exe_icon_png(exe_path: str) -> str | None:
 
 # Kept by "Reset to defaults": saved levels and the record needed to undo the
 # "GD Quiet" output rename.
-RESET_KEEPS_KEYS = ("level_profiles", "recording_output_renamed")
+# Reset to defaults keeps what isn't a setting: your levels, the renamed-output
+# record (so the rename can be undone), and your connections. Wiping the online
+# heart-rate copy's key left a public page nothing could delete any more, and the
+# Google, Pulsoid and OBS connections were silently dropped (Google's sign-in was
+# never even revoked).
+RESET_KEEPS_KEYS = (
+    "level_profiles", "rules", "tracker_tab_hidden_once", "recording_output_renamed",
+    "heart_online_id", "heart_online_key_enc", "google_refresh_enc", "pulsoid_token_enc",
+    "obs_ws_password_enc", "heart_widget_url_enc", "heart_widget_host", "heart_ble_address", "heart_ble_name",
+    "tracker_sheet_id", "tracker_sheet_title", "tracker_tab", "tracker_memory", "tracker_last_sync",
+    "stats_install_id",
+)
 
 # Keys Geometry Dash reacts to while you play: jump, move, restart, pause and the
 # practice checkpoint keys. GD Quiet presses the Discord hotkey while you play

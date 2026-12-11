@@ -33,7 +33,7 @@ from heart_rate import CLIENT_ID as PULSOID_CLIENT_ID, KEYS_PAGE as PULSOID_KEYS
 from heart_rate import DeviceLogin, HeartRateMonitor, HeartRateStore, NotReady, PulsoidError, check_widget_url, scan_heart_monitors, validate_token
 from level_lookup import LevelLookup
 from perf_monitor import PerformanceMonitor
-from run_tracker import DeathStats, RunTracker
+from run_tracker import FULL_RUN_MAX_START, DeathStats, RunTracker
 import autostart
 import online_api
 from level_sync import LevelSync
@@ -59,6 +59,7 @@ from profiles import (
     profile_enabled,
     profile_key,
     profile_mute_until,
+    profile_mutes_to_end,
     profile_threshold,
     NOT_GROUPED,
     startpos_base,
@@ -150,9 +151,12 @@ from app_updates import UpdatesMixin
 from app_levels import LevelsMixin
 from app_audio import AudioMixin
 from app_memory import MemoryMixin
+from app_rules import RulesMixin
 
 
-class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesMixin, LevelsMixin, AudioMixin, MemoryMixin):
+class GDQuietWebApp(
+    HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesMixin, LevelsMixin, AudioMixin, MemoryMixin, RulesMixin,
+):
     """Backend controller powering the WebView2 HTML/CSS/JS desktop UI."""
 
     # How often an idle audio worker retries moving apps back from the recording output.
@@ -336,6 +340,7 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesM
         # watcher start below, whose threads use them from their first reading (5.4.0
         # restarted the watcher with "no attribute '_last_menu_at'" when it was after).
         self.runs = RunTracker()
+        self._rules_init()
         self.deaths = DeathStats(app_data_dir() / "deaths.json")
         self._deaths_saved_at = 0.0
         self._last_menu_at = 0.0
@@ -389,6 +394,7 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesM
         threading.Thread(target=self._stats_loop, daemon=True, name="GDQuiet-LagStats").start()
         threading.Thread(target=self._crash_loop, daemon=True, name="GDQuiet-CrashReports").start()
         threading.Thread(target=self._tracker_loop, daemon=True, name="GDQuiet-Tracker").start()
+        threading.Thread(target=self._rules_loop, daemon=True, name="GDQuiet-Rules").start()
 
         self._start_tray_icon()
         atexit.register(self._cleanup_sync)
@@ -412,6 +418,13 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesM
     def attach_window(self, window: webview.Window) -> None:
         self.window = window
         window.events.closing += self._on_window_closing
+        # Follow maximizing done outside the button too (Win+Up, snapping): the flag
+        # went stale, and the button then took two clicks.
+        try:
+            window.events.maximized += self._on_window_maximized
+            window.events.restored += self._on_window_restored
+        except Exception:
+            pass
         self._ui_ready = False
 
         def fallback() -> None:
@@ -471,6 +484,8 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesM
     def _watcher_settings(self) -> dict[str, Any]:
         """Settings for the screen watcher, plus where the mute zone ends right now."""
         cfg = self._snapshot_cfg()
+        if self._rule_threshold_override is not None:
+            cfg["mute_at_percent"] = self._rule_threshold_override   # a rule's "mute at" (this attempt)
         cfg["mute_zone_end"] = self._mute_zone_end(cfg)
         return cfg
 
@@ -485,6 +500,8 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesM
         key = self._active_level_key
         profile = (cfg.get("level_profiles") or {}).get(key) if key else None
         if isinstance(profile, dict) and profile_enabled(profile) and profile_threshold(profile) is not None:
+            if profile_mutes_to_end(profile):
+                return None   # this level: muted to the end
             end = profile_mute_until(profile)
         if end is None:
             try:
@@ -532,6 +549,12 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesM
                 self.window.minimize()
             except Exception:
                 pass
+
+    def _on_window_maximized(self, *_args: Any) -> None:
+        self._maximized = True
+
+    def _on_window_restored(self, *_args: Any) -> None:
+        self._maximized = False
 
     def window_toggle_maximize(self) -> None:
         if self.window is None:
@@ -611,7 +634,11 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesM
         self._window_hidden_cache = None   # the page speeds back up straight away
         try:
             self.window.show()
-            self.window.restore()
+            # restore() also un-maximizes: a window you had maximized came back small.
+            if self._maximized:
+                self.window.maximize()
+            else:
+                self.window.restore()
         except Exception:
             pass
 
@@ -638,7 +665,7 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesM
                 return "Custom box (locked to window)"
             if reg.get("kind") == "screen":
                 return f"Custom screen ({reg.get('width')}x{reg.get('height')})"
-        return "Auto top 10%"
+        return "Auto top 12%"
 
     def _get_preview_data_url(self, reading: ScreenReading | None) -> str | None:
         if reading is None or reading.preview_image is None:
@@ -667,7 +694,7 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesM
     # level profiles were sent twice (here and as "levels"), 230 KB with 440 levels.
     PAGE_SKIPS_CFG = ("level_profiles", "recording_output_history", "routed_apps_history", "obs_ws_password_enc",
                       "pulsoid_token_enc", "heart_online_key_enc", "heart_widget_url_enc", "google_refresh_enc",
-                      "tracker_memory")
+                      "tracker_memory", "rules")   # (the Rules tab asks for its rules itself)
 
     def get_state(self, want_preview: bool = True, slim: bool = False) -> dict[str, Any]:
         """Everything the page shows. `want_preview`: the Screen capture page (the only
@@ -937,12 +964,16 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesM
         with self.cfg_lock:
             self.cfg["mute_at_percent"] = clamped
             self._sync_active_level_threshold(clamped)
+            unmute_100 = bool(self.cfg.get("unmute_at_100", True))
         self._save_cfg()
+        if clamped >= 99.95 and unmute_100:
+            # Muting at 100% and unmuting at 100% cancel out: it never muted, silently.
+            self._footer_message = "Muting at 100% does nothing while \"Unmute at 100%\" is on. Turn that off to mute the ending."
         return self.get_state()
 
     # Kept by GD Quiet itself (levels, histories, IDs, devices): the page changes
     # them through their own actions, never as a plain setting.
-    PAGE_NEVER_SETS = ("level_profiles", "recording_output_history", "routed_apps_history", "stats_install_id",
+    PAGE_NEVER_SETS = ("level_profiles", "rules", "recording_output_history", "routed_apps_history", "stats_install_id",
                        "heart_ble_address", "heart_ble_name", "heart_widget_host", "google_refresh_enc",
                        "tracker_sheet_id", "tracker_sheet_title", "tracker_tab", "tracker_memory", "tracker_last_sync")
 
@@ -1071,6 +1102,8 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesM
                 self.test_session.duration_s = float(value)
         elif key == "show_background_audio":
             self._refresh_windows()
+        elif key == "rules_enabled" and not value:
+            self._rules_clear_attempt()   # a rule's mute for this attempt ends with the switch
         elif key == "watch_enabled":
             self._watch_auto_on = False
             self._tray_audio_override = None
@@ -1225,6 +1258,11 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesM
         if not isinstance(hk, dict):
             self._footer_message = "No Discord hotkey set. Click Record hotkey first."
             return self.get_state()
+        if self.discord_ctrl.deafened_by_us:
+            # Toggling now would undeafen you behind GD Quiet's back, and its own
+            # "undeafen" after the run would then deafen you instead.
+            self._footer_message = "GD Quiet has you deafened right now. Test the hotkey once you're out of the mute zone."
+            return self.get_state()
         ok = send_hotkey(hk)
         if ok:
             self._footer_message = f"Sent {hk.get('label', 'hotkey')} — check Discord deafen icon."
@@ -1260,7 +1298,7 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesM
         return self.get_state()
 
     def toggle_app(self, proc_name: str) -> dict[str, Any]:
-        target = proc_name.strip().lower()
+        target = str(proc_name or "").strip().lower() if isinstance(proc_name, str) else ""
         if not target:
             return self.get_state()
         with self.cfg_lock:
@@ -1272,6 +1310,7 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesM
                 selected.append(target)
                 unchecked = False
             self.cfg["selected_apps"] = sorted(set(selected))
+            self._sync_active_level_apps(self.cfg["selected_apps"])
         self._save_cfg()
 
         if unchecked:
@@ -1292,6 +1331,7 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesM
     def clear_selected_apps(self) -> dict[str, Any]:
         with self.cfg_lock:
             self.cfg["selected_apps"] = []
+            self._sync_active_level_apps([])
         self._save_cfg()
         with self.apply_lock:   # not in the middle of the audio worker's mute
             if self.audio_ctrl.has_active_effect:
@@ -1418,7 +1458,10 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesM
                     except Exception:
                         pass
 
-                RegionSelectorOverlay(root, on_selected=on_sel, on_cancel=on_cancel)
+                RegionSelectorOverlay(
+                    root, on_selected=on_sel, on_cancel=on_cancel,
+                    target="the level's name" if for_level else "the % number",
+                )
                 root.mainloop()
             except Exception:
                 pass
@@ -1426,7 +1469,11 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesM
                 self._region_picking = False
                 if self.window is not None:
                     try:
-                        self.window.restore()
+                        # (restore() would also un-maximize a maximized window.)
+                        if self._maximized:
+                            self.window.maximize()
+                        else:
+                            self.window.restore()
                     except Exception:
                         pass
                 done.set()
@@ -1820,17 +1867,22 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesM
             stages = list(self.cfg.get("mute_stages") or [])
             threshold = float(self.cfg.get("mute_at_percent", 50.0))
             audio_mode = str(self.cfg.get("audio_mode", "mute"))
+        if self._rule_threshold_override is not None:
+            threshold = self._rule_threshold_override
 
         self._follow_runs(reading)
         level_ok = self._level_allows_mute() and self._run_allows_mute()
-        effective_mute = (
-            self._tray_audio_override
-            if self._tray_audio_override is not None
-            else bool(not testing and watch_enabled and level_ok and reading.should_mute)
-        )
+        rule_mute = self._rule_audio_override   # a rule's mute / unmute (this attempt)
+        if self._tray_audio_override is not None:
+            effective_mute = self._tray_audio_override
+        elif rule_mute is not None and not testing and watch_enabled:
+            effective_mute = rule_mute
+        else:
+            effective_mute = bool(not testing and watch_enabled and level_ok and reading.should_mute)
         fade_volume = None
         stage_volume = None
-        if self._tray_audio_override is None and not testing and watch_enabled and level_ok and not effective_mute:
+        if (self._tray_audio_override is None and rule_mute is None and not testing and watch_enabled and level_ok
+                and not effective_mute):
             # Mute stages: steps that turn apps down before the threshold.
             stage_volume = stage_volume_for(reading.percent, threshold, stages)
             # How far into the fade we are (100 at its start, 0 at the threshold).
@@ -1873,8 +1925,10 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesM
             self._apply_mute_state(effective_mute, fade_volume=fade_volume, stage_volume=stage_volume)
             if mute_changed and sound_feedback:
                 play_chime("mute" if effective_mute else "unmute")
-            if mute_changed and effective_mute and reading.percent is not None:
+            if mute_changed and effective_mute and reading.percent is not None and rule_mute is None:
                 self._raise_alert(f"Past {threshold:g}%: {'ducked' if audio_mode == 'duck' else 'muted'}")
+            if mute_changed:
+                self._rules_event("muted" if effective_mute else "unmuted")
         elif effective_mute and (now_m - self._last_audio_enforce_at) >= remute_interval_s:
             self._last_audio_enforce_at = now_m
             self._apply_mute_state(True, force_reapply=True)
@@ -1911,6 +1965,7 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesM
             self._tell_clipper_level(in_level)
         key = self._active_level_key
         was = (self.runs.level, self.runs.start, self.runs._started)
+        attempt_before = (self.runs._started, self.runs.started_at, self.runs.level)
         events = self.runs.update(key, reading.percent, now, entered_level=now - self._last_menu_at < 5.0)
         # Judge the run that just ended against the best from before it, then
         # remember the best the new run has to beat.
@@ -1925,6 +1980,8 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesM
                 self._auto_clip("complete", 100.0, event.get("started_at"))
         if events or (self.runs.level, self.runs.start, self.runs._started) != was:
             self._run_best_before = self._best_to_beat(key)
+        new_attempt = self.runs._started and (self.runs._started, self.runs.started_at, self.runs.level) != attempt_before
+        self._rules_on_runs(events, bool(new_attempt))
 
     def _level_display_name(self) -> str:
         """The level's name for alerts and the overlay, without its ID."""
@@ -1955,6 +2012,7 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesM
         if beats and self._run_best_before > 0:
             self._announce(f"New best on {self._level_display_name() or 'this level'}: {peak:g}%", sound=True)
             self._auto_clip("best", peak, event.get("started_at"))
+            self._rules_event("new_best", percent=peak)
         if beats:
             # Remember it now, so the next run (judged before the profile is saved)
             # has to beat this one and doesn't clip as a "new best" too.
@@ -2022,14 +2080,21 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesM
     def _apply_start_with_windows(self, enabled: bool) -> None:
         if not is_packaged_executable():
             self._footer_message = "Start with Windows only works in the installed GD Quiet."
-            return
-        if autostart.set_autostart(enabled, startup_executable_path()):
+            ok = False
+        elif autostart.set_autostart(enabled, startup_executable_path()):
             self._footer_message = (
                 "GD Quiet will start minimized when you sign in to Windows." if enabled
                 else "GD Quiet won't start with Windows."
             )
+            ok = True
         else:
             self._footer_message = "Windows didn't allow changing the startup setting."
+            ok = False
+        if not ok and enabled:
+            # The switch stayed on although nothing was set up to start.
+            with self.cfg_lock:
+                self.cfg["start_with_windows"] = False
+            self._save_cfg()
 
     def _track_stats(self, reading: ScreenReading, testing: bool) -> None:
         """Record the best % and attempt count for the saved level being played.
@@ -2067,7 +2132,8 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesM
             pending["attempts"] += 1
         # A death or restart: the % falls back. Deaths right at the start
         # (peak under 1%) count too when the % goes back to 0.
-        dropped = pct < self._stats_peak - 1.0 or (pct <= 0.05 and self._stats_peak >= 0.3)
+        origin = self._stats_run_start or 0.0
+        dropped = pct < self._stats_peak - 1.0 or (pct <= origin + 0.05 and self._stats_peak >= origin + 0.3)
         if dropped:
             self._stats_low += 1
             if self._stats_low >= 2:
@@ -2078,8 +2144,13 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesM
                 self._stats_prev = self._stats_prev2 = None
         else:
             self._stats_low = 0
-            self._stats_peak = max(self._stats_peak, pct)
-        from_start = self._stats_run_start is not None and self._stats_run_start <= 1.5
+            # A jump too big for real play waits for a second reading: one misread frame
+            # raised the peak, and the real readings after it then counted as a death
+            # (an attempt that never happened).
+            prev = self._stats_prev
+            confirmed = pct if prev is None or pct <= prev + 10.0 else min(pct, prev)
+            self._stats_peak = max(self._stats_peak, confirmed)
+        from_start = self._stats_run_start is not None and self._stats_run_start <= FULL_RUN_MAX_START
         if from_start and self._stats_prev is not None and self._stats_prev2 is not None:
             confirmed = min(pct, self._stats_prev, self._stats_prev2)
             if confirmed > self._stats_best + 0.005:
@@ -2455,6 +2526,7 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesM
 
     def reset_defaults(self) -> dict[str, Any]:
         self._tray_audio_override = None
+        self._rules_clear_attempt()
         if self.current_want_mute or self.discord_ctrl.deafened_by_us or self.audio_ctrl.is_muted:
             self.force_restore_all()
 
@@ -2476,6 +2548,7 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesM
         self._last_level_label_raw = ""
         self._level_detection_error = ""
         self._watch_auto_on = False
+        self._overall_settings = None   # the defaults are the overall settings now
         self._save_cfg()
         self._apply_recording_mode()
         if is_packaged_executable():
@@ -2493,7 +2566,7 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesM
         self._apply_watch_toggle_hotkey()
         self._refresh_windows()
         self._refresh_target_windows()
-        self._footer_message = "All settings reset to defaults. Your levels were kept."
+        self._footer_message = "All settings reset to defaults. Your levels and connected accounts were kept."
         return self.get_state()
 
     # ---- Cleanup ----
@@ -2502,6 +2575,7 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesM
         if self._closing:
             return
         self._closing = True
+        self._rule_stop.set()   # a rule waiting ("wait") stops now
         # Without this line a normal close and a crash looked the same in the log.
         log().info("GD Quiet closing")
         try:
@@ -2585,6 +2659,12 @@ class GDQuietWebApp(HeartMixin, TelemetryMixin, TrackerMixin, ObsMixin, UpdatesM
             except Exception:
                 pass
         mark_clean_exit()   # closed normally: next start doesn't report a crash
+
+
+def _text(value: Any) -> str:
+    """A key or name from the page as text: anything else (a list, a number) is ""
+    instead of crashing the call (a list as a level key was "unhashable")."""
+    return value if isinstance(value, str) else ""
 
 
 class WebApi:
@@ -2678,16 +2758,16 @@ class WebApi:
         return self._app.clear_selected_apps()
 
     def set_app_mute_volume(self, app: str, value: Any, level_key: str = "") -> dict[str, Any]:
-        return self._app.set_app_mute_volume(app, value, level_key)
+        return self._app.set_app_mute_volume(_text(app), value, _text(level_key))
 
     def set_default_mute_volume(self, value: Any) -> dict[str, Any]:
         return self._app.set_default_mute_volume(value)
 
     def reset_app_mute_volumes(self, level_key: str = "") -> dict[str, Any]:
-        return self._app.reset_app_mute_volumes(level_key)
+        return self._app.reset_app_mute_volumes(_text(level_key))
 
     def preview_mixer(self, level_key: str = "") -> dict[str, Any]:
-        return self._app.preview_mixer(level_key)
+        return self._app.preview_mixer(_text(level_key))
 
     def stop_mixer_preview(self) -> dict[str, Any]:
         return self._app.stop_mixer_preview()
@@ -2714,13 +2794,13 @@ class WebApi:
         return self._app.toggle_screen_test()
 
     def set_target_process(self, proc: str) -> dict[str, Any]:
-        return self._app.set_target_process(proc)
+        return self._app.set_target_process(_text(proc))
 
     def refresh_target_windows(self) -> dict[str, Any]:
         return self._app.refresh_target_windows()
 
     def set_region_preset(self, preset: str) -> dict[str, Any]:
-        return self._app.set_region_preset(preset)
+        return self._app.set_region_preset(_text(preset))
 
     def pick_region_now(self, target: str = "percent") -> dict[str, Any]:
         return self._app.pick_region_now(target)
@@ -2741,16 +2821,16 @@ class WebApi:
         return self._app.add_level(name, threshold, level_id)
 
     def set_level_enabled(self, key: str, enabled: bool) -> dict[str, Any]:
-        return self._app.set_level_enabled(key, enabled)
+        return self._app.set_level_enabled(_text(key), enabled)
 
     def set_level_threshold(self, key: str, threshold: Any) -> dict[str, Any]:
-        return self._app.set_level_threshold(key, threshold)
+        return self._app.set_level_threshold(_text(key), threshold)
 
     def set_level_mute_until(self, key: str, value: Any) -> dict[str, Any]:
-        return self._app.set_level_mute_until(key, value)
+        return self._app.set_level_mute_until(_text(key), value)
 
     def set_level_apps(self, key: str, apps: Any) -> dict[str, Any]:
-        return self._app.set_level_apps(key, apps)
+        return self._app.set_level_apps(_text(key), apps)
 
     def set_difficulty_start_pct(self, difficulty: str, value: Any) -> dict[str, Any]:
         return self._app.set_difficulty_start_pct(difficulty, value)
@@ -2765,19 +2845,19 @@ class WebApi:
         return self._app.reset_performance()
 
     def delete_level(self, key: str) -> dict[str, Any]:
-        return self._app.delete_level(key)
+        return self._app.delete_level(_text(key))
 
     def reset_level_stats(self, key: str) -> dict[str, Any]:
-        return self._app.reset_level_stats(key)
+        return self._app.reset_level_stats(_text(key))
 
     def set_level_favorite(self, key: str, favorite: bool) -> dict[str, Any]:
-        return self._app.set_level_favorite(key, favorite)
+        return self._app.set_level_favorite(_text(key), favorite)
 
     def set_level_parent(self, key: str, parent: str) -> dict[str, Any]:
-        return self._app.set_level_parent(key, parent)
+        return self._app.set_level_parent(_text(key), _text(parent))
 
     def get_deaths(self, key: str = "") -> dict[str, Any]:
-        return self._app.get_deaths(key)
+        return self._app.get_deaths(_text(key))
 
     def rescan_memory(self) -> dict[str, Any]:
         return self._app.rescan_memory()
@@ -2789,7 +2869,7 @@ class WebApi:
         return self._app.get_memory_report()
 
     def reset_deaths(self, key: str) -> dict[str, Any]:
-        return self._app.reset_deaths(key)
+        return self._app.reset_deaths(_text(key))
 
     def test_level_detection(self) -> dict[str, Any]:
         return self._app.test_level_detection()
@@ -2804,7 +2884,7 @@ class WebApi:
         self._app.ui_ready()
 
     def get_heart(self, level_key: str = "") -> dict[str, Any]:
-        return self._app.get_heart(level_key)
+        return self._app.get_heart(_text(level_key))
 
     def get_tracker(self) -> dict[str, Any]:
         return self._app.get_tracker()
@@ -2825,7 +2905,7 @@ class WebApi:
         return self._app.tracker_use_sheet(link, tab)
 
     def tracker_pick_tab(self, tab: str) -> dict[str, Any]:
-        return self._app.tracker_pick_tab(tab)
+        return self._app.tracker_pick_tab(_text(tab))
 
     def tracker_forget_sheet(self) -> dict[str, Any]:
         return self._app.tracker_forget_sheet()
@@ -2840,7 +2920,7 @@ class WebApi:
         return self._app.tracker_preview()
 
     def get_heart_history(self, level_key: str = "", span: str = "24h") -> dict[str, Any]:
-        return self._app.get_heart_history(level_key, span)
+        return self._app.get_heart_history(_text(level_key), _text(span))
 
     def heart_accept(self, accepted: bool) -> dict[str, Any]:
         return self._app.heart_accept(accepted)
@@ -2882,7 +2962,7 @@ class WebApi:
         return self._app.heart_forget_widget()
 
     def heart_set_source(self, source: str) -> dict[str, Any]:
-        return self._app.heart_set_source(source)
+        return self._app.heart_set_source(_text(source))
 
     def open_url(self, url: str) -> bool:
         return self._app.open_url(url)
@@ -2916,6 +2996,29 @@ class WebApi:
 
     def reset_defaults(self) -> dict[str, Any]:
         return self._app.reset_defaults()
+
+    # ---- Rules tab ----
+
+    def get_rules(self) -> dict[str, Any]:
+        return self._app.get_rules()
+
+    def save_rule(self, rule: Any) -> dict[str, Any]:
+        return self._app.save_rule(rule)
+
+    def delete_rule(self, rule_id: str) -> dict[str, Any]:
+        return self._app.delete_rule(_text(rule_id))
+
+    def set_rule_enabled(self, rule_id: str, enabled: bool) -> dict[str, Any]:
+        return self._app.set_rule_enabled(_text(rule_id), bool(enabled))
+
+    def parse_rule_code(self, text: str) -> dict[str, Any]:
+        return self._app.parse_rule_code(_text(text))
+
+    def rule_to_code(self, rule: Any) -> dict[str, Any]:
+        return self._app.rule_to_code(rule)
+
+    def run_rule_now(self, rule_id: str) -> dict[str, Any]:
+        return self._app.run_rule_now(_text(rule_id))
 
 
 def run_web_app() -> None:

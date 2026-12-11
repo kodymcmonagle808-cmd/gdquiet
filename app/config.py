@@ -80,7 +80,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # Tracker (Google Sheets): off until turned on and connected. GD Quiet fills in your
     # levels (name, best from 0, start-position best, attempts, difficulty) in a sheet.
     # Tabs hidden from the sidebar (Settings > Sidebar). Overview and Settings always show.
-    "hidden_tabs": [],
+    # The Tracker starts hidden: turn it on in Settings > Sidebar to use it (7.1.0).
+    "hidden_tabs": ["tracker"],
+    "tracker_tab_hidden_once": False,   # the 7.1.0 switch above was applied to this config
+    # Rules tab: "when / if / do" rules the player makes (see rules.py). Off switch for all of them.
+    "rules": [],
+    "rules_enabled": True,
     "tracker_enabled": False,
     "google_refresh_enc": "",       # Google sign-in, encrypted to this Windows account (DPAPI)
     "tracker_sheet_id": "",
@@ -230,6 +235,14 @@ def load_config() -> dict[str, Any]:
     for key, old in _OLD_SCAN_DEFAULTS.items():
         if data.get(key) == old:
             data[key] = DEFAULT_CONFIG[key]
+    # 7.1.0: the Tracker tab is hidden until turned on in Settings > Sidebar. Once, and
+    # not for someone who already has a sheet connected (it stays where they use it).
+    if not data.get("tracker_tab_hidden_once"):
+        hidden = [t for t in data.get("hidden_tabs") or [] if isinstance(t, str)]
+        if "tracker" not in hidden and not data.get("tracker_sheet_id"):
+            hidden.append("tracker")
+        data["hidden_tabs"] = hidden
+        data["tracker_tab_hidden_once"] = True
     return data
 
 
@@ -239,10 +252,27 @@ _OLD_SCAN_DEFAULTS = {"scan_interval_playing_ms": 15, "scan_interval_idle_ms": 4
 _LEGACY_KEYS = ("level_detection_beta", "level_name_corrections")
 
 
+def _finite_json(value: Any, depth: int = 0) -> bool:
+    """No NaN or infinity anywhere inside: one of them made the page's state unsendable."""
+    if isinstance(value, float):
+        return value == value and value not in (float("inf"), float("-inf"))
+    if depth > 4:
+        return False
+    if isinstance(value, dict):
+        return all(isinstance(k, str) and _finite_json(v, depth + 1) for k, v in value.items())
+    if isinstance(value, list):
+        return all(_finite_json(v, depth + 1) for v in value)
+    return value is None or isinstance(value, (str, int, bool))
+
+
 def _fixed_value(value: Any, default: Any) -> tuple[bool, Any]:
     """(ok, value): `value` as the type of `default`, or not ok."""
     if default is None:
-        return True, value                      # no fixed type (unset hotkeys, regions...)
+        # No fixed type (unset hotkeys, regions...): empty, or a mapping (or an
+        # ID's text) without NaN in it. A list or a number here broke reading.
+        if value is None or (isinstance(value, (dict, str)) and _finite_json(value)):
+            return True, value
+        return False, None
     if isinstance(default, bool):
         if isinstance(value, bool):
             return True, value
@@ -262,6 +292,35 @@ def _fixed_value(value: Any, default: Any) -> tuple[bool, Any]:
     if isinstance(default, (str, list, dict)):
         return (True, value) if isinstance(value, type(default)) else (False, default)
     return True, value
+
+
+# The range each number setting can take, and whether it's a whole number. The
+# settings page clamps to these; loading config.json does too, so a hand-edited
+# or old file can't set a mute % of 500 (never mutes) or a scan interval of 0
+# (a CPU core busy all the time).
+NUMERIC_BOUNDS: dict[str, tuple[float, float, bool]] = {
+    "mute_at_percent": (0.0, 100.0, False),
+    "mute_until_percent": (0.0, 100.0, False),
+    "ducking_volume": (0.0, 100.0, False),
+    "missing_timeout_s": (0.05, 5.0, False),
+    "remute_interval_s": (0.1, 5.0, False),
+    "scan_interval_playing_ms": (5.0, 500.0, True),
+    "scan_interval_idle_ms": (10.0, 1000.0, True),
+    "preview_interval_ms": (50.0, 2000.0, True),
+    "test_duration_s": (5.0, 120.0, True),
+    "discord_cooldown_ms": (0.0, 2000.0, True),
+    "obs_ws_port": (1.0, 65535.0, True),
+}
+
+
+def clamp_setting(key: str, value: Any) -> Any:
+    """`value` kept inside NUMERIC_BOUNDS for `key` (unchanged for other keys)."""
+    bounds = NUMERIC_BOUNDS.get(key)
+    if bounds is None or isinstance(value, bool) or not isinstance(value, (int, float)):
+        return value
+    low, high, whole = bounds
+    clamped = max(low, min(high, float(value)))
+    return int(round(clamped)) if whole else clamped
 
 
 def checked_setting(key: str, value: Any) -> tuple[bool, Any]:
@@ -407,7 +466,7 @@ def fix_setting_types(data: dict[str, Any]) -> list[str]:
         if key not in data:
             continue
         ok, value = _fixed_value(data[key], default)
-        data[key] = value
+        data[key] = clamp_setting(key, value)
         if not ok:
             reset.append(key)
     if isinstance(data.get("selected_apps"), list):
@@ -420,6 +479,10 @@ def fix_setting_types(data: dict[str, Any]) -> list[str]:
         data["pause_apps"] = clean_app_list(data["pause_apps"])
     if isinstance(data.get("overlay_style"), dict):
         data["overlay_style"] = clean_overlay_style(data["overlay_style"])
+    if isinstance(data.get("rules"), list):
+        from rules import clean_rules   # (rules.py needs nothing from here)
+
+        data["rules"] = clean_rules(data["rules"])
     if isinstance(data.get("level_profiles"), dict):
         data["level_profiles"] = {
             str(k): _fix_level(v) for k, v in data["level_profiles"].items() if isinstance(v, dict)

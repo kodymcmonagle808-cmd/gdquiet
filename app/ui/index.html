@@ -66,6 +66,10 @@
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="12" height="12" rx="1.5"/><path d="M2 6h12M2 10h12M6.5 2v12"/></svg>
         <span>Tracker</span>
       </button>
+      <button type="button" data-page="rules">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="5" height="4" rx="1"/><rect x="9" y="10" width="5" height="4" rx="1"/><path d="M4.5 6v3.5a1 1 0 0 0 1 1H9"/><path d="M11.5 10V7.5"/><path d="M10 6.2l1.5-1.6 1.5 1.6"/></svg>
+        <span>Rules</span>
+      </button>
       <button type="button" data-page="processing">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 12.5l3.5-4 3 2.5 5.5-7"/><path d="M1.5 14.5h13"/></svg>
         <span>Processing</span>
@@ -216,7 +220,7 @@
 
         <div class="panel-group" style="margin-top:14px">
           <div class="panel-head-row">
-            <div class="panel-title">30-second screen test</div>
+            <div class="panel-title" id="test-title">30-second reading test</div>
             <button type="button" class="btn primary sm" id="test-toggle-btn">Start 30s test</button>
           </div>
           <div class="panel">
@@ -517,7 +521,7 @@
               <div class="panel-title">Capture preview</div>
               <div class="panel pad">
                 <div class="preview">
-                  <div class="region" id="cap-region-box"><span id="cap-region-box-lbl">Auto top 10%</span></div>
+                  <div class="region" id="cap-region-box"><span id="cap-region-box-lbl">Auto top 12%</span></div>
                   <img id="cap-preview-img" alt="Capture preview" />
                   <div class="pause" id="cap-preview-placeholder">
                     <b id="cap-ph-title">Waiting for capture</b>
@@ -544,7 +548,7 @@
               <p class="cap-note">Select the HUD position or draw a custom box around the percentage text.</p>
 
               <div class="opts" id="cap-opts">
-                <button type="button" class="opt" data-preset="auto">Auto top 10%</button>
+                <button type="button" class="opt" data-preset="auto">Auto top 12%</button>
                 <button type="button" class="opt" data-preset="Top Center">Top center</button>
                 <button type="button" class="opt" data-preset="Top Left">Top left</button>
                 <button type="button" class="opt" data-preset="Top Right">Top right</button>
@@ -558,7 +562,7 @@
               </div>
 
               <div class="current">
-                <span>Current region:</span> <strong id="cap-region-desc">Auto top 10%</strong>
+                <span>Current region:</span> <strong id="cap-region-desc">Auto top 12%</strong>
               </div>
               <div class="foot-note" style="margin-top:8px">Borderless or Windowed mode in Geometry Dash gives the most consistent capture.</div>
             </div>
@@ -903,6 +907,71 @@
               <div class="panel pad tk-note">
                 <p>GD Quiet only writes the Level, Best from 0, StartPOS best, Attempts and Difficulty columns, and adds new rows under your last level. It never deletes rows, never lowers a number, and leaves Status, Rated, links, notes and every other column alone.</p>
                 <p>GD Quiet can edit spreadsheets in your Google account only to do this, only while connected. Nothing about your sheets goes to GD Quiet's developer. Disconnect any time here, or in your Google account's security settings.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="view" id="view-rules">
+        <div class="page-head">
+          <div class="head-meta"><h1>Rules</h1><span class="cap-note">When something happens, if something's true, do something</span></div>
+          <span class="saved"><span class="saved-txt">Saved</span></span>
+        </div>
+        <div class="cols-cap">
+          <div class="stack">
+            <div class="panel-group">
+              <div class="panel-head-row">
+                <div class="panel-title">Your rules</div>
+                <button type="button" class="btn primary sm" id="rl-new">New rule</button>
+              </div>
+              <div class="panel pad-rows">
+                <div class="togrow"><div><span>Run my rules</span><span class="sub-desc">Turn this off to stop every rule at once.</span></div>
+                  <button type="button" class="toggle" data-bool-key="rules_enabled" aria-label="Run my rules"></button></div>
+                <div class="rl-list" id="rl-list"></div>
+                <div class="rl-examples"><span class="sub-desc">Start from an example:</span><span id="rl-examples"></span></div>
+              </div>
+            </div>
+            <div class="panel-group" id="rl-editor-group" hidden>
+              <div class="panel-head-row">
+                <div class="panel-title" id="rl-editor-title">Edit rule</div>
+                <div class="rl-modes" role="tablist">
+                  <button type="button" class="btn ghost sm on" id="rl-mode-blocks" role="tab">Blocks</button>
+                  <button type="button" class="btn ghost sm" id="rl-mode-code" role="tab">Code</button>
+                </div>
+              </div>
+              <div class="panel pad">
+                <div id="rl-blocks"></div>
+                <div id="rl-code-wrap" hidden>
+                  <textarea class="rl-code" id="rl-code" spellcheck="false" aria-label="Rule as code"></textarea>
+                  <div class="sub-desc">One rule: <code>rule "name"</code>, <code>when ...</code>, an optional <code>if ...</code>, then <code>do</code> with one action per line, an optional <code>otherwise</code>, and <code>end</code>. Lines starting with # are notes.</div>
+                </div>
+                <div class="rl-error" id="rl-error" role="alert"></div>
+                <div class="rl-editor-foot">
+                  <button type="button" class="btn primary sm" id="rl-save">Save rule</button>
+                  <button type="button" class="btn ghost sm" id="rl-cancel">Cancel</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="stack">
+            <div class="panel-group">
+              <div class="panel-title">Variables</div>
+              <div class="panel pad">
+                <p class="sub-desc rl-vars-note">What rules can check, live. Click one to put it in the text box you're typing in, like {level.name}.</p>
+                <div class="rl-vars" id="rl-vars"></div>
+              </div>
+            </div>
+            <div class="panel-group">
+              <div class="panel-title">What rules did</div>
+              <div class="panel pad"><div class="rl-log" id="rl-log"></div></div>
+            </div>
+            <div class="panel-group">
+              <div class="panel-title">Good to know</div>
+              <div class="panel pad tk-note">
+                <p>"This attempt" actions (mute, unmute, mute at a %) last until the attempt ends or you leave the level. Then your normal settings take over again.</p>
+                <p>Rules only do what GD Quiet already does. None of them presses keys or sends anything to Geometry Dash, so they can't play for you (that's against Pointercrate's and AREDL's rules).</p>
+                <p>Rules started by muting, unmuting or watching run at most once a second each, and all rules together at most 20 times in 10 seconds, so two rules can't keep starting each other.</p>
               </div>
             </div>
           </div>
@@ -1467,6 +1536,7 @@
 <script src="app-charts.js"></script>
 <script src="app-heart.js"></script>
 <script src="app-tracker.js"></script>
+<script src="app-rules.js"></script>
 <script src="app-start.js"></script>
 </body>
 </html>

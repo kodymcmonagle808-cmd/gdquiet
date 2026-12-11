@@ -26,6 +26,7 @@ function showPage(page) {
   if (page === "processing") perfLoop();
   if (page === "heart") heartLoop();
   if (page === "tracker") trackerLoop();
+  if (page === "rules") rulesLoop();
   if (page === "mixer") mixerLoop();
   if (page === "obs") requestAnimationFrame(ovScale);
   if (latestState) renderOverlay(latestState); // load or unload the preview right away
@@ -230,12 +231,13 @@ function applyRegionBoxPosition(cfg) {
       lbl.textContent = "Custom screen";
     }
   } else {
-    box.style.left = "24%";
-    box.style.right = "24%";
+    // What Auto really reads: the game window's full width, top 12%.
+    box.style.left = "0";
+    box.style.right = "0";
     box.style.width = "auto";
-    box.style.top = "8%";
-    box.style.height = "15%";
-    lbl.textContent = "Auto · Top 10%";
+    box.style.top = "0";
+    box.style.height = "12%";
+    lbl.textContent = "Auto · Top 12%";
   }
 }
 
@@ -472,7 +474,7 @@ const LEVEL_FILTERS = [
   ["demons", "Demons", (l) => (l.difficulty || "").endsWith("_demon")],
   ["on", "Switched on", (l) => l.enabled],
   ["off", "Switched off", (l) => !l.enabled],
-  ["zone", "Mute zone", (l) => l.until !== null && l.until !== undefined],
+  ["zone", "Mute zone", (l) => l.until !== null && l.until !== undefined && l.until < 100],
 ];
 let levelFilter = null; // set from settings on first render
 let savedLevelFilter = null; // the saved setting last seen (follows Reset to defaults)
@@ -586,9 +588,10 @@ function renderLevels(allLevels) {
         l.difficulty_name ? escapeHtml(l.difficulty_name) : "",
       ].filter(Boolean);
       const diffTxt = diffBits.length
-        ? `<span class="lvl-diff${isDemon ? " demon" : ""}" title="Read from game memory">${diffBits.join(" ")}</span>`
+        ? `<span class="lvl-diff${isDemon ? " demon" : ""}" title="Difficulty and stars, from game memory or the online level lookup">${diffBits.join(" ")}</span>`
         : "";
-      const bestTxt = (v) => `${Number(v).toFixed(v >= 99.95 || Number.isInteger(Number(v)) ? 0 : 2)}%`;
+      // Rounded down, so 99.99% never reads "100%" (it isn't a completion).
+      const bestTxt = (v) => { const n = Math.floor(Number(v) * 100 + 1e-6) / 100; return `${Number.isInteger(n) ? n : n.toFixed(2)}%`; };
       const statsTxt =
         l.best || l.attempts || l.practice_best
           ? bits(
@@ -616,7 +619,7 @@ function renderLevels(allLevels) {
             ])}
             ${statsTxt}${groupPick}
           </div>
-          <div class="lvl-zone" title="Mute from the first % until the second. Leave the second empty to stay muted to the end.">
+          <div class="lvl-zone" title="Mute from the first % until the second. 100 keeps it muted to the end; empty uses your overall setting.">
             <div class="val lvl-pct"><input class="inp" data-level-threshold value="${l.threshold === null || l.threshold === undefined ? "" : Number(l.threshold)}" placeholder="—" aria-label="Threshold for ${escapeHtml(l.name)}" /><span class="unit">%</span></div>
             <span class="to">to</span>
             <div class="val lvl-pct"><input class="inp" data-level-until value="${l.until === null || l.until === undefined ? "" : Number(l.until)}" placeholder="end" aria-label="Unmute again at, for ${escapeHtml(l.name)}" /><span class="unit">%</span></div>

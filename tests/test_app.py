@@ -318,12 +318,15 @@ class GDQuietTests(unittest.TestCase):
         self.assertEqual(profile["selected_apps"], ["chrome.exe", "spotify.exe"])
         self.assertEqual(profile["custom_region"], config_data["custom_region"])
 
-        updated = profiles.apply_level_profile({"auto_deafen": False}, profile)
+        mine = {"kind": "screen", "left": 500, "top": 9, "width": 80, "height": 30}
+        updated = profiles.apply_level_profile({"auto_deafen": False, "custom_region": mine}, profile)
         self.assertTrue(updated["auto_deafen"] is False)
         self.assertEqual(updated["mute_at_percent"], 67.5)
-        self.assertEqual(updated["custom_region"], config_data["custom_region"])
+        # The capture box isn't taken from a level: its copy is from when it was saved
+        # (or from another PC), and playing it put that old box back.
+        self.assertEqual(updated["custom_region"], mine)
         profile["custom_region"]["left"] = 99
-        self.assertEqual(updated["custom_region"]["left"], 2)
+        self.assertEqual(updated["custom_region"]["left"], 500)
 
     def test_ocr_diagnostics_flag_missed_reads_and_show_raw_text(self) -> None:
         valid = screen_reader.ScreenReading(
@@ -1702,13 +1705,15 @@ class GDQuietTests(unittest.TestCase):
                 self.assertFalse(row["enabled"])
                 self.assertIsNone(row["threshold"])
                 self.assertEqual(row["app_count"], 0)
-                self.assertEqual(st["cfg"]["mute_at_percent"], 72.0)
+                # A level that isn't switched on uses your overall % (10), not the
+                # last switched-on level's (72), which used to stay behind.
+                self.assertEqual(st["cfg"]["mute_at_percent"], 10.0)
 
                 # Switched on with no % set: watching starts but the current % is kept.
                 api.set_setting("watch_enabled", False)
                 st = api.set_level_enabled("id:10565740", True)
                 self.assertTrue(st["cfg"]["watch_enabled"])
-                self.assertEqual(st["cfg"]["mute_at_percent"], 72.0)
+                self.assertEqual(st["cfg"]["mute_at_percent"], 10.0)
                 st = api.set_level_threshold("id:10565740", "65")
                 self.assertEqual(st["cfg"]["mute_at_percent"], 65.0)
                 st = api.set_level_threshold("id:10565740", "")

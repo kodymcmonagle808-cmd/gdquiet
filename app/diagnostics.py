@@ -248,14 +248,21 @@ _CONFIG_KEYS = (
 )
 
 
+# Any "<drive>:\Users\<name>" path, with / or \ or an escaped \\ (as in a repr), so the
+# Windows user name never goes out: other drives, a short 8.3 name (JOHNSM~1) and
+# any capitalization included.
+_SEP = r"(?:\\\\|\\|/)+"
+_USERS_DIR_RE = re.compile(r"\b[A-Za-z]:" + _SEP + r"Users" + _SEP + r"[^\\/:*?\"<>|\r\n',;]{1,64}", re.IGNORECASE)
+
+
 def scrub_paths(text: str) -> str:
     """Replace the user's home folder (it holds their Windows user name) with %USERPROFILE%."""
     home = str(Path.home())
     if len(home) > 3:
-        for variant in sorted({home, home.replace("\\", "/")}, key=len, reverse=True):
-            text = text.replace(variant, "%USERPROFILE%")
-            text = text.replace(variant.lower(), "%USERPROFILE%")
-    return text
+        parts = [re.escape(p) for p in re.split(r"[\\/]+", home) if p]
+        if parts:
+            text = re.sub(_SEP.join(parts), "%USERPROFILE%", text, flags=re.IGNORECASE)
+    return _USERS_DIR_RE.sub("%USERPROFILE%", text)
 
 
 def build_report(

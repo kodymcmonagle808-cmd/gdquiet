@@ -12,7 +12,7 @@ from typing import Any
 import sheets_sync
 from app_helpers import AppPart
 from diagnostics import log
-from profiles import NOT_GROUPED, startpos_base, startpos_parents
+from profiles import NOT_GROUPED, startpos_base, startpos_base_display, startpos_parents
 from screen_reader import split_level_id
 
 TRACKER_ADD = ("played", "demons", "beaten", "none")
@@ -33,6 +33,9 @@ class TrackerMixin(AppPart):
     _tracker_google: sheets_sync.Google | None = None
     _tracker_dirty = False
     _tracker_synced_sig = ""
+    _tracker_failed_sig = ""
+    _tracker_retry_at = 0.0
+    TRACKER_RETRY_S = 300.0
 
     # ---- start-position bests (for the StartPOS best column) ----
 
@@ -47,7 +50,10 @@ class TrackerMixin(AppPart):
             old = profile.get("sp_best_start")
             if isinstance(old, (int, float)) and old <= start:
                 return
-            profile["sp_best_start"] = round(float(start), 2)
+            # A new dict, like every other change (it was changed in place).
+            profiles = dict(self.cfg.get("level_profiles") or {})
+            profiles[key] = {**profile, "sp_best_start": round(float(start), 2)}
+            self.cfg["level_profiles"] = profiles
         self._save_cfg()
         self._tracker_dirty = True
 
@@ -64,9 +70,19 @@ class TrackerMixin(AppPart):
                 owner: str = parents[key] if key in parents and parents[key] else key
                 sp[owner] = min(sp.get(owner, 101.0), float(v))
         out = []
+        orphans: dict[str, dict[str, Any]] = {}
         for key, p in profiles.items():
             if key in parents or (startpos_base(str(p.get("name") or "")) and p.get("startpos_parent") != NOT_GROUPED):
-                continue   # a start-position copy: its best goes in its level's StartPOS column
+                # A start-position copy: its best goes in its level's StartPOS column.
+                # Its level isn't saved here: still put it in that level's row, by name.
+                name = startpos_base_display(split_level_id(str(p.get("name") or ""))[0])
+                if key not in parents and name and isinstance(sp.get(key), float):
+                    row = orphans.setdefault(name.casefold(), {
+                        "key": key, "name": name, "level_id": None, "best": None, "sp_start": sp[key],
+                        "attempts": 0, "gd_attempts": None, "difficulty": p.get("difficulty"),
+                        "beaten": False, "last_played": p.get("last_played") or 0})
+                    row["sp_start"] = min(row["sp_start"], sp[key])
+                continue
             bests = [v for v in (p.get("gd_best"), p.get("best_percent")) if isinstance(v, (int, float))]
             best = max(bests) if bests else None
             gd_att = p.get("gd_attempts")
@@ -78,6 +94,8 @@ class TrackerMixin(AppPart):
                 "difficulty": p.get("difficulty"), "beaten": bool(best is not None and best >= 99.95),
                 "last_played": p.get("last_played") or 0,
             })
+        have = {lv["name"].casefold() for lv in out}
+        out.extend(row for name, row in orphans.items() if name not in have)
         out.sort(key=lambda lv: (lv["last_played"], lv["name"]))   # oldest first: new rows go in the order played
         return out
 
@@ -196,7 +214,7 @@ class TrackerMixin(AppPart):
             if not chosen:
                 # The first tab with a Level column.
                 for t in tabs:
-                    head = google.values(sheet_id, f"'{t}'!1:1")
+                    head = google.values(sheet_id, f"{sheets_sync.a1_tab(t)}!1:1")
                     if "name" in sheets_sync.find_columns(head[0] if head else []):
                         chosen = t
                         break
@@ -253,8 +271,9 @@ class TrackerMixin(AppPart):
             return "Pick a sheet first."
         levels = self._tracker_levels()
         sig = repr((levels, self._tracker_opts(), sheet_id, tab))
-        values = google.values(sheet_id, f"'{tab}'!A1:L")
-        formulas = google.values(sheet_id, f"'{tab}'!A2:H", render="FORMULA")
+        # The whole tab: a sheet can have its columns past L.
+        values = google.values(sheet_id, sheets_sync.a1_tab(tab))
+        formulas = google.values(sheet_id, sheets_sync.a1_tab(tab), render="FORMULA")[1:]
         header, rows = (values[0] if values else []), values[1:]
         plan = sheets_sync.plan_sync(header, rows, levels, self._tracker_opts(), memory, tab, formulas_in=formulas)
         self._tracker_changes = plan["changes"][-40:]
@@ -323,6 +342,8 @@ class TrackerMixin(AppPart):
                 sig = repr((levels, self._tracker_opts(), self.cfg.get("tracker_sheet_id"), self.cfg.get("tracker_tab")))
             if sig == self._tracker_synced_sig:
                 continue
+            if sig == self._tracker_failed_sig and now < self._tracker_retry_at:
+                continue
             last_auto = now
             google = self._tracker_client()
             if google is None:
@@ -330,12 +351,15 @@ class TrackerMixin(AppPart):
             self._tracker_busy = "Syncing"
             try:
                 self._tracker_status = self._tracker_sync_now(google)
-            except sheets_sync.SheetsError as exc:
-                self._tracker_status = str(exc)
-                self._tracker_synced_sig = sig   # don't retry the same thing every 15 s
             except Exception as exc:
-                log().warning("Tracker: sync failed: %s", exc)
-                self._tracker_synced_sig = sig
+                if isinstance(exc, sheets_sync.SheetsError):
+                    self._tracker_status = str(exc)
+                else:
+                    log().warning("Tracker: sync failed: %s", exc)
+                # Not every 15 s, but again in a few minutes: marking it synced meant a
+                # dropped connection skipped these changes until something else changed.
+                self._tracker_failed_sig = sig
+                self._tracker_retry_at = now + self.TRACKER_RETRY_S
             finally:
                 self._tracker_busy = ""
 
@@ -347,7 +371,7 @@ class TrackerMixin(AppPart):
             sheet_id = str(c.get("tracker_sheet_id") or "")
             state = {
                 "enabled": bool(c.get("tracker_enabled")), "configured": bool(sheets_sync.client_settings()[0]),
-                "connected": bool(c.get("google_refresh_enc")), "signing_in": self._tracker_signing_in is not None,
+                "connected": bool(self._secret("google_refresh_enc")), "signing_in": self._tracker_signing_in is not None,
                 "sheet": {"id": sheet_id, "title": str(c.get("tracker_sheet_title") or ""), "tab": str(c.get("tracker_tab") or ""),
                           "url": f"https://docs.google.com/spreadsheets/d/{sheet_id}/edit" if sheet_id else ""},
                 "tabs": list(self._tracker_tabs),

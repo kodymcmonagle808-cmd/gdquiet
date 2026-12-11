@@ -252,7 +252,9 @@ class _CallbackHandler(BaseHTTPRequestHandler):
             return
         params = {k: v[0] for k, v in urllib.parse.parse_qs(parsed.query).items() if v}
         if params.get("code"):
-            title, body, color = "Signed in", "You can close this tab and return to GD Quiet.", "#4fb06d"
+            # Not "Signed in" yet: GD Quiet still has to trade the code for a session,
+            # and that can fail (the app then says why).
+            title, body, color = "Almost done", "You can close this tab: GD Quiet finishes signing you in.", "#4fb06d"
         else:
             reason = params.get("error_description") or params.get("error") or "No sign-in code was returned."
             title, body, color = "Sign-in failed", html.escape(reason), "#d9625d"
@@ -333,7 +335,9 @@ class DiscordAuth:
                 # A rejected refresh token means the session is gone. Network
                 # trouble, a Supabase outage (5xx) or rate limiting (429) does not.
                 if not exc.temporary:
-                    self._clear(f"Signed out: {exc}")
+                    # Only if it's still the session that failed: a sign-in that
+                    # finished meanwhile was being thrown away.
+                    self._clear(f"Signed out: {exc}", only_if=session)
                 return None
             with self._lock:
                 still_current = self._session is session
@@ -466,8 +470,10 @@ class DiscordAuth:
                 threading.Thread(target=revoke, daemon=True).start()
         self._clear("Signed out.")
 
-    def _clear(self, message: str) -> None:
+    def _clear(self, message: str, only_if: dict[str, Any] | None = None) -> None:
         with self._lock:
+            if only_if is not None and self._session is not only_if:
+                return
             self._session = None
             self._status = "signed_out"
             self._message = message

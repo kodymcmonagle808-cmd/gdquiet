@@ -310,14 +310,17 @@ class AppTests(unittest.TestCase):
         with patch.object(app.level_lookup, "request") as req:
             app._look_up_level_online("id:1", "10565740", "insane", None)       # memory knew it
             app._look_up_level_online("id:1", None, None, None)                 # no level ID
-            app._look_up_level_online("id:1", "10565740", None, {"difficulty": "hard"})
+            app._look_up_level_online("id:1", "10565740", None, {"difficulty": "hard", "stars": 4})   # rated
             self.assertEqual(req.call_count, 0)
             app._look_up_level_online("id:1", "10565740", None, {"name": "x"})
             self.assertEqual(req.call_count, 1)
+            # A face without stars is unrated (the players' vote): it can still get rated.
+            app._look_up_level_online("id:1", "10565740", None, {"difficulty": "hard"})
+            self.assertEqual(req.call_count, 2)
             with app.cfg_lock:
                 app.cfg["online_level_lookup"] = False
             app._look_up_level_online("id:1", "10565740", None, None)
-            self.assertEqual(req.call_count, 1)
+            self.assertEqual(req.call_count, 2)
 
 
 if __name__ == "__main__":

@@ -42,12 +42,20 @@ class HeartMixin(AppPart):
             stored = str(self.cfg.get(key) or "")
         if not stored:
             return ""
+        # The status getters ask often: decrypt each stored value once.
+        cache: dict[str, str] = self.__dict__.setdefault("_secret_cache", {})
+        if stored in cache:
+            return cache[stored]
         try:
             from auth import _dpapi
 
-            return _dpapi(base64.b64decode(stored), protect=False).decode("utf-8")
+            plain = _dpapi(base64.b64decode(stored), protect=False).decode("utf-8")
         except Exception:
-            return ""   # made on another PC or Windows account
+            plain = ""   # made on another PC or Windows account
+        if len(cache) > 16:
+            cache.clear()
+        cache[stored] = plain
+        return plain
 
     def _set_secret(self, key: str, text: str) -> None:
         enc = ""
@@ -197,7 +205,7 @@ class HeartMixin(AppPart):
             "connected": bool(self._pulsoid_token()), "can_oauth": bool(PULSOID_CLIENT_ID),
             "source": str(self.cfg.get("heart_source") or "bluetooth"),
             "device": {"address": str(self.cfg.get("heart_ble_address") or ""), "name": str(self.cfg.get("heart_ble_name") or "")},
-            "widget": {"set": bool(self.cfg.get("heart_widget_url_enc")), "host": str(self.cfg.get("heart_widget_host") or "")},
+            "widget": {"set": bool(self._secret("heart_widget_url_enc")), "host": str(self.cfg.get("heart_widget_host") or "")},
             "scan": getattr(self, "_heart_scan", None),
             "keys_page": PULSOID_KEYS_PAGE,
             "status": self.heart.status, "message": self.heart.message, "bpm": self.heart.live_bpm,
@@ -357,6 +365,18 @@ class HeartMixin(AppPart):
             body.update({"id": online_id, "key": key})
         try:
             result = online_api.post_json(self.HEART_ONLINE_URL, body, f"GDQuiet/{APP_VERSION}")
+        except urllib.error.HTTPError as exc:
+            if exc.code == 403:
+                # The key kept here doesn't open that copy: forget it, so the next save
+                # makes a new copy (the server no longer makes one silently).
+                with self.cfg_lock:
+                    self.cfg["heart_online_id"] = ""
+                self._set_secret("heart_online_key_enc", "")
+                self._save_cfg()
+                self._footer_message = "This PC can't update that online copy. Click Save online again to make a new one."
+            else:
+                self._footer_message = f"Couldn't save online (error {exc.code})."
+            return self.get_heart()
         except Exception as exc:
             self._footer_message = f"Couldn't save online: {exc}"
             return self.get_heart()
@@ -374,6 +394,12 @@ class HeartMixin(AppPart):
         with self.cfg_lock:
             online_id = str(self.cfg.get("heart_online_id") or "")
         key = self._secret("heart_online_key_enc")
+        if online_id and not key:
+            # Saved from another PC, or the key can't be read on this one: nothing
+            # was deleted, so don't say it was.
+            self._footer_message = ("Couldn't delete the online copy: the key to it isn't on this PC. "
+                                    "Delete it from the PC that saved it.")
+            return self.get_heart()
         if online_id and key:
             try:
                 req = urllib.request.Request(

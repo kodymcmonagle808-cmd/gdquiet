@@ -169,14 +169,14 @@ async function refresh(){
     threshold=Number(data.threshold)||0;
     const pct=Number.isFinite(data.percent)?Math.max(0,Math.min(100,data.percent)):null;
     byId('panel').classList.toggle('is-muted',Boolean(data.muted));
-    byId('percent').textContent=pct===null?'--%':`${pct.toFixed(1)}%`;
+    byId('percent').textContent=pct===null?'--%':`${(Math.floor(pct*10+1e-6)/10).toFixed(1)}%`;  /* rounded down: 99.96 is not 100.0 */
     byId('fill').style.width=pct===null?'0%':`${pct}%`;
     const level=typeof data.level==='string'?data.level.trim():'';
     const best=Number.isFinite(data.best)&&data.best>0?data.best:null;
     const bits=[level];
     const ds=byId('panel').dataset;
     if(ds.difficulty!=='0'&&typeof data.difficulty==='string'&&data.difficulty)bits.push(data.difficulty);
-    if(ds.best!=='0'&&best!==null)bits.push(`best ${best.toFixed(best>=99.95||Number.isInteger(best)?0:1)}%`);
+    if(ds.best!=='0'&&best!==null){const b=Math.floor(best*100+1e-6)/100;bits.push(`best ${Number.isInteger(b)?b:b.toFixed(2)}%`);}  /* rounded down: 99.99 is not 100 */
     if(ds.attempts!=='0'&&Number.isFinite(data.attempts)&&data.attempts>0)bits.push(`${data.attempts} att`);
     byId('level-label').textContent=level?bits.join(' · '):'Geometry Dash progress';
     const alert=data.alert&&typeof data.alert==='object'?data.alert:null;

@@ -100,7 +100,7 @@ class AuthTests(unittest.TestCase):
             def hit_callback() -> None:
                 time.sleep(0.1)
                 with urllib.request.urlopen(f"{auth.CALLBACK_URL}?code=the-code", timeout=5) as resp:
-                    self.assertIn(b"Signed in", resp.read())
+                    self.assertIn(b"Almost done", resp.read())   # not "Signed in" before the code is traded
 
             threading.Thread(target=hit_callback, daemon=True).start()
 

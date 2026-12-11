@@ -112,6 +112,7 @@ class ObsMixin(AppPart):
             if not self._clip_in_level:
                 self._clip_in_level = True
                 self.obs_clipper.level_entered()
+                self._rules_event("level_starts")
             return
         if not self._clip_in_level:
             return
@@ -122,6 +123,8 @@ class ObsMixin(AppPart):
             self._clip_in_level = False
             self._clip_out_since = None
             self.obs_clipper.level_left()
+            self._rules_clear_attempt()
+            self._rules_event("level_ends")
 
     def _auto_clip(self, kind: str, percent: float, started_at: float | None = None) -> None:
         """Save a clip for a new best ("best") or a completed level ("complete"), if that's turned on.
@@ -157,7 +160,7 @@ class ObsMixin(AppPart):
     def _obs_clip_state(self, cfg: dict[str, Any]) -> dict[str, Any]:
         return {
             "enabled": bool(cfg.get("obs_clip_enabled", False)),
-            "has_password": bool(cfg.get("obs_ws_password_enc")),
+            "has_password": bool(self._obs_password()),
             "status": dict(self.obs_clipper.status),
             "checks": dict(self.obs_clipper.checks),
             "on_best": bool(cfg.get("obs_clip_on_best", True)),

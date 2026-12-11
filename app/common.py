@@ -34,7 +34,7 @@ COLORS = {
 class RegionSelectorOverlay:
     """Fullscreen screenshot overlay letting the user drag a box over the % text."""
 
-    def __init__(self, parent: tk.Tk, on_selected: Any, on_cancel: Any) -> None:
+    def __init__(self, parent: tk.Tk, on_selected: Any, on_cancel: Any, target: str = "the % number") -> None:
         self.parent = parent
         self.on_selected = on_selected
         self.on_cancel = on_cancel
@@ -66,7 +66,7 @@ class RegionSelectorOverlay:
         self.canvas.create_text(
             self.vw // 2,
             33,
-            text="Drag a box tightly around the % number  •  Release to save  •  Esc to cancel",
+            text=f"Drag a box tightly around {target}  •  Release to save  •  Esc to cancel",
             fill="#f8fafc",
             font=("Segoe UI", 11, "bold"),
         )

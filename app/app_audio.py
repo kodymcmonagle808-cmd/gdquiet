@@ -494,6 +494,7 @@ class AudioMixin(AppPart):
 
     def force_restore_all(self) -> dict[str, Any]:
         self._tray_audio_override = None
+        self._rules_clear_attempt()   # a rule's mute too (or the next reading muted again)
         self._apply_mute_state(False)
         with self.cfg_lock:
             hk = self.cfg.get("deafen_hotkey")

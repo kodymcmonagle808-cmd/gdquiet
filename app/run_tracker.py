@@ -23,6 +23,8 @@ GAP_S = 2.0                  # no % for this long: the next reading starts a new
 CONTINUE_MAX_S = 60.0        # ...unless it picks up where it left off within this long: the same run
 DROP = 1.0                   # the % falling this far below the run's peak means a new run
 COMPLETE = 99.95
+MAX_JUMP = 5.0               # a rise bigger than this (plus MAX_RISE_PER_S a second) between
+MAX_RISE_PER_S = 10.0        # two readings isn't real play: it needs a second reading
 
 
 class RunTracker:
@@ -33,6 +35,8 @@ class RunTracker:
         self.start: float | None = None    # where the run started; None = unknown (joined mid-run)
         self.started_at = 0.0              # when it started (the `now` clock): clips are cut from here
         self.peak = 0.0
+        self.origin = 0.0
+        self._last_pct: float | None = None
         self.completed = False
         self._low = 0
         self._last_at = 0.0
@@ -47,6 +51,8 @@ class RunTracker:
 
     def _begin(self, pct: float, start_known: bool, now: float = 0.0) -> None:
         self.start = pct if start_known else None
+        self.origin = pct   # where the % picked up, known or not
+        self._last_pct = pct
         self.started_at = now
         self.peak = pct
         self.completed = pct >= COMPLETE
@@ -80,10 +86,13 @@ class RunTracker:
             self._begin(pct, start_known=pct <= FULL_RUN_MAX_START or entered_level, now=now)
             return []
         events: list[dict[str, Any]] = []
-        dropped = pct < self.peak - DROP or (pct <= 0.05 and self.peak >= 0.3)
+        # Back to where the run started counts too (a death right after a start
+        # position respawns there, less than DROP below the peak).
+        dropped = pct < self.peak - DROP or (pct <= self.origin + 0.05 and self.peak >= self.origin + 0.3)
         if dropped:
             self._low += 1
             if self._low < 2:   # one low frame can be a misread
+                self._last_pct = pct
                 return []
             events.append({"type": "run_end", "level": self.level, "start": self.start,
                            "peak": self.peak, "full": self.full_run, "completed": self.completed,
@@ -91,7 +100,16 @@ class RunTracker:
             self._begin(pct, start_known=True, now=now)
             return events
         self._low = 0
-        self.peak = max(self.peak, pct)
+        # A jump too big for real play counts once a second reading agrees: one misread
+        # frame ("85" for 45) became the peak, so a death was recorded there, with a
+        # "new best" alert and clip (and a one-frame "100" announced the level complete).
+        last = self._last_pct
+        if last is None or pct <= last + MAX_JUMP + MAX_RISE_PER_S * max(0.0, gap):
+            confirmed = pct
+        else:
+            confirmed = min(pct, last)
+        self._last_pct = pct
+        self.peak = max(self.peak, confirmed)
         if self.peak >= COMPLETE and not self.completed:
             self.completed = True
             events.append({"type": "complete", "level": self.level, "full": self.full_run,

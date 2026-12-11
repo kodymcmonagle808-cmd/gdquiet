@@ -49,6 +49,10 @@ class SyncError(RuntimeError):
 # aren't edits: playing a level must not make this PC's copy "newer" and
 # overwrite a % or app change made on another PC.
 STAT_FIELDS = ("best_percent", "attempts", "gd_best", "gd_attempts", "gd_practice_best", "last_played")
+# Lower is better: the lowest start position a level was beaten from. A play stat too:
+# as an edit, beating a level from a start position made this PC's copy "newer" and
+# overwrote a % or apps changed on another PC.
+LOW_STAT_FIELDS = ("sp_best_start",)
 
 
 def fingerprint(profile: dict[str, Any]) -> str:
@@ -57,7 +61,7 @@ def fingerprint(profile: dict[str, Any]) -> str:
 
 def edit_fingerprint(profile: dict[str, Any]) -> str:
     """Fingerprint of what the user set up (no timestamp, no play stats)."""
-    skip = ("updated_at", *STAT_FIELDS)
+    skip = ("updated_at", *STAT_FIELDS, *LOW_STAT_FIELDS)
     return json.dumps({k: v for k, v in profile.items() if k not in skip}, sort_keys=True, default=str)
 
 
@@ -160,10 +164,11 @@ def merge_levels(
                 c[2] for c in candidates
                 if isinstance(c[2], dict) and c[2] is not profile and _stats_epoch(c[2]) == epoch
             ]
-            for stat in STAT_FIELDS:
+            for stat in (*STAT_FIELDS, *LOW_STAT_FIELDS):
                 values = [p.get(stat) for p in [profile, *others] if _stat(p.get(stat))]
-                if values and max(values) != profile.get(stat):
-                    profile = {**profile, stat: max(values)}
+                pick = min if stat in LOW_STAT_FIELDS else max
+                if values and pick(values) != profile.get(stat):
+                    profile = {**profile, stat: pick(values)}
                 elif not values and stat in profile and not _stat(profile.get(stat)) and profile.get(stat) is not None:
                     # Not a usable number (NaN, text...): drop it rather than let it in.
                     profile = {k: v for k, v in profile.items() if k != stat}

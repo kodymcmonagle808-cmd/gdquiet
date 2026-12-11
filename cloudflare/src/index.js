@@ -78,7 +78,16 @@ async function route(request, env, ctx) {
   if (path === "/v1/releases/latest" && method === "GET") return releasesResponse(url, env, ctx, true);
 
   let m = path.match(/^\/dl\/([^/]+)\/([^/]+)$/);
-  if (m && (method === "GET" || method === "HEAD")) return download(decodeURIComponent(m[1]), decodeURIComponent(m[2]), env, ctx, method);
+  if (m && (method === "GET" || method === "HEAD")) {
+    let tag, name;
+    try {
+      tag = decodeURIComponent(m[1]);
+      name = decodeURIComponent(m[2]);
+    } catch (_) {
+      return json({ error: "not found" }, 404);   // a broken %-escape: was an uncaught 500
+    }
+    return download(tag, name, env, ctx, method);
+  }
 
   if (path === "/v1/report" && method === "POST") return report(request, env);
   if (path === "/v1/stats" && method === "POST") return lagStats(request, env);
@@ -336,10 +345,23 @@ async function mirror(github, key, size, env) {
   const length = Number(resp.headers.get("Content-Length") || size);
   if (length !== size) return;
   // R2 needs the length up front; FixedLengthStream also refuses a short or long body.
+  // Stored under its SHA-256 only once it's checked to have it: a file rebuilt on
+  // GitHub under the same name (the permanent installer) was kept under the old
+  // hash, and every download of it then failed its checksum.
+  const pending = `pending/${key.slice(7)}-${crypto.randomUUID()}`;
+  const [toStore, toHash] = resp.body.tee();
+  const digest = new crypto.DigestStream("SHA-256");
   const { readable, writable } = new FixedLengthStream(length);
-  const pumping = resp.body.pipeTo(writable);
-  await env.FILES.put(key, readable, { httpMetadata: { contentType: "application/octet-stream" } });
-  await pumping;
+  const hashing = toHash.pipeTo(digest);
+  const pumping = toStore.pipeTo(writable);
+  await env.FILES.put(pending, readable, { httpMetadata: { contentType: "application/octet-stream" } });
+  await Promise.all([pumping, hashing]);
+  const got = [...new Uint8Array(await digest.digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  if (got === key.slice(7)) {
+    const checked = await env.FILES.get(pending);
+    if (checked) await env.FILES.put(key, checked.body, { httpMetadata: { contentType: "application/octet-stream" } });
+  }
+  await env.FILES.delete(pending);
 }
 
 // ---------------------------------------------------------------- reports
@@ -483,6 +505,9 @@ async function heartSave(request, env) {
         .bind(body, now, sender, d.id).run();
       return json({ ok: true, id: d.id });
     }
+    // The copy is there but the key is wrong: making a new copy instead left the
+    // old one online for good, with nobody able to delete it.
+    if (row) return json({ error: "wrong key for that copy" }, 403);
   }
   const id = randomHex(10), key = randomHex(24);
   await env.DB.prepare("INSERT INTO heart_saves (id, key_hash, created_at, updated_at, body, sender) VALUES (?, ?, ?, ?, ?, ?)")
@@ -601,6 +626,19 @@ async function pruneFiles(env, releases) {
     if (stale.length) {
       await env.FILES.delete(stale);
       removed += stale.length;
+    }
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  // Half-done uploads (the upload failed between storing and checking the file)
+  // were never removed. An hour old is long past any upload still running.
+  const cutoff = Date.now() - 3600 * 1000;
+  cursor = undefined;
+  do {
+    const page = await env.FILES.list({ prefix: "pending/", cursor });
+    const old = page.objects.filter((o) => !o.uploaded || new Date(o.uploaded).getTime() < cutoff).map((o) => o.key);
+    if (old.length) {
+      await env.FILES.delete(old);
+      removed += old.length;
     }
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
@@ -798,6 +836,7 @@ async function instatusIncident(request, env, incidentId) {
   } catch (_) {
     return json({ error: "bad json" }, 400);
   }
+  if (!body || typeof body !== "object") return json({ error: "bad json" }, 400);
   const clean = (v, n) => String(v || "").replace(/[\u0000-\u0008\u000b-\u001f]+/g, " ").trim().slice(0, n);
   const name = clean(body.name, 120);
   const message = clean(body.message, 2000);

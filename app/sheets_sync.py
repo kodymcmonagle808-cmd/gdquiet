@@ -100,6 +100,7 @@ def _form_post(url: str, fields: dict[str, str]) -> dict[str, Any]:
 
 class _Callback(BaseHTTPRequestHandler):
     result: dict[str, str] = {}
+    state = ""
 
     def do_GET(self) -> None:  # noqa: N802 (http.server API)
         query = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(self.path).query))
@@ -108,9 +109,17 @@ class _Callback(BaseHTTPRequestHandler):
             self.end_headers()
             return
         type(self).result = query
-        ok = "code" in query
-        body = ("<h2>GD Quiet is connected to Google Sheets.</h2><p>You can close this tab.</p>" if ok
-                else "<h2>Google sign-in was cancelled.</h2><p>You can close this tab.</p>")
+        # Only what this page can tell: the code still has to be traded in. It said
+        # "connected" before, even with the Sheets box unticked or a stale tab.
+        if "code" not in query:
+            body = "<h2>Google sign-in was cancelled.</h2><p>You can close this tab.</p>"
+        elif self.state and query.get("state") != self.state:
+            body = "<h2>This sign-in didn't match.</h2><p>Close this tab and try again from GD Quiet.</p>"
+        elif SCOPE not in str(query.get("scope") or "").split():
+            body = ("<h2>GD Quiet needs permission to edit your spreadsheets.</h2>"
+                    "<p>Close this tab and sign in again from GD Quiet, ticking the box on Google's page.</p>")
+        else:
+            body = "<h2>Almost done.</h2><p>You can close this tab: GD Quiet finishes connecting to Google Sheets.</p>"
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.end_headers()
@@ -125,12 +134,12 @@ def sign_in(open_browser: Callable[[str], Any], cancel: threading.Event) -> str:
     client_id, client_secret = client_settings()
     if not client_id:
         raise SheetsError("Google sign-in isn't set up in this version of GD Quiet.")
-    handler = type("Callback", (_Callback,), {"result": {}})
+    verifier, challenge = make_pkce_pair()
+    state = secrets.token_urlsafe(16)
+    handler = type("Callback", (_Callback,), {"result": {}, "state": state})
     server = HTTPServer(("127.0.0.1", 0), handler)   # any free port: Google allows it for installed apps
     server.timeout = 0.5
     redirect = f"http://127.0.0.1:{server.server_address[1]}"
-    verifier, challenge = make_pkce_pair()
-    state = secrets.token_urlsafe(16)
     try:
         open_browser(build_auth_url(client_id, redirect, challenge, state))
         deadline = time.monotonic() + SIGN_IN_WAIT_S
@@ -192,7 +201,7 @@ class Google:
             self._expires = time.time() + float(data.get("expires_in") or 3600)
             return self._token
 
-    def call(self, method: str, url: str, body: Any = None) -> Any:
+    def call(self, method: str, url: str, body: Any = None, retried: bool = False) -> Any:
         req = urllib.request.Request(url, method=method, data=None if body is None else json.dumps(body).encode(),
                                      headers={"Authorization": f"Bearer {self.token()}", "Content-Type": "application/json"})
         try:
@@ -210,6 +219,10 @@ class Google:
                 raise SheetsError("Your Google account can't edit that sheet. Use one you own or can edit.", 403)
             if exc.code == 401:
                 self._token = ""
+                if not retried:
+                    # An access token can stop working before its time: get a new one
+                    # and try once more, rather than say you were signed out.
+                    return self.call(method, url, body, retried=True)
                 raise SheetsError("Google signed GD Quiet out. Connect Google again.", 401)
             raise SheetsError(msg or f"Google Sheets error {exc.code}", exc.code)
         except urllib.error.URLError:
@@ -238,7 +251,7 @@ class Google:
         sheet_id = made["spreadsheetId"]
         tab_id = made["sheets"][0]["properties"]["sheetId"]
         self.call("POST", f"{SHEETS}/{sheet_id}:batchUpdate", {"requests": template_requests(tab_id)})
-        self.write(sheet_id, [{"range": f"'{tab}'!A1:H{TEMPLATE_ROWS + 1}", "values": template_values()}])
+        self.write(sheet_id, [{"range": f"{a1_tab(tab)}!A1:H{TEMPLATE_ROWS + 1}", "values": template_values()}])
         return sheet_id, made.get("spreadsheetUrl") or f"https://docs.google.com/spreadsheets/d/{sheet_id}/edit"
 
 
@@ -346,9 +359,36 @@ def find_columns(header: list[Any]) -> dict[str, int]:
             cols.setdefault("attempts", i)
         elif text.startswith("dif"):
             cols.setdefault("difficulty", i)
+        elif re.match(r"level\s*(?:id|#|no\b|number|code)", text):
+            continue   # "Level ID" is not the name column (names were written into it)
         elif text.startswith("level") or text in ("name", "level name"):
             cols.setdefault("name", i)
     return cols
+
+
+def a1_tab(tab: str) -> str:
+    """A tab name quoted for an A1 range: a ' inside is doubled ("Kody's levels")."""
+    return "'" + str(tab).replace("'", "''") + "'"
+
+
+_HYPERLINK_RE = re.compile(r'^=\s*HYPERLINK\(\s*("(?:[^"]|"")*")\s*([,;])', re.IGNORECASE)
+
+
+def _keep_link(formula: Any, value: Any) -> Any:
+    """A new value for a cell, keeping its =HYPERLINK(...) video link if it had one.
+
+    None: the cell holds some other formula, so it's left alone."""
+    text = str(formula or "").strip()
+    if not text.startswith("="):
+        return value
+    m = _HYPERLINK_RE.match(text)
+    if not m:
+        return None
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        # A number stays a number: the template's Status column checks ISNUMBER and =100.
+        return f"=HYPERLINK({m.group(1)}{m.group(2)} {value})"
+    label = str(value).replace('"', '""')
+    return f'=HYPERLINK({m.group(1)}{m.group(2)} "{label}")'
 
 
 def _col(i: int) -> str:
@@ -366,6 +406,8 @@ def _plain_number(value: Any) -> float | None:
     if isinstance(value, (int, float)):
         return float(value)
     text = str(value or "").strip().rstrip("%").strip()
+    if re.fullmatch(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?", text):
+        text = text.replace(",", "")    # "1,234": a thousands separator
     try:
         return float(text) if text else None
     except ValueError:
@@ -410,13 +452,29 @@ def plan_sync(header: list[Any], rows: list[list[Any]], levels: list[dict[str, A
     new_memory = dict(memory)
     added = updated = 0
 
+    written: dict[tuple[int, str], Any] = {}
+
     def cell(r: int, key: str) -> Any:
+        # What this sync already wrote there counts: two levels with the same
+        # name share a row, and the second must build on the first's numbers.
+        if (r, key) in written:
+            return written[(r, key)]
         row = rows[r - 2] if 0 <= r - 2 < len(rows) else []
         c = cols.get(key)
         return row[c] if c is not None and c < len(row) else ""
 
-    def put(r: int, key: str, value: Any) -> None:
-        data.append({"range": f"'{tab}'!{_col(cols[key])}{r}", "values": [[value]]})
+    def formula(r: int, key: str) -> Any:
+        row = (formulas_in or [])[r - 2] if 0 <= r - 2 < len(formulas_in or []) else []
+        c = cols.get(key)
+        return row[c] if c is not None and c < len(row) else ""
+
+    def put(r: int, key: str, value: Any) -> bool:
+        out = value if (r, key) in written else _keep_link(formula(r, key), value)
+        if out is None:
+            return False
+        written[(r, key)] = value
+        data.append({"range": f"{a1_tab(tab)}!{_col(cols[key])}{r}", "values": [[out]]})
+        return True
 
     def wanted(lv: dict[str, Any]) -> bool:
         mode = opts.get("add", "played")
@@ -426,7 +484,8 @@ def plan_sync(header: list[Any], rows: list[list[Any]], levels: list[dict[str, A
             return str(lv.get("difficulty") or "") in DEMONS
         if mode == "beaten":
             return bool(lv.get("beaten"))
-        return bool((lv.get("best") or 0) > 0 or (lv.get("attempts") or 0) > 0 or (lv.get("gd_attempts") or 0) > 0)
+        return bool((lv.get("best") or 0) > 0 or (lv.get("attempts") or 0) > 0 or (lv.get("gd_attempts") or 0) > 0
+                    or lv.get("sp_start") is not None)
 
     next_row = last_row + 1
     for lv in levels:
@@ -459,7 +518,7 @@ def plan_sync(header: list[Any], rows: list[list[Any]], levels: list[dict[str, A
                 # Rows past the template's formulas get them too (Status, Rated, sort).
                 have = formulas_in[row - 2] if 0 <= row - 2 < len(formulas_in) else []
                 if not any(str(v or "").startswith("=") for v in have[5:8]):
-                    data.append({"range": f"'{tab}'!F{row}:H{row}", "values": [row_formulas(row)]})
+                    data.append({"range": f"{a1_tab(tab)}!F{row}:H{row}", "values": [row_formulas(row)]})
             new_memory[lv["key"]] = {"attempts": ours}
             added += 1
             changes.append({"level": name, "row": row, "what": ["added"]})
@@ -469,14 +528,14 @@ def plan_sync(header: list[Any], rows: list[list[Any]], levels: list[dict[str, A
             have = cell(row, "best")
             n = _plain_number(have)
             if (_blank(have) or n is not None) and (n is None or best > n + 1e-9):
-                put(row, "best", _fmt(best))
-                what.append(f"best {_fmt(best)}%")
+                if put(row, "best", _fmt(best)):
+                    what.append(f"best {_fmt(best)}%")
         if "startpos" in cols and opts.get("startpos", True) and sp is not None:
             have = str(cell(row, "startpos") or "").strip()
-            m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*-\s*100%?", have)
+            m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*%?\s*-\s*100\s*%?", have)
             if _blank(have) or (m and sp < float(m.group(1)) - 1e-9):
-                put(row, "startpos", f"{_fmt(sp)}-100")
-                what.append(f"start pos {_fmt(sp)}-100")
+                if put(row, "startpos", f"{_fmt(sp)}-100"):
+                    what.append(f"start pos {_fmt(sp)}-100")
         if "attempts" in cols and opts.get("attempts", True):
             have = cell(row, "attempts")
             n = _plain_number(have)
@@ -492,13 +551,12 @@ def plan_sync(header: list[Any], rows: list[list[Any]], levels: list[dict[str, A
                     else:
                         target = int(n)                         # first time: start counting from here
                 if n is None or target != int(n):
-                    if target:
-                        put(row, "attempts", target)
+                    if target and put(row, "attempts", target):
                         what.append(f"attempts {target}")
             new_memory[lv["key"]] = {"attempts": ours}
         if "difficulty" in cols and opts.get("difficulty", True) and diff and _blank(cell(row, "difficulty")):
-            put(row, "difficulty", diff)
-            what.append(diff)
+            if put(row, "difficulty", diff):
+                what.append(diff)
         if what:
             updated += 1
             changes.append({"level": name, "row": row, "what": what})

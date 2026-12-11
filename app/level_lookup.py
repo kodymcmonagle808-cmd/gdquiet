@@ -114,7 +114,13 @@ class LevelLookup:
             entry = self._cache.get(str(level_id))
         if not isinstance(entry, dict):
             return None
-        fresh = RATED_FRESH_S if entry.get("found") and entry.get("difficulty") != "unrated" else UNRATED_FRESH_S
+        # Rated means it has stars: an unrated level still shows a face (the players'
+        # vote), and kept for 30 days its rating didn't show once it got one.
+        try:
+            rated = int(entry.get("stars") or 0) > 0
+        except (TypeError, ValueError):
+            rated = False
+        fresh = RATED_FRESH_S if entry.get("found") and rated else UNRATED_FRESH_S
         return entry if time.time() - float(entry.get("at") or 0) < fresh else None
 
     def request(self, level_id: Any, on_result: Callable[[dict[str, Any]], None]) -> bool:

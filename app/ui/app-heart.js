@@ -4,6 +4,7 @@
 let heartTimer = null;
 let heartLevel = "";          // the level picked in "By level" ("" = the latest)
 let heartDeleteArmed = false;
+let heartDeleteTimer = null;
 let heartLast = null;
 
 function hrEl(tag, text, cls) {
@@ -318,10 +319,11 @@ function heartBind() {
   $("hr-delete-online").addEventListener("click", () => heartCall((a) => a.heart_delete_online()));
   $("hr-delete-local").addEventListener("click", () => {
     const b = $("hr-delete-local");
+    clearTimeout(heartDeleteTimer);   // an earlier arm's timer disarmed this one early
     if (!heartDeleteArmed) {
       heartDeleteArmed = true;
       b.textContent = "Click again to delete everything";
-      setTimeout(() => { heartDeleteArmed = false; b.textContent = "Delete all heart-rate data on this PC"; }, 4000);
+      heartDeleteTimer = setTimeout(() => { heartDeleteArmed = false; b.textContent = "Delete all heart-rate data on this PC"; }, 4000);
       return;
     }
     heartDeleteArmed = false;
