@@ -17,9 +17,20 @@ from typing import Any, Callable
 
 import online_api
 
-APP_VERSION = "7.0.3"
+APP_VERSION = "7.1.0"
 PATCH_NOTES = """
-- Fixed: the filter buttons above your level list (Favorites, Demons, Switched on, Switched off, Mute zone) did nothing; they work again
+- New: the Rules tab. Make your own "when this happens, if this is true, do that" rules, like Shortcuts on an iPhone: build them from blocks or write them as code. They can use your %, level, difficulty, best, attempts, heart rate, FPS, Discord name and more, and mute, deafen, pause music, save clips, show alerts and more. They never send anything to Geometry Dash
+- The Tracker tab is now hidden until you turn it on in Settings > Sidebar (it stays if you already have a sheet connected)
+- Fixed: if you changed your capture area after saving levels, playing one of them could switch back to the old area, so the % wasn't read and audio didn't mute
+- Fixed: with "Unmute at 100%" off, audio came back right after finishing a level
+- Fixed: one misread % could trigger a false "new best" alert and clip, "Level complete!", an extra attempt or a death in the wrong place
+- Fixed: a level's % could leak into your overall %, and changing apps while playing a level was undone
+- Fixed: a level's "Unmute again at" can now be 100 (muted to the end), even when your overall setting unmutes earlier
+- Fixed: bests of 99.95-99.99% showed as 100%, and the overlay rounded your best and live % up
+- Fixed: Tracker sync with tab names that have an apostrophe, numbers like 1,234, "50%-100%", video links in your Best columns, columns past L, a "Level ID" column, and retrying after a failed sync
+- Fixed: sent reports now leave out your Windows user name in every kind of path, device names and emails
+- Fixed: Reset to defaults kept your connected accounts and rules, "Start with Windows" no longer stays on when Windows refuses, and the maximize button and tray "Show" keep a maximized window maximized
+- Fixed: many smaller problems with hotkeys, Discord deafen Test, heart rate, OBS, level names and IDs, update checks and the online helper
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
