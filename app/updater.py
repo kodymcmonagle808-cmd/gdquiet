@@ -17,9 +17,9 @@ from typing import Any, Callable
 
 import online_api
 
-APP_VERSION = "7.1.1"
+APP_VERSION = "7.1.2"
 PATCH_NOTES = """
-- Rules tab: tidier layout. Small grey text where it belongs, the Variables list no longer cuts off what each one means, and the rule editor's boxes and dropdowns aren't squeezed anymore
+- Rules: new variables to use in your rules: ping (with ping on in Processing), your heart rate status, source and averages (since GD Quiet opened, and on this level, including at your deaths), whether Geometry Dash is open, level sync, Tracker, OBS and Pulsoid status, whether an update is waiting, and GD Quiet's version
 """.strip()
 GITHUB_REPO = "kodymcmonagle808-cmd/gdquiet"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
