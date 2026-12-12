@@ -15,6 +15,7 @@ APP_DIR = Path(__file__).resolve().parent.parent / "app"
 ROOT = APP_DIR.parent
 sys.path.insert(0, str(APP_DIR))
 import _isolation  # noqa: E402,F401
+from _helpers import some  # noqa: E402
 
 import heart_rate as hr  # noqa: E402
 import obs_overlay  # noqa: E402
@@ -160,7 +161,7 @@ class RegionTests(unittest.TestCase):
                 self.assertIsNone(screen_reader.compute_region_rect(bad, "geometrydash.exe"), bad)   # raised before
             ok = screen_reader.compute_region_rect({"kind": "window_rel", "rx": 0.1, "ry": 0, "rw": 0.5, "rh": 0.1},
                                                    "geometrydash.exe")
-            self.assertEqual(ok[0]["left"], 80)
+            self.assertEqual(some(some(ok)[0])["left"], 80)
 
 
 if __name__ == "__main__":

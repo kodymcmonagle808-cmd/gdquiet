@@ -196,6 +196,20 @@ class EngineTests(unittest.TestCase):
         fake(self.app.watcher).memory_status = ("ok", "")
         self.assertTrue(self.app._rule_values()["memory.on"])
 
+    def test_ping_heart_and_status_variables(self) -> None:
+        self.app.perf.pings.append((time.time(), 42.0))
+        self.assertIsNone(self.app._rule_values()["ping"])        # ping measuring is off: no stale number
+        self.app.cfg["perf_ping_enabled"] = True
+        values = self.app._rule_values()
+        self.assertEqual(values["ping"], 42.0)
+        for name in ("heart.status", "heart.level_avg", "game.open", "sync.status", "tracker.connected",
+                     "obs.connected", "obs.recording", "pulsoid.connected", "update.available", "app.version"):
+            self.assertIn(name, values)
+            self.assertIn(name, R.VARIABLES)
+        self.assertFalse(values["update.available"])
+        rule = R.parse_rule("when died\nif ping > 100 and sync.status == error\ndo\n  alert \"Lag {ping}ms\"")
+        self.assertEqual(R.fill_in(rule["do"][0]["text"], values), "Lag 42ms")
+
     def test_the_page_calls(self) -> None:
         out = self.app.save_rule({"name": "x", "when": {"event": "died"}, "do": []})
         self.assertIn("error", out)

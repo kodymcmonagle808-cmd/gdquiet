@@ -15,6 +15,7 @@ from unittest.mock import patch
 APP_DIR = Path(__file__).resolve().parent.parent / "app"
 sys.path.insert(0, str(APP_DIR))
 import _isolation  # noqa: E402,F401
+from _helpers import some  # noqa: E402
 
 import heart_rate as hr  # noqa: E402
 import obs_clips  # noqa: E402
@@ -112,7 +113,7 @@ class MonitorStopTests(unittest.TestCase):
             while mon.live_bpm is None and time.monotonic() < deadline:
                 time.sleep(0.02)
             mon._stop.set()                 # the loop ends on its own (not through stop())
-            mon._thread.join(2)
+            some(mon._thread).join(2)
         self.assertTrue(Page.closed.wait(2))
         self.assertIsNone(mon._ble)
 
@@ -141,7 +142,7 @@ class MonitorStopTests(unittest.TestCase):
                 statuses.append(w.status)
                 time.sleep(0.005)
             w.stop()
-        self.assertEqual(w.latest()[0], 77)
+        self.assertEqual(some(w.latest())[0], 77)
         self.assertNotIn("lost", statuses)       # it said "Couldn't open your widget link" and backed off
 
 

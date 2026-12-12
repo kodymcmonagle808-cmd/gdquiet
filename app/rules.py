@@ -97,6 +97,24 @@ VARIABLES: dict[str, tuple[str, str]] = {
     "time.hour": ("Hour (0-23)", "number"),
     "time.minute": ("Minute", "number"),
     "time.weekday": ("Day (like monday)", "text"),
+    # Connection and heart details (7.1.2)
+    "ping": ("Ping to Geometry Dash's server in ms (Processing tab: ping on)", "number"),
+    "heart.status": ("Heart rate status (live, connecting, no_data, off, auth, error)", "text"),
+    "heart.source": ("Heart rate source (bluetooth, widget, pulsoid)", "text"),
+    "heart.avg": ("Average BPM since GD Quiet opened", "number"),
+    "heart.max": ("Highest BPM since GD Quiet opened", "number"),
+    "heart.level_avg": ("Average BPM on this level", "number"),
+    "heart.level_max": ("Highest BPM on this level", "number"),
+    "heart.level_death": ("Average BPM at your deaths on this level", "number"),
+    "game.open": ("Geometry Dash is open", "yes/no"),
+    "sync.status": ("Level sync status (idle, syncing, synced, error, signed_out)", "text"),
+    "tracker.connected": ("Tracker connected to Google", "yes/no"),
+    "tracker.minutes_since_sync": ("Minutes since the Tracker last synced", "number"),
+    "obs.connected": ("OBS answered the last time GD Quiet asked", "yes/no"),
+    "obs.recording": ("GD Quiet has OBS recording", "yes/no"),
+    "pulsoid.connected": ("Pulsoid connected", "yes/no"),
+    "update.available": ("A GD Quiet update is waiting", "yes/no"),
+    "app.version": ("GD Quiet's version", "text"),
 }
 
 # op: label (in code: the op itself; "is" and "is not" are read as == and !=)

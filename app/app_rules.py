@@ -25,6 +25,7 @@ from diagnostics import log
 from memory_reader import DIFFICULTY_NAMES
 from obs_clips import CLIP_DELAY_S
 from screen_reader import split_level_id
+from updater import APP_VERSION
 from window_audio import play_chime
 
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
@@ -41,6 +42,7 @@ class RulesMixin(AppPart):
     FPS_BELOW_FOR_S = 2.0         # FPS under the number this long counts (one slow frame doesn't)
     FPS_REARM_S = 10.0
     GAME_CHECK_S = 2.0
+    GAME_IDLE_CHECK_S = 5.0
 
     def _rules_init(self) -> None:
         """Called once from GDQuietWebApp.__init__ (before the watcher starts)."""
@@ -57,6 +59,7 @@ class RulesMixin(AppPart):
         self._rule_edges: dict[str, Any] = {"heart_above": {}, "fps_low_since": None, "fps_fired_at": {},
                                             "game": None, "game_checked": 0.0, "watching": None}
         self._rule_stop = threading.Event()
+        self._rule_heart_cache: tuple[float, str, dict[str, Any]] = (0.0, "", {})
 
     # ---- saved rules ----
 
@@ -142,9 +145,69 @@ class RulesMixin(AppPart):
             "time.hour": now.tm_hour,
             "time.minute": now.tm_min,
             "time.weekday": WEEKDAYS[now.tm_wday],
+            **self._rule_status_values(key),
         }
         values.update(extra or {})
         return values
+
+    HEART_STATS_CACHE_S = 5.0
+
+    def _rule_status_values(self, key: str) -> dict[str, Any]:
+        """Ping, heart rate details and connection status. Never raises."""
+        out: dict[str, Any] = {}
+
+        def safe(name: str, get: Any) -> None:
+            try:
+                out[name] = get()
+            except Exception:
+                out[name] = None
+
+        def ping() -> Any:
+            # Only while ping measuring is on, and only a recent one (it's measured every 30 s).
+            with self.cfg_lock:
+                if not self.cfg.get("perf_ping_enabled", False):
+                    return None
+            pings = list(self.perf.pings)
+            return pings[-1][1] if pings and time.time() - pings[-1][0] <= 90.0 else None
+
+        with self.cfg_lock:
+            heart_on = bool(self.cfg.get("heart_rate_accepted") and self.cfg.get("heart_rate_enabled"))
+            source = str(self.cfg.get("heart_source") or "bluetooth")
+            last_sync = self.cfg.get("tracker_last_sync")
+        safe("ping", ping)
+        safe("heart.status", lambda: str(self.heart.status or "off"))
+        out["heart.source"] = source if heart_on else ""
+        # The averages read the heart-rate database: at most every few seconds.
+        now = time.monotonic()
+        stamp, cached_key, stats = self._rule_heart_cache
+        if now - stamp >= self.HEART_STATS_CACHE_S or cached_key != key:
+            stats = {}
+            try:
+                session = self.heart_store.session(self.heart.started_at) if heart_on else {}
+                stats["heart.avg"] = session.get("avg")
+                stats["heart.max"] = session.get("max")
+                level = next((lv for lv in self.heart_store.levels() if lv["key"] == key), None) if key else None
+                stats["heart.level_avg"] = (level or {}).get("avg_bpm")
+                stats["heart.level_max"] = (level or {}).get("max_bpm")
+                stats["heart.level_death"] = (level or {}).get("death_bpm")
+            except Exception:
+                pass
+            self._rule_heart_cache = (now, key, stats)
+        for name in ("heart.avg", "heart.max", "heart.level_avg", "heart.level_max", "heart.level_death"):
+            out[name] = stats.get(name)
+        out["game.open"] = self._rule_edges.get("game")
+        safe("sync.status", lambda: str(self.level_sync.to_state().get("status") or ""))
+        safe("tracker.connected", lambda: bool(self._secret("google_refresh_enc")))
+        out["tracker.minutes_since_sync"] = (
+            round((time.time() - float(last_sync)) / 60.0, 1)
+            if isinstance(last_sync, (int, float)) and not isinstance(last_sync, bool) and last_sync > 0 else None
+        )
+        safe("obs.connected", lambda: self.obs_clipper.checks.get("connected"))
+        safe("obs.recording", lambda: bool(self.obs_clipper._own_recording))
+        safe("pulsoid.connected", lambda: bool(self._pulsoid_token()))
+        safe("update.available", lambda: bool(self._pending_update is not None and self._pending_update.update_available))
+        out["app.version"] = APP_VERSION
+        return out
 
     # ---- events ----
 
@@ -346,7 +409,9 @@ class RulesMixin(AppPart):
                     edges["fps_fired_at"][value] = now
                     self._rules_event("fps_below", below=value)
 
-        if self._rules_using("game_opens", "game_closes") and now - edges["game_checked"] >= self.GAME_CHECK_S:
+        # Checked always (the game.open variable), more often when a rule waits for it.
+        game_rules = bool(self._rules_using("game_opens", "game_closes"))
+        if now - edges["game_checked"] >= (self.GAME_CHECK_S if game_rules else self.GAME_IDLE_CHECK_S):
             edges["game_checked"] = now
             with self.cfg_lock:
                 target = str(self.cfg.get("target_process") or "geometrydash.exe").lower()
@@ -354,11 +419,9 @@ class RulesMixin(AppPart):
                 running = any(str(p.info.get("name") or "").lower() == target for p in psutil.process_iter(["name"]))
             except Exception:
                 running = edges["game"]
-            if edges["game"] is not None and running is not None and running != edges["game"]:
+            if game_rules and edges["game"] is not None and running is not None and running != edges["game"]:
                 self._rules_event("game_opens" if running else "game_closes")
             edges["game"] = running
-        elif not self._rules_using("game_opens", "game_closes"):
-            edges["game"] = None
 
     # ---- hooks (called from the reading flow) ----
 

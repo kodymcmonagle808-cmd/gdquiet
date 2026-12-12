@@ -15,6 +15,7 @@ APP_DIR = Path(__file__).resolve().parent.parent / "app"
 ROOT = APP_DIR.parent
 sys.path.insert(0, str(APP_DIR))
 import _isolation  # noqa: E402,F401
+from _helpers import some  # noqa: E402
 
 import heart_rate as hr  # noqa: E402
 from test_bug_hunt import make_app  # noqa: E402
@@ -114,7 +115,7 @@ class LagStatsTests(unittest.TestCase):
                 app._stats_scan_ms = [float(v) for v in range(1, 11)]   # 1..10 ms
                 app._stats_reads = 10
             summary = app._stats_summary(now)
-            self.assertEqual(summary["scan_ms_p95"], 10.0)   # was 9.0 (and the lowest of two samples)
+            self.assertEqual(some(summary)["scan_ms_p95"], 10.0)   # was 9.0 (and the lowest of two samples)
         finally:
             done()
 
